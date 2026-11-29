@@ -13,7 +13,7 @@ let embedded = embed_calendar_file(&png, "calendar.9t5c")?;
 std::fs::write("calendar.png", embedded)?;
 
 // Later, recover the embedded `.9t5c` calendar.
-let calendar = load_calendar_path("calendar.png")?;
+let package = load_calendar_path("calendar.png")?;
 ```
 
 With the `render` feature, render a compiled calendar as a PNG image. The
@@ -23,14 +23,14 @@ file:
 ```rust
 use nineto5_png::calendar_to_png;
 
-let calendar = nineto5_png::load_calendar_path("hello.9t5c")?;
-let png = calendar_to_png(&calendar)?;
+let package = nineto5_png::load_calendar_path("hello.9t5c")?;
+let png = calendar_to_png(&package)?;
 ```
 
 Rendering creates the visual calendar image only; it does not embed a calendar.
 Embed a compiled `.9t5c` calendar separately with `embed_calendar_buffer` or
 `embed_calendar_file`. `load_calendar_path` decodes the embedded payload as a
-`nineto5_lang::Calendar16k`.
+`nineto5_lang::Package`, preserving its selected calendar profile.
 
 ## License
 

@@ -16,17 +16,17 @@ Compile a text schedule and its dependencies into a `.9t5c` calendar package:
 
 The entry schedule can select its calendar address-space limit in the header:
 `calendar: 2k`, `4k`, `8k`, or `16k`. The default is
-`16k`. The package stores a versioned calendar header followed by
-only the initialized type, label, and arena words. The runtime decoder expands
-those sections into its memory representation and enforces the selected limit.
+`16k`. The package stores a versioned calendar image using the selected
+profile's fixed size. Type, label, and arena sections are initialized as
+needed; unused words are zero-filled.
 
-The `.9t5c` container starts with `9T5C`, a version byte, and a calendar type
-ID. It then stores the complete fixed-size U14 calendar image in
-little-endian order, followed by an optional length-prefixed tooling source
-map. The image begins with two metadata words (`start_address`, `rom_end`), then
-the type descriptors, type spans, label addresses, and the shared arena.
-Unused arena words are zero-filled; the SCK only populates the arena range
-needed by the program map, opcodes, and declared data labels.
+The `.9t5c` container starts with `9T5C`, a length-prefixed version string
+from `nineto5-lang`, and a calendar type ID. It then stores the complete
+fixed-size U14 calendar image in little-endian order, followed by an optional
+length-prefixed source map. The image begins with two metadata words
+(`start_address`, `rom_end`), then the type descriptors, type spans, label
+addresses, and the shared arena. The arena contains bytecode, the program map,
+and writable data.
 
 Register custom syscall names with numeric IDs using repeated options:
 
@@ -69,9 +69,9 @@ Use `--full` as shorthand for both memory areas and event details:
 IDs may be decimal or hexadecimal (`0x04`) and must fit in 14 bits. When using
 the Rust API, provide the mapping to `PackArgs::run` instead.
 
-Use `--no-source-map` to omit authored instruction text from individual
-bytecode slots. Use `--no-source` to omit the full schedule text stored for
-`unpack`; the two options are independent.
+Use `--no-source-map` to omit per-instruction source locations and authored text
+from the package source map. Use `--no-source` to omit the full schedule text
+stored for `unpack`; the two options are independent.
 
 Render the entry schedule as a calendar image and embed the compiled `.9t5c`
 calendar:
@@ -123,19 +123,19 @@ use nineto5_sck::{
     compile_path, compile_path_with_home, load_path, pack_path, unpack_path, Compiler,
     HomeScheduleLoader, SourcePacker,
 };
-use nineto5_lang::{with_host_services, Machine, MachineOptions};
+use nineto5_lang::{Machine, MachineOptions};
 
 // Compile sources from a path (`$NINETO5_HOME/schedules` supplies dependencies)
-let calendar = compile_path("path/to/schedule.9t5")?;
-let options = with_host_services(MachineOptions::default());
-let machine = Machine::from_bytecode_calendar(calendar, options);
+let compiled_package = compile_path("path/to/schedule.9t5")?;
+let mut machine = Machine::from_bytecode_calendar(compiled_package, MachineOptions);
+machine.run();
 
 // Pass a home directory in code (no env mutation)
-let calendar =
+let package_with_home =
     compile_path_with_home("path/to/schedule.9t5", Some(std::path::Path::new("/path/to/nineto5/public")))?;
 
 // Or drive the session with an explicit schedule fallback
-let calendar = Compiler::with_packer(
+let package_with_fallback = Compiler::with_packer(
     SourcePacker::from_schedule_path("path/to/schedule.9t5")?
         .with_schedule_loader(HomeScheduleLoader::from_home("/path/to/nineto5/public")),
 )
@@ -148,24 +148,24 @@ let mut compiler = Compiler::with_packer(
 compiler.add_global_schedule_source(
     "name: Globals\n---\nu7 LF = 10\n",
 )?;
-let calendar = compiler.compile()?;
+let package_with_globals = compiler.compile()?;
 
 // Or compile schedules supplied directly by the embedding host. Add each
 // dependency first, then the entry schedule; the latest addition is the entry.
 let mut compiler = Compiler::new();
 compiler.add_schedule_source("name: Main\n---\nMon 01 Jan 2024 Start:\n  halt\n")?;
-let calendar = compiler.into_calendar();
+let package_from_source = compiler.compile()?;
 
 // Call set_entry_schedule(name) to explicitly select a different entry.
 
-// Pack → fixed U14 calendar image plus source-map metadata
-let package = pack_path("path/to/schedule.9t5")?;
+// Pack → serialized `.9t5c` bytes
+let bytes = pack_path("path/to/schedule.9t5")?;
 
-// Extract a packaged [`Calendar16k`] (`.9t5c` / PNG / URL)
-let calendar = unpack_path("path/to/calendar.9t5c")?;
+// Extract a packaged calendar image (`.9t5c` / PNG / URL)
+let extracted_package = unpack_path("path/to/calendar.9t5c")?;
 
 // Or load sources-or-package (compiles `.9t5`; unpacks packages)
-let calendar = load_path("path/to/calendar.9t5c")?;
+let loaded_package = load_path("path/to/calendar.9t5c")?;
 ```
 
 ## Brainfuck to 9to5
@@ -194,11 +194,11 @@ uses the Brainfuck converter to generate the schedule:
 9to5-sck convert path/to/hello.ook --output hello.9t5
 ```
 
-The SCK always resolves standard-library dependencies from
-`{NINETO5_HOME}/schedules/` (or `{home}/schedules/` when a home is supplied).
-For repository development, set the home to the `public/` directory. Released
-CLI builds do not ship schedules; point `--home-dir` / `$NINETO5_HOME` at a
-checkout (or pack programs so dependencies are embedded).
+Local source loaders first look for dependencies next to the entry schedule,
+then fall back to `{NINETO5_HOME}/schedules/` (or `{home}/schedules/` when a
+home is supplied). For repository development, set the home to the `public/`
+directory. Released CLI builds do not ship schedules; point `--home-dir` /
+`$NINETO5_HOME` at a checkout, or pack programs so dependencies are embedded.
 
 ## License
 

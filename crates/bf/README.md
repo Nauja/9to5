@@ -14,9 +14,10 @@ let brainfuck = nineto5_bf::ook_to_brainfuck("Ook. Ook. Ook! Ook.")?;
 assert_eq!(brainfuck, "+.");
 ```
 
-The compiler returns one schedule as a `String`. Its tape uses calendar days
-0001-01-01 through 0001-09-13, with a centered label and a wrapping pointer for
-all 256 Brainfuck tape cells.
+The compiler returns one schedule as a `String`. The generated schedule has a
+256-cell `char` tape and a pointer initialized to its center; pointer movement
+wraps across the tape. The requested start day anchors the generated
+instructions, and the converter skips a weekend start day automatically.
 
 ## License
 
