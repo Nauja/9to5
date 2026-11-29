@@ -1,0 +1,13 @@
+{
+  "name": "9to5-sck",
+  "version": "0.1.0",
+  "description": "TypeScript wrapper around nineto5-sck WASM.",
+  "type": "module",
+  "main": "./src/index.ts",
+  "types": "./src/index.ts",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "sideEffects": false,
+  "license": "MIT"
+}

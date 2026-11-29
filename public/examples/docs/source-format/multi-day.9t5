@@ -1,0 +1,14 @@
+name: MultiDay
+blurb: Show an instruction block continuing onto the next workday
+---
+Mon 2 Nov 2026:
+  on Counter
+  inc Counter
+  inc Counter
+  inc Counter
+  inc Counter
+  inc Counter
+  inc Counter
+  09:00 return
+
+u7 Counter

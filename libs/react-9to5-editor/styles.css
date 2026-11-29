@@ -1,0 +1,42 @@
+.nineto5-source-editor {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  flex: 1 1 auto;
+}
+
+/* Full-width cue on the Prism overlay (textarea stays transparent). */
+.nineto5-source-editor__error-line,
+.nineto5-source-editor__active-line {
+  display: inline-block;
+  width: calc(100% + 24px);
+  margin: 0 -12px;
+  padding: 0 12px;
+  box-sizing: border-box;
+  white-space: pre;
+}
+
+.nineto5-source-editor__error-line {
+  background: rgba(163, 58, 41, 0.12);
+  box-shadow: inset 3px 0 0 #a33a29;
+}
+
+.nineto5-source-editor__active-line {
+  background: rgba(232, 194, 74, 0.28);
+}
+
+.nineto5-source-editor__active-line.nineto5-source-editor__error-line {
+  background: rgba(163, 58, 41, 0.12);
+  box-shadow: inset 3px 0 0 #a33a29;
+}
+
+.nineto5-source-editor__error {
+  flex: 0 0 auto;
+  margin: 0;
+  padding: 6px 10px;
+  border-top: 1px solid #c9a090;
+  background: #f6e6e0;
+  color: #a33a29;
+  font: 10.5px/1.35 var(--font-mono, ui-monospace, SFMono-Regular, Consolas, monospace);
+}

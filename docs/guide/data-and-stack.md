@@ -1,0 +1,70 @@
+# Data widths and the stack
+
+After `on Count`, `inc Count` uses the type of `Count`: a `u7 Count` wraps
+from 127 to 0, while a `u14 Count` increments 127 to 128. Integer operations
+take their width and signedness from the label addressed by the data pointer.
+
+## Integer widths
+
+Source labels can declare `u7`, `i7`, `u14`, and `i14` integers, or `f14`
+floating-point values. Floating-point syscalls use their declared stack types
+(`f14`, `u14`, or `i14`), regardless of the active integer width. After
+`on Label`, integer operations use that label's width and signedness. When the
+data pointer has no declared type, its operations default to seven-bit
+unsigned values. Multi-cell values use consecutive words in little-endian
+order, with the least-significant seven-bit cell first.
+
+Typed initializers are converted to the declared type when the calendar is
+compiled. Label-based indices derive their stride from the base label's
+element span; see [addresses](addresses.md).
+
+## Compare register
+
+`compare <value or address>` stores the resolved value and its type. A later
+relational conditional can reuse it; an inline comparison such as
+`handoff Won if == 7` also saves its comparison. The `true` and `false`
+conditions directly test whether the current data pointer value is nonzero or
+zero.
+
+Here, `Main` saves a comparison with 5, then calls a helper that replaces it
+with a comparison against 0. On return, the original comparison is restored:
+since `Value` is 3, the program prints `L`. Without saving the compare register
+in the return frame, it would compare against 0 and print `H` instead.
+
+<!-- example: docs/data-and-stack/compare-register.9t5 -->
+
+## Normal stack
+
+The normal stack is calendar-backed. The machine initializes `SP` to the highest empty boundary supported by the memory backend. `shelve` reserves space by moving `SP` downward and writes the selected typed value there; `unshelve` reads at `SP` and moves it upward. The program is responsible for avoiding overlap with other data.
+
+Each shelved value occupies consecutive U14 words. The high seven bits of the
+first stack word contain the type-table index, and its low seven bits contain
+the first value cell. Later words contain the remaining seven-bit cells.
+`unshelve` reads the type index from the first word, uses the type table to
+determine the span, and converts the value to the destination type.
+
+`shelve` pushes a value together with its type index. Numeric values can
+therefore be shelved with one integer type and unshelved into another without
+manually packing or unpacking their cells. Operations that depend on width or
+signedness use the destination label's type; untyped addresses use the default
+`u7` integer behavior.
+
+After a value is consumed, the machine clears the entire first stack word before advancing `SP`, discarding both its type index and payload bits.
+
+Integer operation width and signedness come from the data pointer's
+`CalendarValueType`, defaulting to `u7`. `peek` reads one input character and
+pushes it as a `char` while returning it to the input stream for the next read.
+A reference value (`&address`) resolves the complete label/record path and
+produces its global day address as `u14`. Typed pointer labels such as
+`u7* Pointer` store that two-cell address; `Pointer->field` follows it and
+recovers the pointer's target type before continuing through the record path.
+
+`consult` and `return` use a fixed 128-frame return stack. Each frame stores
+the caller's next instruction, data pointer, and compare register.
+
+## Syscall stack convention
+
+Syscall arguments are shelved in natural call order. For example, to pass `(x, y, radius)`, shelve `x`, then `y`, then `radius`; the syscall pops the last argument first. The first word of each value carries its type index, so the syscall can read its type and width before consuming the value. Return values are pushed in the same format.
+
+The [syscall and text I/O guide](syscalls.md) describes the built-in operations
+and host services.

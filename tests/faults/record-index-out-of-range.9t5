@@ -1,0 +1,12 @@
+name: RecordIndexFault
+blurb: "Expected runtime fault: selecting index 2 from a two-element array"
+---
+record Point:
+  u7 x
+
+Jan 2024 Start:
+  on Points[2].x
+  book 1
+  halt
+
+Point[2] Points = [Point; 2]

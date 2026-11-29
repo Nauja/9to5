@@ -1,0 +1,12 @@
+name: TextOutput
+blurb: Use print, println, and flush syscalls
+---
+Mon 30 Nov 2026 Main:
+  shelve 'H'
+  print
+  shelve 'i'
+  println
+  shelve '!'
+  print
+  flush
+  halt

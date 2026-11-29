@@ -1,0 +1,101 @@
+name: Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Git tag for this release (for example v0.1.0).
+        required: true
+        type: string
+      prerelease:
+        description: Mark this release as a prerelease.
+        required: false
+        default: false
+        type: boolean
+      build_run_id:
+        description: Completed Language CLI workflow run ID to reuse (leave blank to build now).
+        required: false
+        type: string
+
+permissions:
+  contents: write
+  actions: read
+
+jobs:
+  build:
+    if: ${{ inputs.build_run_id == '' }}
+    uses: ./.github/workflows/cli.yml
+
+  publish:
+    name: Publish language CLI release
+    needs: [build]
+    if: ${{ always() && (needs.build.result == 'success' || needs.build.result == 'skipped') }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Download artifacts from selected workflow run
+        if: ${{ inputs.build_run_id != '' }}
+        uses: actions/download-artifact@v4
+        with:
+          path: release-assets
+          pattern: 9to5-*
+          merge-multiple: false
+          run-id: ${{ inputs.build_run_id }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Download artifacts from this workflow run
+        if: ${{ inputs.build_run_id == '' }}
+        uses: actions/download-artifact@v4
+        with:
+          path: release-assets
+          pattern: 9to5-*
+          merge-multiple: false
+
+      - name: Assemble release binaries
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p release-files
+
+          artifacts=(
+            "9to5-linux-x86_64-slim|9to5-linux-x86_64-slim"
+            "9to5-macos-aarch64-slim|9to5-macos-aarch64-slim"
+            "9to5-windows-x86_64-slim|9to5-windows-x86_64-slim.exe"
+            "9to5-linux-x86_64|9to5-linux-x86_64"
+            "9to5-macos-aarch64|9to5-macos-aarch64"
+            "9to5-windows-x86_64|9to5-windows-x86_64.exe"
+            "9to5-sck-linux-x86_64|9to5-sck-linux-x86_64"
+            "9to5-sck-macos-aarch64|9to5-sck-macos-aarch64"
+            "9to5-sck-windows-x86_64|9to5-sck-windows-x86_64.exe"
+          )
+
+          for entry in "${artifacts[@]}"; do
+            artifact="${entry%%|*}"
+            name="${entry#*|}"
+            dir="release-assets/${artifact}"
+            if [[ ! -d "${dir}" ]]; then
+              echo "missing artifact directory: ${dir}" >&2
+              find release-assets -print >&2
+              exit 1
+            fi
+            src="$(find "${dir}" -maxdepth 1 -type f | head -1)"
+            if [[ -z "${src}" ]]; then
+              echo "missing binary in ${dir}" >&2
+              exit 1
+            fi
+            cp -v "${src}" "release-files/${name}"
+            chmod +x "release-files/${name}" || true
+          done
+
+          ls -la release-files
+          test "$(find release-files -maxdepth 1 -type f | wc -l)" -eq 9
+
+      - uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ inputs.tag }}
+          prerelease: ${{ inputs.prerelease }}
+          generate_release_notes: true
+          files: release-files/*
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

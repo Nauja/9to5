@@ -1,0 +1,21 @@
+{
+  "version": "0.2.0",
+  "configurations": [
+    {
+      "name": "Debug 9to5 Pico",
+      "type": "probe-rs-debug",
+      "request": "launch",
+      "chip": "RP2040",
+      "preLaunchTask": "Build Pico firmware",
+      "flashingConfig": {
+        "flashingEnabled": true
+      },
+      "coreConfigs": [
+        {
+          "coreIndex": 0,
+          "programBinary": "${workspaceFolder}/target/thumbv6m-none-eabi/debug/9to5-pico"
+        }
+      ]
+    }
+  ]
+}

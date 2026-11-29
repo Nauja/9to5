@@ -1,0 +1,85 @@
+# Host integrations
+
+The language runtime is a portable interpreter, not an operating system or a
+graphics framework. A host supplies memory, input and output services, and any
+hardware or UI behavior that a program needs. The same compiled calendar can
+therefore run in a desktop process, on a Raspberry Pi Pico, or in a browser,
+with each host adapting the machine to its environment.
+
+## The host boundary
+
+`Machine` runs against a `Memory` implementation and receives host services.
+The memory backend owns the calendar image; the machine reads and writes it
+through the `Memory` interface. A host can use one of the fixed-size calendar
+types or provide another backend with the same interface. The runtime advances
+one instruction at a time or runs until it reaches a waiting, paused, halted,
+or error state.
+
+Built-in syscalls use `IoService` for typed printing, input, flushing, and
+stack traces. A host can implement `UnknownSyscallHandler` to define additional
+syscall IDs, and can provide `GpioService` for the GPIO instructions. For a
+custom display or other device API, the host defines the syscall numbers and
+stack argument layout, then implements those operations in its handler. The
+graphics buffer, presentation timing, and input polling belong to that host.
+
+## Desktop PC
+
+The CLI is the desktop host. It loads a compiled calendar package into the
+machine, connects text syscalls to standard input and output, and reports
+errors with source locations when source-map data is available. The terminal
+UI adds an interactive calendar and printer view around the same runtime. It
+does not provide a built-in pixel display API; a desktop application that
+needs graphics can embed the language runtime and implement its own host
+syscalls.
+
+For example, run a source schedule from the repository with:
+
+```sh
+cargo run -p nineto5-cli -- run public/examples/hello.9t5
+```
+
+The CLI and its terminal UI are useful host references: they show how the
+machine is created with an I/O service and how host-facing errors and traces
+are presented.
+
+## Raspberry Pi Pico
+
+The `nineto5-pico` crate is a `no_std` RP2040 host. It connects machine text
+I/O to UART0 and implements GPIO syscalls using the chip's GPIO pins. It has no
+desktop operating system; the firmware initializes the hardware, loads a
+calendar, and runs the machine directly.
+
+The firmware can load a `.9t5c` package from an SD card at startup, or embed a
+`.9t5` source schedule or `.9t5c` package into flash at build time. The
+embedded build selects a fixed runtime calendar size from the package, copies
+the image into SRAM at startup, and executes there. Use `2k`, `4k`, `8k`, or
+`16k` in the schedule header to choose the available calendar size. See
+[Run on the Pico](run-on-the-pico.md) for build, flash, and serial-monitor
+instructions.
+
+This arrangement keeps platform details in the host: the language machine
+does not know how UART or a physical pin is implemented. A different board
+can provide its own I/O and GPIO services while using the same instruction
+runtime.
+
+## Web browser
+
+The website compiles and runs schedules in WebAssembly. The SCK WebAssembly
+module compiles source into a package and exposes a machine interface to the
+JavaScript player. The player supplies input, collects printed output, steps
+or paces execution, and maps the running instruction back to its source line.
+Its calendar and printer are browser UI, not display syscalls built into the
+language.
+
+An application can use the SCK WebAssembly API directly to compile and run
+schedules, or reuse the React player for its controls and calendar view. To
+embed the hosted player in a page, see [Embed on the web](embed-on-the-web.md).
+
+## Choosing an integration
+
+Use the CLI when a program should run as a desktop command or in the terminal
+UI. Use the Pico host when the program should run on RP2040 hardware with
+bounded memory and direct GPIO access. Use the WebAssembly runtime when
+compilation and execution should happen in a browser. In each case, the
+language instructions stay the same; the host determines how input, output,
+hardware, and presentation connect to them.

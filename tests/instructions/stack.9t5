@@ -1,0 +1,38 @@
+name: InstructionStack
+blurb: Exercise typed stack operations and pointer values
+---
+Jan 2024 Start:
+  on Value
+  book 41
+  shelve
+  on Restored
+  unshelve
+  halt if != 41
+  shelve 127
+  on Restored
+  unshelve
+  halt if != 127
+  shelve Source
+  on Restored
+  unshelve
+  halt if != 23
+
+Pointer:
+  shelve &Source
+  on SourcePointer
+  unshelve
+  on SourcePointer->
+  halt if != 23
+  shelve 99
+  unshelve discard
+  on Value
+  halt if != 41
+  shelve &Passed
+  print
+  halt
+
+u7 Value
+u7 Restored
+u7 Source = 23
+u7* SourcePointer
+char[13] Passed = "PASS: stack\n"

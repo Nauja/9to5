@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
+  <title>shift</title>
+  <rect x="6" y="2" width="12" height="20" fill="#f1ead8" stroke="#6a6450" stroke-width="1.5"/>
+  <rect x="8" y="4" width="8" height="5" fill="#212530"/>
+  <line x1="9" y1="14" x2="15" y2="14" stroke="#b23a20" stroke-width="1.6"/>
+  <polygon points="7,14 10,11.5 10,16.5" fill="#b23a20"/>
+  <polygon points="17,14 14,11.5 14,16.5" fill="#b23a20"/>
+</svg>

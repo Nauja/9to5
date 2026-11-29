@@ -1,0 +1,124 @@
+name: Language CLI
+
+on:
+  workflow_call:
+  push:
+    branches: [main]
+    paths:
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - "crates/**"
+      - ".github/workflows/cli.yml"
+  pull_request:
+    paths:
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - "crates/**"
+      - ".github/workflows/cli.yml"
+  workflow_dispatch:
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  check:
+    name: Check language CLI and SCK
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: language-cli
+      - name: Check CLI
+        run: cargo check --locked -p nineto5-cli --bin 9to5
+      - name: Check standalone SCK
+        run: cargo check --locked -p nineto5-sck --features cli --bin 9to5-sck
+
+  build:
+    name: Build ${{ matrix.artifact }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            artifact: 9to5-linux-x86_64-slim
+            variant: slim
+            binary: target/release/9to5
+            output: 9to5
+          - os: macos-latest
+            artifact: 9to5-macos-aarch64-slim
+            variant: slim
+            binary: target/release/9to5
+            output: 9to5
+          - os: windows-latest
+            artifact: 9to5-windows-x86_64-slim
+            variant: slim
+            binary: target/release/9to5.exe
+            output: 9to5.exe
+          - os: ubuntu-latest
+            artifact: 9to5-linux-x86_64
+            variant: full
+            binary: target/release/9to5
+            output: 9to5
+          - os: macos-latest
+            artifact: 9to5-macos-aarch64
+            variant: full
+            binary: target/release/9to5
+            output: 9to5
+          - os: windows-latest
+            artifact: 9to5-windows-x86_64
+            variant: full
+            binary: target/release/9to5.exe
+            output: 9to5.exe
+          - os: ubuntu-latest
+            artifact: 9to5-sck-linux-x86_64
+            variant: sck
+            binary: target/release/9to5-sck
+            output: 9to5-sck
+          - os: macos-latest
+            artifact: 9to5-sck-macos-aarch64
+            variant: sck
+            binary: target/release/9to5-sck
+            output: 9to5-sck
+          - os: windows-latest
+            artifact: 9to5-sck-windows-x86_64
+            variant: sck
+            binary: target/release/9to5-sck.exe
+            output: 9to5-sck.exe
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: language-cli-${{ matrix.variant }}
+      - name: Build CLI or SCK
+        shell: bash
+        run: |
+          set -euo pipefail
+          case "${{ matrix.variant }}" in
+            slim)
+              cargo build --locked --release -p nineto5-cli --bin 9to5 --no-default-features
+              ;;
+            full)
+              cargo build --locked --release -p nineto5-cli --bin 9to5
+              ;;
+            sck)
+              cargo build --locked --release -p nineto5-sck --bin 9to5-sck --features cli
+              ;;
+          esac
+      - name: Stage binary
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p dist/out
+          cp "${{ matrix.binary }}" "dist/out/${{ matrix.output }}"
+          if [[ "${{ runner.os }}" != "Windows" ]]; then
+            chmod +x "dist/out/${{ matrix.output }}"
+          fi
+      - uses: actions/upload-artifact@v6
+        with:
+          name: ${{ matrix.artifact }}
+          path: dist/out/
+          if-no-files-found: error

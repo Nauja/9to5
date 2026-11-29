@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
+  <title>create reminder</title>
+  <rect x="15" y="4" width="7" height="16" fill="#f1ead8" stroke="#6a6450" stroke-width="1.5"/>
+  <polygon points="2,7 8.5,7 11,9.5 11,17 2,17" fill="#f8e9b5" stroke="#212530" stroke-width="1.4"/>
+  <polygon points="8.5,7 11,9.5 8.5,9.5" fill="#f1ead8" stroke="#212530" stroke-width="1"/>
+  <line x1="11.5" y1="12" x2="15.5" y2="12" stroke="#b23a20" stroke-width="1.6"/>
+  <polygon points="16.5,12 12.5,9.5 12.5,14.5" fill="#b23a20"/>
+</svg>

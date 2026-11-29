@@ -1,0 +1,7 @@
+* { box-sizing: border-box; }
+html, body, #__next { min-height: 100%; margin: 0; }
+body { background: #e8e1d3; color: #26251f; font-family: Georgia, 'Times New Roman', serif; }
+button, textarea { font: inherit; }
+button { border: 1px solid #514a3d; background: #f7f3e9; color: inherit; padding: .55rem 1rem; cursor: pointer; }
+button:hover { background: #fffdf6; }
+a { color: inherit; }

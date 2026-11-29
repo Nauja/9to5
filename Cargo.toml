@@ -1,0 +1,35 @@
+[workspace]
+resolver = "2"
+members = ["crates/core", "crates/ast", "crates/lang", "crates/png", "crates/bf", "crates/sck", "crates/sck-wasm", "crates/cli", "crates/pico"]
+
+[workspace.package]
+edition = "2021"
+license = "MIT"
+
+[workspace.dependencies]
+nineto5-core = { path = "crates/core", default-features = false }
+nineto5-ast = { path = "crates/ast", default-features = false }
+nineto5-lang = { path = "crates/lang", default-features = false }
+nineto5-bf = { path = "crates/bf", default-features = false }
+nineto5-png = { path = "crates/png", default-features = false }
+nineto5-sck = { path = "crates/sck", default-features = false }
+serde = { version = "1", default-features = false, features = ["derive"] }
+serde_json = { version = "1.0.150", default-features = false }
+wasm-bindgen = "=0.2.100"
+serde-wasm-bindgen = "0.6.5"
+anyhow = { version = "1", default-features = false }
+thiserror = { version = "2", default-features = false }
+postcard = { version = "1", default-features = false, features = ["alloc"] }
+hashbrown = { version = "0.15", default-features = false, features = ["default-hasher", "serde"] }
+embedded-io = { version = "0.7.1", default-features = false }
+embedded-hal = { version = "1.0", default-features = false }
+embedded-sdmmc = { version = "0.8.1", default-features = false }
+zerocopy = { version = "0.7.35", default-features = false, features = ["derive"] }
+num_enum = { version = "0.7.6", default-features = false }
+
+[profile.release]
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true
+opt-level = "z"

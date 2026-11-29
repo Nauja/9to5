@@ -1,0 +1,9 @@
+[package]
+name = "nineto5-bf"
+version = "0.1.0"
+edition = "2021"
+description = "Brainfuck to 9to5 schedule compiler"
+license = "MIT"
+
+[dependencies]
+nineto5-core = { workspace = true, features = ["std"] }

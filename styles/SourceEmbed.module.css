@@ -1,0 +1,33 @@
+.page {
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  padding: 0 6px 6px 0;
+}
+
+.page :global(.usageCopyLabel) {
+  display: inline;
+}
+
+.code {
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  overflow: visible;
+  color: var(--ink, #212530);
+  background: transparent;
+  font: 13px/1.55 var(--font-mono, "IBM Plex Mono", "Courier New", monospace);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.help {
+  margin: 0;
+  padding: 12px;
+  color: #504b40;
+  font: 13px/1.5 var(--font-mono, "IBM Plex Mono", "Courier New", monospace);
+}
+
+.help code {
+  color: #a33a29;
+}

@@ -1,0 +1,16 @@
+name: Records
+blurb: Declare a record and access its fields
+---
+# Define Point as a record with two seven-bit fields, x and y.
+record Point:
+  u7 x
+  u7 y
+
+Mon 30 Nov 2026 Start:
+  on Position.x
+  book 12
+  shelve &Position
+  println
+
+# Initialize a Point record with x = 2 and y = 6.
+Point Position = Point(x=2, y=6)

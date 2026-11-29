@@ -1,0 +1,42 @@
+name: InstructionRecords
+blurb: Exercise record field, array, pointer, and reference paths
+---
+record Point:
+  u7 x
+  u7 y
+
+Jan 2024 Start:
+  on Position.x
+  book 3
+  on Position.y
+  book 4
+  on Result
+  book Position.x
+  halt if != 3
+  on Result
+  book Points[1].y
+  halt if != 0
+  on PositionPointer
+  book &Position
+  on PositionPointer->x
+  overbook 2
+  on Position.x
+  halt if != 5
+  shelve &Position.x
+  on FieldPointer
+  unshelve
+  on FieldPointer->
+  halt if != 5
+  shelve &Passed
+  print
+  halt
+
+Point Position = Point(
+  x = 0,
+  y = 0
+)
+Point[2] Points = [Point; 2]
+u7 Result
+Point* PositionPointer
+u7* FieldPointer
+char[15] Passed = "PASS: records\n"

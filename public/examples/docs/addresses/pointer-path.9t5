@@ -1,0 +1,17 @@
+name: PointerPath
+blurb: Store and follow a pointer to a record
+---
+record Point:
+  u7 x
+  u7 y
+
+Mon 30 Nov 2026 Main:
+  on PositionPointer
+  book &Position
+  on PositionPointer->x
+  overbook 1
+  shelve &Position
+  println
+
+Point Position = Point(x=2, y=6)
+Point* PositionPointer

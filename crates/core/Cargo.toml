@@ -1,0 +1,17 @@
+[package]
+name = "nineto5-core"
+version = "0.1.0"
+edition = "2021"
+description = "Shared 9to5 foundation: constants, civil-date helpers, and alloc/std shim"
+license = "MIT"
+
+[features]
+default = []
+# Enables the [`std`] shim and allocating helpers such as [`date::day_to_iso`].
+alloc = []
+serde = ["dep:serde"]
+# Real `std` behind the shim paths (implies `alloc`).
+std = ["alloc"]
+
+[dependencies]
+serde = { workspace = true, optional = true }

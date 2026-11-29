@@ -1,0 +1,14 @@
+name: CountToFive
+blurb: "Loop until a value reaches five"
+---
+Mon 30 Nov 2026 Count:
+  on Value
+  halt if >= 5
+  overbook
+  shelve
+  print
+  shelve '\n'
+  print
+  handoff Count
+
+u7 Value

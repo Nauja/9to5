@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
+  <title>print</title>
+  <rect x="6" y="2" width="12" height="15" fill="#f1ead8" stroke="#212530" stroke-width="1.5"/>
+  <rect x="8.5" y="5" width="7" height="1.6" fill="#6a6450"/>
+  <rect x="8.5" y="8" width="7" height="1.6" fill="#6a6450"/>
+  <rect x="8.5" y="11" width="4" height="1.6" fill="#6a6450"/>
+  <rect x="4" y="18" width="16" height="3.5" fill="#f2c63d" stroke="#212530" stroke-width="1"/>
+</svg>

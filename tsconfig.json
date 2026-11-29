@@ -1,0 +1,81 @@
+{
+  "compilerOptions": {
+    "target": "es2023",
+    "lib": [
+      "ES2023",
+      "DOM",
+      "DOM.Iterable"
+    ],
+    "module": "esnext",
+    "moduleResolution": "bundler",
+    "jsx": "preserve",
+    "noEmit": true,
+    "esModuleInterop": true,
+    "resolveJsonModule": true,
+    "isolatedModules": true,
+    "skipLibCheck": true,
+    "incremental": true,
+    "verbatimModuleSyntax": true,
+    "moduleDetection": "force",
+    "noUnusedLocals": false,
+    "noUnusedParameters": false,
+    "noFallthroughCasesInSwitch": true,
+    "types": [
+      "node",
+      "react"
+    ],
+    "paths": {
+      "prism-9to5": [
+        "./libs/prism-9to5/src/index.ts"
+      ],
+      "prism-9to5/language": [
+        "./libs/prism-9to5/src/language.ts"
+      ],
+      "prism-9to5/styles.css": [
+        "./libs/prism-9to5/styles.css"
+      ],
+      "9to5-ast": [
+        "./libs/9to5-ast/src/index.ts"
+      ],
+      "9to5-sck": [
+        "./libs/9to5-sck/src/index.ts"
+      ],
+      "react-9to5-editor": [
+        "./libs/react-9to5-editor/src/index.ts"
+      ],
+      "react-9to5-editor/*": [
+        "./libs/react-9to5-editor/*"
+      ],
+      "react-9to5-player": [
+        "./libs/react-9to5-player/src/index.ts"
+      ],
+      "react-9to5-player/*": [
+        "./libs/react-9to5-player/*"
+      ]
+    },
+    "plugins": [
+      {
+        "name": "next"
+      }
+    ],
+    "allowJs": true,
+    "strict": true
+  },
+  "include": [
+    "next-env.d.ts",
+    ".next/types/**/*.ts",
+    "src",
+    "pages",
+    "./libs/prism-9to5/src",
+    "./libs/9to5-ast/src",
+    "./libs/9to5-sck/src",
+    "./libs/react-9to5-editor/src",
+    "./libs/react-9to5-player/src"
+  ],
+  "exclude": [
+    "node_modules",
+    "out",
+    ".next",
+    "**/*.test.ts"
+  ]
+}

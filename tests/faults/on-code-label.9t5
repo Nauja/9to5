@@ -1,0 +1,9 @@
+name: OnCodeLabelFault
+blurb: "Expected runtime fault: selecting an instruction label with on"
+---
+Jan 2024 Start:
+  on Code
+  halt
+
+Code:
+  halt

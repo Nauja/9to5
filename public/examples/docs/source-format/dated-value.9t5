@@ -1,0 +1,7 @@
+name: DatedValue
+blurb: Initialize a value on a dated header
+---
+Mon 02 Nov 2026 u14 Count = 0
+Init:
+  on Count
+  inc Count

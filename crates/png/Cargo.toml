@@ -1,0 +1,23 @@
+[package]
+name = "nineto5-png"
+version = "0.1.0"
+edition = "2021"
+description = "9to5 PNG calendar codec: embed/extract calendars in tEXt chunks"
+license = "MIT"
+
+[features]
+default = ["std"]
+std = ["nineto5-core/std", "nineto5-lang/std", "thiserror/std"]
+# Render an entry schedule as a calendar image (header + month calendar).
+render = ["dep:image", "dep:ab_glyph"]
+
+[dependencies]
+nineto5-core = { workspace = true }
+nineto5-lang = { workspace = true, features = ["std", "source-map"] }
+thiserror = { workspace = true }
+image = { version = "0.25", default-features = false, features = ["png"], optional = true }
+ab_glyph = { version = "0.2", optional = true }
+
+[dev-dependencies]
+tempfile = "3"
+nineto5-ast = { workspace = true, features = ["std", "yaml", "parser"] }

@@ -1,0 +1,38 @@
+{
+  "name": "9to5-website",
+  "private": true,
+  "version": "0.0.0",
+  "type": "module",
+  "workspaces": [
+    "libs/*"
+  ],
+  "scripts": {
+    "instruction-set:html": "node scripts/opcodes.mjs",
+    "dev": "next dev --port 3000",
+    "predev": "node scripts/prepare-site.mjs",
+    "build": "next build",
+    "prebuild": "node scripts/prepare-site.mjs",
+    "manifests": "node scripts/gen-manifests.mjs",
+    "wasm:build": "node scripts/build-wasm.mjs"
+  },
+  "dependencies": {
+    "9to5-ast": "0.1.0",
+    "9to5-sck": "0.1.0",
+    "bootstrap": "^5.3.8",
+    "next": "^15.5.19",
+    "prism-9to5": "0.1.0",
+    "react": "^19.2.6",
+    "react-9to5-editor": "0.1.0",
+    "react-9to5-player": "0.1.0",
+    "react-bootstrap": "^2.10.10",
+    "react-bootstrap-icons": "^1.11.6",
+    "react-dom": "^19.2.6",
+    "yaml": "^2.9.0"
+  },
+  "devDependencies": {
+    "@types/node": "^24.12.3",
+    "@types/react": "^19.2.14",
+    "@types/react-dom": "^19.2.3",
+    "typescript": "~6.0.2"
+  }
+}

@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
+  <title>consult</title>
+  <rect x="2" y="16" width="4" height="5" fill="none" stroke="#b23a20" stroke-width="1.4"/>
+  <rect x="9" y="16" width="4" height="5" fill="none" stroke="#6a6450" stroke-width="1.2"/>
+  <rect x="18" y="16" width="4" height="5" fill="none" stroke="#b23a20" stroke-width="1.4"/>
+  <path d="M4 15 Q 12 1 19 13" fill="none" stroke="#b23a20" stroke-width="1.6"/>
+  <polygon points="20,15.5 14.8,12.5 19.5,9.5" fill="#b23a20"/>
+  <path d="M19 19 Q 12 23 5 19" fill="none" stroke="#b23a20" stroke-width="1.2" stroke-dasharray="1.2 1.2"/>
+</svg>

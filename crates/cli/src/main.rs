@@ -1,0 +1,211 @@
+use anyhow::{bail, Context, Result};
+#[cfg(feature = "clap")]
+use clap::{Parser, Subcommand};
+use nineto5_cli::{format_slot, host_services::CliIoService, stack_trace, syscalls::CliSyscalls};
+use nineto5_lang::{Machine, MachineOptions, MachineStatus, Package};
+#[cfg(feature = "sck")]
+use nineto5_sck::cli::{ConvertArgs, FormatArgs, InfoArgs, PackArgs, UnpackArgs};
+use nineto5_sck::unpack_path;
+#[cfg(feature = "sck")]
+use nineto5_sck::{compile_packer, packer_from_path_with_home};
+use std::error::Error;
+use std::fmt;
+use std::io::{self, Write};
+use std::path::Path;
+#[cfg(feature = "clap")]
+use std::path::PathBuf;
+use std::process::ExitCode;
+
+#[cfg(feature = "clap")]
+#[derive(Parser)]
+#[command(
+    name = "9to5",
+    about = "Run 9to5 schedules",
+    arg_required_else_help = true
+)]
+struct Cli {
+    #[command(subcommand)]
+    command: Command,
+}
+
+#[derive(Debug)]
+struct RuntimeFailure(String);
+
+impl fmt::Display for RuntimeFailure {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl Error for RuntimeFailure {}
+
+#[cfg(feature = "clap")]
+#[derive(Subcommand)]
+enum Command {
+    /// Run a schedule headlessly with stdin and stdout.
+    Run {
+        schedule: PathBuf,
+        #[arg(long)]
+        home_dir: Option<PathBuf>,
+        /// Stop after this many instructions (0 means no limit).
+        #[arg(long, default_value_t = 0)]
+        max_steps: u64,
+    },
+    /// Open the terminal calendar editor and schedule runner.
+    #[cfg(feature = "tui")]
+    Open {
+        schedule: PathBuf,
+        #[arg(long)]
+        home_dir: Option<PathBuf>,
+        #[arg(long, default_value_t = nineto5_cli::tui::STEP_DELAY_DEFAULT_MS)]
+        delay: u64,
+    },
+    /// Compile a source schedule into a `.9t5c` package or PNG calendar.
+    #[cfg(feature = "sck")]
+    Pack(PackArgs),
+    /// Extract schedule sources from a `.9t5c` package or PNG calendar.
+    #[cfg(feature = "sck")]
+    Unpack(UnpackArgs),
+    /// Display metadata for a schedule source, `.9t5c` package, or PNG calendar.
+    #[cfg(feature = "sck")]
+    Info(InfoArgs),
+    /// Format a `.9t5` source schedule.
+    #[cfg(feature = "sck")]
+    Format(FormatArgs),
+    /// Convert Brainfuck or Ook! source into a `.9t5` schedule.
+    #[cfg(feature = "sck")]
+    Convert(ConvertArgs),
+}
+
+fn load_calendar(schedule: &Path, home: Option<&Path>) -> Result<Package> {
+    let extension = schedule
+        .extension()
+        .and_then(|ext| ext.to_str())
+        .unwrap_or_default();
+    if extension.eq_ignore_ascii_case("9t5c") || extension.eq_ignore_ascii_case("png") {
+        return unpack_path(
+            schedule
+                .to_str()
+                .with_context(|| format!("path is not valid UTF-8: {}", schedule.display()))?,
+        )
+        .with_context(|| format!("loading {}", schedule.display()));
+    }
+
+    #[cfg(feature = "sck")]
+    {
+        let packer = packer_from_path_with_home(schedule, home)
+            .with_context(|| format!("opening {}", schedule.display()))?;
+        // This CLI is host-neutral. Schedule authors can use numeric `dispatch`
+        // operands, or embed named syscall mappings in an integrating host.
+        compile_packer(packer).with_context(|| format!("compiling {}", schedule.display()))
+    }
+    #[cfg(not(feature = "sck"))]
+    {
+        let _ = home;
+        bail!(
+            "unsupported input {}: without the `sck` feature, nineto5-cli accepts only .9t5c or .png calendars",
+            schedule.display()
+        )
+    }
+}
+
+fn run(schedule: &Path, home: Option<&Path>, max_steps: u64) -> Result<()> {
+    let package = load_calendar(schedule, home)?;
+    let io = CliIoService::default();
+    io.set_source_map(&package.source_map);
+    let mut machine = Machine::from_bytecode_calendar_with_services(
+        package.clone(),
+        MachineOptions,
+        CliSyscalls::default(),
+        io,
+    );
+
+    let mut steps_left = (max_steps != 0).then_some(max_steps);
+    loop {
+        match steps_left {
+            Some(0) => bail!("exceeded --max-steps={max_steps}"),
+            Some(remaining) => {
+                let before = machine.steps;
+                machine.run_bounded(remaining);
+                steps_left = Some(remaining.saturating_sub(machine.steps.saturating_sub(before)));
+            }
+            None => machine.run(),
+        }
+        match machine.status {
+            MachineStatus::Halted | MachineStatus::Paused | MachineStatus::WaitingForInput => {
+                return Ok(());
+            }
+            MachineStatus::Error(error) => {
+                let message = error.message();
+                let mut report = String::from("Traceback (most recent call last):");
+                for (slot, instruction) in stack_trace(&machine, &package.source_map) {
+                    let location = format_slot(slot.0, slot.1);
+                    report.push_str(&format!("\n  at {location}"));
+                    if let Some(instruction) = instruction {
+                        report.push_str(": ");
+                        report.push_str(&instruction);
+                    }
+                }
+                return Err(RuntimeFailure(format!("{report}\n\nError: {message}")).into());
+            }
+            MachineStatus::Running if machine.blocked => machine.blocked = false,
+            MachineStatus::Running => {}
+        }
+    }
+}
+
+#[cfg(feature = "clap")]
+fn try_main() -> Result<()> {
+    match Cli::parse().command {
+        Command::Run {
+            schedule,
+            home_dir,
+            max_steps,
+        } => run(&schedule, home_dir.as_deref(), max_steps),
+        #[cfg(feature = "tui")]
+        Command::Open {
+            schedule,
+            home_dir,
+            delay,
+        } => {
+            if let Some(home) = home_dir {
+                std::env::set_var("NINETO5_HOME", home);
+            }
+            nineto5_cli::tui::open(&schedule, delay)
+        }
+        #[cfg(feature = "sck")]
+        Command::Pack(args) => args.run(nineto5_sck::SyscallMapping::new()),
+        #[cfg(feature = "sck")]
+        Command::Unpack(args) => args.run(),
+        #[cfg(feature = "sck")]
+        Command::Info(args) => args.run(),
+        #[cfg(feature = "sck")]
+        Command::Format(args) => args.run(),
+        #[cfg(feature = "sck")]
+        Command::Convert(args) => args.run(),
+    }
+}
+
+#[cfg(not(feature = "clap"))]
+fn try_main() -> Result<()> {
+    let mut args = std::env::args_os();
+    let _binary = args.next();
+    let Some(schedule) = args.next() else {
+        bail!("usage: 9to5 <schedule>");
+    };
+    run(Path::new(&schedule), None, 0)
+}
+
+fn main() -> ExitCode {
+    if let Err(error) = try_main() {
+        if let Some(failure) = error.downcast_ref::<RuntimeFailure>() {
+            let _ = writeln!(io::stdout());
+            let _ = io::stdout().flush();
+            eprintln!("{failure}");
+        } else {
+            eprintln!("Error: {error:#}");
+        }
+        return ExitCode::FAILURE;
+    }
+    ExitCode::SUCCESS
+}

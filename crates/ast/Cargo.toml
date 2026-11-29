@@ -1,0 +1,39 @@
+[package]
+name = "nineto5-ast"
+version = "0.1.0"
+edition = "2021"
+description = "9to5 calendar language AST types and chumsky parser"
+license = "MIT"
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[features]
+default = ["std", "yaml", "parser"]
+# Types / Schedule model (serde + thiserror) and the core alloc shim.
+alloc = ["nineto5-core/alloc", "nineto5-core/serde", "dep:serde", "dep:thiserror", "dep:serde_json"]
+std = ["alloc", "nineto5-core/std", "serde?/std", "chumsky?/std", "thiserror/std"]
+# Chumsky-based source parser and `FromStr` implementations.
+parser = ["dep:chumsky"]
+# YAML front-matter for `Schedule` / `ScheduleHeader` (implies `std`).
+yaml = ["dep:serde_norway", "std"]
+# Ariadne pretty-printing for [`parser::error::ParseError::Chumsky`].
+parser-pretty-error = ["parser", "dep:ariadne", "std"]
+# Browser API via wasm-bindgen + serde-wasm-bindgen — build with
+# `--target wasm32-unknown-unknown --features wasm`, then `wasm-bindgen`.
+wasm = ["std", "yaml", "parser", "dep:wasm-bindgen", "dep:serde-wasm-bindgen"]
+
+[dependencies]
+nineto5-core = { workspace = true }
+hashbrown = { workspace = true }
+serde = { workspace = true, default-features = false, features = ["derive", "alloc"], optional = true }
+serde_json = { workspace = true, default-features = false, features = ["alloc"], optional = true }
+thiserror = { workspace = true, optional = true }
+chumsky = { version = "0.13", default-features = false, optional = true }
+serde_norway = { version = "0.9", optional = true }
+ariadne = { version = "0.5", optional = true }
+wasm-bindgen = { workspace = true, optional = true }
+serde-wasm-bindgen = { workspace = true, optional = true }
+
+[dev-dependencies]
+rstest = "0.26"

@@ -1,0 +1,41 @@
+[package]
+name = "nineto5-lang"
+version = "0.1.0"
+edition = "2021"
+description = "9to5 bytecode and Calendar storage"
+license = "MIT"
+
+[lib]
+crate-type = ["rlib"]
+
+[features]
+default = ["std", "source-map"]
+alloc = [
+    "nineto5-core/alloc",
+    "nineto5-core/serde",
+    "dep:serde",
+    "dep:postcard",
+]
+std = [
+    "alloc",
+    "nineto5-core/std",
+    "serde/std",
+    "dep:postcard",
+]
+source-map = ["alloc"]
+spi = ["alloc", "dep:embedded-hal", "dep:embedded-sdmmc"]
+gpio = ["alloc", "dep:embedded-hal"]
+uart = ["alloc", "dep:embedded-io"]
+[dependencies]
+nineto5-core = { workspace = true }
+hashbrown = { workspace = true }
+serde = { workspace = true, default-features = false, features = ["derive", "alloc"], optional = true }
+anyhow = { workspace = true, default-features = false, optional = true }
+postcard = { workspace = true, optional = true }
+zerocopy = { workspace = true }
+num_enum = { workspace = true }
+smallvec = { version = "1.16.3", default-features = false, features = ["const_generics", "serde"] }
+embedded-hal = { workspace = true, optional = true }
+embedded-sdmmc = { workspace = true, optional = true }
+embedded-io = { workspace = true, optional = true }
+

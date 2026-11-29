@@ -1,0 +1,33 @@
+{
+  "version": "2.0.0",
+  "tasks": [
+    {
+      "label": "Build Pico firmware",
+      "type": "shell",
+      "command": "cargo",
+      "args": [
+        "build",
+        "--locked",
+        "--target",
+        "thumbv6m-none-eabi",
+        "-p",
+        "nineto5-pico",
+        "--features",
+        "embedded-calendar",
+        "--bin",
+        "9to5-pico"
+      ],
+      "options": {
+        "cwd": "${workspaceFolder}",
+        "env": {
+          "NINETO5_PICO_EMBEDDED_CALENDAR": "${workspaceFolder}/public/examples/blink.9t5"
+        }
+      },
+      "group": {
+        "kind": "build",
+        "isDefault": true
+      },
+      "problemMatcher": ["$rustc"]
+    }
+  ]
+}

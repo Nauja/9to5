@@ -1,0 +1,4 @@
+/* Keep Bootstrap's responsive container capped at the site's 1140px content width. */
+.container-xl {
+  max-width: 1140px;
+}

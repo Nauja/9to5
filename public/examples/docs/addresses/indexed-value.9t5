@@ -1,0 +1,11 @@
+name: IndexedAddress
+blurb: Use a label as an array index
+---
+Mon 30 Nov 2026 Main:
+  on Values[Index]
+  book 42
+  shelve &Values
+  println
+
+u7 Index = 1
+u7[3] Values = [10, 20, 30]

@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
+  <title>shift roll</title>
+  <rect x="6" y="2" width="12" height="20" fill="#f1ead8" stroke="#6a6450" stroke-width="1.5"/>
+  <rect x="8" y="4" width="8" height="5" fill="#212530"/>
+  <path d="M8 15a4 4 0 0 1 7-2" fill="none" stroke="#b23a20" stroke-width="1.6" stroke-linecap="round"/>
+  <polygon points="15,10 17,13.5 13,13" fill="#b23a20"/>
+  <path d="M16 17a4 4 0 0 1-7 2" fill="none" stroke="#b23a20" stroke-width="1.6" stroke-linecap="round"/>
+  <polygon points="9,22 7,18.5 11,19" fill="#b23a20"/>
+</svg>

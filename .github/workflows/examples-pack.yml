@@ -1,0 +1,68 @@
+name: Compile language examples
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - "crates/ast/**"
+      - "crates/core/**"
+      - "crates/lang/**"
+      - "crates/png/**"
+      - "crates/sck/**"
+      - "public/examples/**"
+      - ".github/workflows/examples-pack.yml"
+  pull_request:
+    paths:
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - "crates/ast/**"
+      - "crates/core/**"
+      - "crates/lang/**"
+      - "crates/png/**"
+      - "crates/sck/**"
+      - "public/examples/**"
+      - ".github/workflows/examples-pack.yml"
+  workflow_dispatch:
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  compile:
+    name: Compile source examples
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: language-examples
+      - name: Build SCK
+        run: cargo build --locked -p nineto5-sck --features cli --bin 9to5-sck
+      - name: Compile examples
+        shell: bash
+        run: |
+          set -euo pipefail
+          for schedule in public/examples/*.9t5; do
+            echo "Compiling ${schedule}"
+            target/debug/9to5-sck info "${schedule}" >/dev/null
+          done
+          while IFS= read -r -d '' schedule; do
+            if grep -q '^---$' "${schedule}"; then
+              echo "Compiling docs example ${schedule}"
+              target/debug/9to5-sck info "${schedule}" >/dev/null
+            else
+              echo "Compiling docs source fragment ${schedule} with a temporary header"
+              temp_dir="$(mktemp -d "${schedule%/*}/.docs-compile.XXXXXX")"
+              trap 'rm -rf "${temp_dir}"' EXIT
+              {
+                printf 'name: DocsFragment\n---\n'
+                cat "${schedule}"
+              } > "${temp_dir}/example.9t5"
+              target/debug/9to5-sck info "${temp_dir}/example.9t5" >/dev/null
+              rm -rf "${temp_dir}"
+              trap - EXIT
+            fi
+          done < <(find public/examples/docs -type f -name '*.9t5' -print0 | sort -z)

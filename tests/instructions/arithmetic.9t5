@@ -1,0 +1,71 @@
+name: InstructionArithmetic
+blurb: Exercise arithmetic instructions and boundary behavior
+---
+Jan 2024 Start:
+  on Byte
+  book 127
+  overbook
+  halt if != 0
+  overbook 2
+  overbook Addend
+  halt if != 5
+  underbook
+  underbook 9
+  underbook Subtrahend
+  halt if != 119
+  recur 3
+  halt if != 101
+  recur Factor
+  halt if != 74
+
+Absolute:
+  on Signed
+  book -63
+  settle
+  halt if != 63
+  settle Negative
+  halt if != 7
+
+Division:
+  on Dividend
+  book 17
+  allot 5
+  halt if != 3
+  on Remainder
+  unshelve
+  halt if != 2
+  on Dividend
+  book 17
+  allot Divisor
+  halt if != 3
+  on Remainder
+  unshelve
+  halt if != 2
+
+CursorPreserved:
+  on Byte
+  book 10
+  inc Other
+  halt if != 10
+  on Other
+  halt if != 1
+  dec Other
+  halt if != 0
+  on Other
+  halt if != 0
+  on Byte
+  shelve &Passed
+  print
+  halt
+
+u7 Byte
+u7 Addend = 3
+u7 Subtrahend = 4
+u7 Factor = 2
+i7 Signed
+i7 Negative = -7
+u14 Dividend
+u14 Remainder
+u14 Divisor = 5
+u7 Other
+char[18] Passed = "PASS: arithmetic\n"

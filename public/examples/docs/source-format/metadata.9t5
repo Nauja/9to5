@@ -1,0 +1,7 @@
+name: MetadataExample
+author: Example
+blurb: Demonstrate schedule metadata
+calendar: 8k
+---
+Mon 30 Nov 2026 Main:
+  halt

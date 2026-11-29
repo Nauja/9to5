@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
+  <title>shelve</title>
+  <rect x="2" y="5" width="7" height="14" fill="#212530"/>
+  <line x1="9" y1="12" x2="13.5" y2="12" stroke="#b23a20" stroke-width="2"/>
+  <polygon points="15.5,12 11,9.3 11,14.7" fill="#b23a20"/>
+  <rect x="15" y="5" width="7" height="3.5" fill="none" stroke="#b23a20" stroke-width="1.4"/>
+  <rect x="15" y="9.5" width="7" height="3.5" fill="none" stroke="#6a6450" stroke-width="1.2"/>
+  <rect x="15" y="14" width="7" height="5" fill="none" stroke="#6a6450" stroke-width="1.2"/>
+</svg>

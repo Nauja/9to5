@@ -1,0 +1,65 @@
+name: InstructionControlFlow
+blurb: Exercise comparisons, branches, calls, and conditional returns
+---
+Jan 2024 Start:
+  on Value
+  book 5
+  compare 5
+  handoff Failure if !=
+  handoff SavedCompare if ==
+  handoff Failure
+
+ExpressionBranches:
+  handoff Equal if == 5
+  handoff Failure
+Equal:
+  handoff NotEqual if != 4
+  handoff Failure
+NotEqual:
+  handoff Less if < 6
+  handoff Failure
+Less:
+  handoff Greater if > 4
+  handoff Failure
+Greater:
+  handoff LessEqual if <= 5
+  handoff Failure
+LessEqual:
+  handoff GreaterEqual if >= 5
+  handoff Failure
+GreaterEqual:
+  handoff Truth if true
+  handoff Failure
+Truth:
+  consult Worker
+  handoff Success
+
+Worker:
+  on Value
+  overbook
+  return if == 6
+  handoff Failure
+
+AfterReturn:
+  halt if false
+  handoff Failure if != 6
+  shelve &Passed
+  print
+  halt if == 6
+  handoff Failure
+
+SavedCompare:
+  handoff ExpressionBranches
+
+Success:
+  handoff AfterReturn
+
+Failure:
+  on Value
+  shelve &Failed
+  print
+  halt
+
+u7 Value
+char[20] Passed = "PASS: control flow\n"
+char[20] Failed = "FAIL: control flow\n"

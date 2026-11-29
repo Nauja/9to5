@@ -1,0 +1,23 @@
+[package]
+name = "nineto5-sck-wasm"
+version = "0.1.0"
+edition = "2021"
+description = "WebAssembly bindings for the 9to5 Schedule Compiler Kit"
+license = "MIT"
+
+[lib]
+crate-type = ["cdylib"]
+
+[features]
+default = ["wasm"]
+wasm = ["dep:wasm-bindgen", "dep:serde-wasm-bindgen"]
+
+[dependencies]
+nineto5-sck = { workspace = true, features = ["std", "packer"] }
+nineto5-core = { workspace = true, features = ["std"] }
+nineto5-lang = { workspace = true, features = ["std", "source-map"] }
+nineto5-png = { workspace = true, features = ["std"] }
+serde = { workspace = true, features = ["derive", "std"] }
+serde_json = { workspace = true, features = ["std"] }
+wasm-bindgen = { workspace = true, optional = true }
+serde-wasm-bindgen = { workspace = true, optional = true }

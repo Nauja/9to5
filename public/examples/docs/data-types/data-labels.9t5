@@ -1,0 +1,7 @@
+Mon 01 Jan 2024 Main:
+  on Cells[Index]
+  book 1
+
+u14 Index = 0
+u7[1225] Cells = [0; 1225]
+Thu 04 Jan 2024 u7 DatedValue = 3

@@ -1,0 +1,56 @@
+name: InstructionDataOperations
+blurb: Exercise cursor, book, and free instructions
+---
+Jan 2024 Start:
+  on Byte
+  book 0
+  halt if != 0
+  book
+  halt if != 1
+  free 1
+  halt if != 0
+  book 127
+  book not
+
+CheckNot:
+  halt if != 0
+  book not 0
+  halt if != 1
+  book not 127
+  halt if != 0
+  book flip 0
+  halt if != 127
+
+CheckFlip:
+  book flip
+  halt if != 0
+  on Wide
+  book 0x3fff
+  halt if != 0x3fff
+  book 128
+  halt if != 128
+  book +8191
+  halt if != 8191
+  on SignedWide
+  book -8192
+  halt if != -8192
+  on FloatValue
+  book 1.5
+  halt if != 1.5
+  on Copy
+  book Source
+  halt if != 23
+  on Byte
+  free
+  halt if != 0
+  shelve &Passed
+  print
+  halt
+
+u7 Byte
+u14 Wide
+i14 SignedWide
+f14 FloatValue
+u7 Source = 23
+u7 Copy
+char[23] Passed = "PASS: data operations\n"

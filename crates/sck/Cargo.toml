@@ -1,0 +1,46 @@
+[package]
+name = "nineto5-sck"
+version = "0.1.0"
+edition = "2021"
+description = "9to5 Schedule Compiler Kit"
+license = "MIT"
+
+[lib]
+crate-type = ["rlib"]
+
+[[bin]]
+name = "9to5-sck"
+path = "src/bin/9to5-sck.rs"
+required-features = ["cli"]
+
+[features]
+default = ["std", "png", "net", "bf", "packer"]
+std = []
+# Source parsing and lowering; enabled by packer and source-compiling hosts.
+parser = ["dep:nineto5-ast"]
+# PNG package input/output for [`compile_path`] and [`load_path`].
+png = ["dep:nineto5-png"]
+# HTTP(S) schedule URLs for [`compile_path`] ([`UrlPacker`]).
+net = ["dep:ureq", "parser"]
+# `9to5-sck` binary; the `pack` subcommand additionally requires `packer`.
+# `unpack` of remote `.9t5c` / `.png` also needs `net` (+ `png` for PNG inputs).
+cli = ["dep:clap", "std", "parser"]
+# Serialization and output APIs for creating `.9t5c` packages, plus the CLI `pack` command.
+# Rendering is only needed when both packing and PNG support are enabled.
+packer = ["std", "parser", "nineto5-png?/render"]
+# Brainfuck (`.b` / `.bf`) and Ook! (`.ook`) source conversion for the packer.
+bf = ["packer", "dep:nineto5-bf"]
+
+[dependencies]
+nineto5-core = { workspace = true, features = ["std"] }
+nineto5-ast = { workspace = true, default-features = false, features = ["std", "yaml", "parser"], optional = true }
+nineto5-bf = { workspace = true, optional = true }
+nineto5-lang = { workspace = true, features = ["std", "source-map"] }
+nineto5-png = { workspace = true, optional = true, features = ["std"] }
+anyhow = { workspace = true, default-features = false, features = ["std"] }
+serde = { workspace = true, default-features = false, features = ["derive", "std"] }
+serde_json = { workspace = true, default-features = false, features = ["std"] }
+postcard = { workspace = true }
+thiserror = { workspace = true }
+ureq = { version = "2", optional = true }
+clap = { version = "4", features = ["derive"], optional = true }

@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
+  <title>advance</title>
+  <rect x="6" y="2" width="12" height="20" fill="#f1ead8" stroke="#6a6450" stroke-width="1.5"/>
+  <rect x="8" y="15" width="8" height="5" fill="#212530"/>
+  <line x1="12" y1="6" x2="12" y2="14" stroke="#b23a20" stroke-width="1.6"/>
+  <polygon points="12,3.5 9,9 15,9" fill="#b23a20"/>
+</svg>

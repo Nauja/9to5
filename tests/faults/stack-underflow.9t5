@@ -1,0 +1,6 @@
+name: StackUnderflowFault
+blurb: "Expected runtime fault: unshelve from an empty stack"
+---
+Jan 2024 Start:
+  unshelve
+  halt

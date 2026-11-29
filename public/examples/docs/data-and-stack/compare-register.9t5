@@ -1,0 +1,22 @@
+name: CompareRegister
+blurb: Consult preserves a caller's saved comparison
+---
+Mon 30 Nov 2026 Main:
+  on Value
+  compare 5
+  consult Helper
+  handoff High if >
+  shelve 'L'
+  handoff Done
+High:
+  shelve 'H'
+Done:
+  println
+  halt
+
+Helper:
+  on Value
+  compare 0
+  return
+
+u7 Value = 3

@@ -1,0 +1,46 @@
+[package]
+name = "nineto5-pico"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+description = "9to5 runtime and UART services for RP2040"
+build = "build.rs"
+
+[[bin]]
+name = "9to5-pico"
+path = "src/main.rs"
+required-features = ["firmware"]
+
+[features]
+default = []
+firmware = [
+    "dep:cortex-m",
+    "dep:cortex-m-rt",
+    "dep:embedded-alloc",
+    "dep:embedded-hal",
+    "dep:embedded-hal-bus",
+    "dep:embedded-sdmmc",
+    "dep:panic-halt",
+    "dep:rp2040-boot2",
+    "dep:rp2040-hal",
+]
+# Embed a compiled calendar package in flash and initialize matching SRAM
+# storage from it instead of mounting an SD card at startup.
+embedded-calendar = ["firmware"]
+
+[dependencies]
+embedded-hal = { version = "1.0", default-features = false, optional = true }
+embedded-hal-bus = { version = "0.3", default-features = false, optional = true }
+embedded-sdmmc = { version = "0.8.1", default-features = false, optional = true }
+nineto5-core.workspace = true
+nineto5-lang = { workspace = true, features = ["alloc", "spi", "gpio", "uart"] }
+cortex-m = { version = "0.7.7", optional = true }
+cortex-m-rt = { version = "0.7.5", optional = true }
+embedded-alloc = { version = "0.7", optional = true }
+panic-halt = { version = "1", optional = true }
+rp2040-boot2 = { version = "0.3", optional = true }
+rp2040-hal = { version = "0.12", default-features = false, features = ["critical-section-impl", "rt"], optional = true }
+
+[build-dependencies]
+nineto5-sck = { workspace = true, features = ["packer"] }
+

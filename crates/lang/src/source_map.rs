@@ -1,0 +1,195 @@
+//! Source-location and display metadata attached to compiled calendar packages.
+
+#[cfg(feature = "source-map")]
+use crate::schedule::Schedule;
+#[cfg(feature = "source-map")]
+use crate::std::string::String;
+#[cfg(feature = "source-map")]
+use crate::std::vec::Vec;
+#[cfg(feature = "source-map")]
+use crate::{ArenaIndex, CalendarDay, BITS_PER_DAY, U14, U7};
+#[cfg(feature = "source-map")]
+use hashbrown::HashMap;
+use serde::{Deserialize, Serialize};
+
+/// Source and compiled locations for calendar days, instructions, and slots.
+/// This remains an empty type when source-map support is disabled so package
+/// construction has the same API in both feature configurations.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SourceMap {
+    /// Exclusive end of the executable opcode words in the shared arena.
+    #[cfg(feature = "source-map")]
+    #[serde(default)]
+    pub opcode_end: U14,
+    /// Number of initialized words in the fixed-capacity shared arena.
+    #[cfg(feature = "source-map")]
+    #[serde(default)]
+    pub arena_size: U14,
+    /// Number of compiled calendar days represented in the program map.
+    #[cfg(feature = "source-map")]
+    #[serde(default)]
+    pub program_map_size: U14,
+    /// Index of the entry schedule in [`Self::schedules`].
+    #[cfg(feature = "source-map")]
+    #[serde(default)]
+    pub entry: u32,
+    /// Schedule metadata and authored sources, kept outside the runtime image.
+    #[cfg(feature = "source-map")]
+    #[serde(default)]
+    pub schedules: Vec<Schedule>,
+    /// Display metadata for record values, kept outside runtime memory.
+    #[cfg(feature = "source-map")]
+    #[serde(default)]
+    pub record_types: Vec<RecordType>,
+    /// Number of initialized entries in the fixed calendar type table.
+    #[cfg(feature = "source-map")]
+    #[serde(default)]
+    pub type_count: usize,
+    /// Event-bit values for authored instruction days, kept for calendar views.
+    #[cfg(feature = "source-map")]
+    #[serde(default)]
+    pub event_bytes: HashMap<CalendarDay, U7>,
+    /// Label metadata keyed by each label entry's absolute arena word index.
+    #[cfg(feature = "source-map")]
+    #[serde(default)]
+    pub labels: HashMap<CalendarDay, SourceMapLabel>,
+    /// Compiled memory day to its authored source calendar day.
+    #[cfg(feature = "source-map")]
+    #[serde(default)]
+    pub compiled_to_source_day: HashMap<CalendarDay, u32>,
+    /// Instruction-start address to the compiled day containing it.
+    /// This reverse index avoids scanning every source slot in display loops.
+    #[cfg(feature = "source-map")]
+    #[serde(default)]
+    pub arena_to_compiled_day: HashMap<ArenaIndex, CalendarDay>,
+    /// Per-day source and instruction metadata, indexed by compiled day.
+    #[cfg(feature = "source-map")]
+    #[serde(default)]
+    pub days: HashMap<CalendarDay, SourceMapDay>,
+}
+
+/// Scalar field in a packed user-defined record.
+#[cfg(feature = "source-map")]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RecordField {
+    pub name: String,
+    pub kind: ArenaIndex,
+    pub offset: U14,
+}
+
+/// Compiled record layout used by package metadata and display tools.
+/// Offsets and size are measured in seven-bit days.
+#[cfg(feature = "source-map")]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RecordType {
+    pub name: String,
+    /// Name of the schedule that defines this record type.
+    #[serde(default)]
+    pub schedule: String,
+    pub fields: Vec<RecordField>,
+    pub span: U14,
+}
+
+/// Authored source location for one lowered instruction.
+#[cfg(feature = "source-map")]
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct SourceMapInstruction {
+    /// Exact authored instruction text, e.g. `"book +2h"`.
+    pub raw: String,
+    /// 1-based line number in the source schedule.
+    pub line_no: u32,
+    /// Authored source day counted from 0001-01-01, before compiler relocation.
+    #[serde(default)]
+    pub source_day: u32,
+}
+
+/// Tooling/source identity for one runtime label-table entry.
+#[cfg(feature = "source-map")]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SourceMapLabel {
+    /// Qualified label name (`Schedule.Label`) or bare globally exported name.
+    pub name: String,
+    /// Index of the schedule that defined the label.
+    pub schedule: u32,
+    /// Authored source-calendar day before compiler relocation.
+    pub source_day: u32,
+    /// Whether this authored label is exported globally.
+    #[serde(default)]
+    pub global: bool,
+}
+
+#[cfg(feature = "source-map")]
+impl SourceMapLabel {
+    pub fn bare_name(&self) -> &str {
+        self.name
+            .split_once('.')
+            .map(|(_, name)| name)
+            .unwrap_or(self.name.as_str())
+    }
+}
+
+/// Source-map metadata for every working-hour slot in a compiled day.
+#[cfg(feature = "source-map")]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SourceMapDay {
+    #[serde(default)]
+    pub slots: [SourceMapSlot; BITS_PER_DAY as usize],
+}
+
+#[cfg(feature = "source-map")]
+impl Default for SourceMapDay {
+    fn default() -> Self {
+        Self {
+            slots: core::array::from_fn(|_| SourceMapSlot::default()),
+        }
+    }
+}
+
+/// Arena location and authored source attached to one working-hour slot.
+#[cfg(feature = "source-map")]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SourceMapSlot {
+    pub instruction: ArenaIndex,
+    pub source: SourceMapInstruction,
+}
+
+#[cfg(feature = "source-map")]
+impl SourceMap {
+    /// Number of labels recorded in the source map.
+    pub fn label_count(&self) -> usize {
+        self.labels.len()
+    }
+
+    /// Iterate over label indices in a stable order for tools and displays.
+    pub fn label_indices(&self) -> impl Iterator<Item = CalendarDay> + '_ {
+        let mut indices = self.labels.keys().copied().collect::<Vec<_>>();
+        indices.sort_unstable();
+        indices.into_iter()
+    }
+
+    pub fn instruction_for_slot(&self, day: CalendarDay, hour: u8) -> Option<ArenaIndex> {
+        let slot = self.days.get(&day)?.slots.get(hour as usize)?;
+        (slot.instruction != 0).then_some(slot.instruction)
+    }
+
+    pub fn source_for_slot(&self, day: CalendarDay, hour: u8) -> Option<&SourceMapInstruction> {
+        let slot = self.days.get(&day)?.slots.get(hour as usize)?;
+        (!slot.source.raw.is_empty()).then_some(&slot.source)
+    }
+
+    /// Find the compiled day containing an instruction start.
+    pub fn compiled_day_for_instruction(&self, instruction: ArenaIndex) -> Option<CalendarDay> {
+        self.arena_to_compiled_day.get(&instruction).copied()
+    }
+
+    pub fn source_day_for_day(&self, day: CalendarDay) -> Option<u32> {
+        self.compiled_to_source_day.get(&day).copied()
+    }
+
+    pub fn source_day_for_calendar_day(&self, day: i32) -> Option<u32> {
+        if day < 0 || day > i32::from(nineto5_core::U14_MAX) {
+            return None;
+        }
+        self.source_day_for_day(day as CalendarDay)
+    }
+}

@@ -1,0 +1,62 @@
+name: NinetyNineBottles
+author: "9to5"
+blurb: Sing the 99 bottles song with a countdown loop
+calendar: 16k
+---
+# Print each verse, using separate text for one bottle and no bottles.
+Mon 30 Nov 2026 Main:
+  on Bottles
+  handoff NoBottles if == 0
+  handoff OneBottle if == 1
+  shelve
+  print
+  shelve &WallPlural
+  print
+  on Bottles
+  shelve
+  print
+  shelve &BeerPlural
+  print
+  shelve &TakeDown
+  print
+  on Bottles
+  dec Bottles
+  handoff Main
+
+OneBottle:
+  shelve 1
+  print
+  shelve &WallSingular
+  print
+  shelve 1
+  print
+  shelve &BeerSingular
+  print
+  shelve &TakeDown
+  print
+  on Bottles
+  dec Bottles
+  handoff Main
+
+NoBottles:
+  shelve &NoMoreWall
+  print
+  shelve &NoMoreBeer
+  print
+  shelve &StoreMore
+  print
+  shelve &NinetyNineWall
+  println
+  halt
+
+# The count is seven-bit; the verse data is stored as typed character arrays.
+u7 Bottles = 99
+char[] WallPlural = " bottles of beer on the wall,\n"
+char[] BeerPlural = " bottles of beer.\n"
+char[] WallSingular = " bottle of beer on the wall,\n"
+char[] BeerSingular = " bottle of beer.\n"
+char[] TakeDown = "Take one down, pass it around,\n"
+char[] NoMoreWall = "No more bottles of beer on the wall,\n"
+char[] NoMoreBeer = "no more bottles of beer.\n"
+char[] StoreMore = "Go to the store and buy some more,\n"
+char[] NinetyNineWall = "99 bottles of beer on the wall."

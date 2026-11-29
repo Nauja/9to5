@@ -1,0 +1,11 @@
+name: Hello
+author: "9to5"
+blurb: "Print a zero-terminated string"
+---
+Mon 30 Nov 2026
+Print:
+  09:00 shelve &Message
+  10:00 println
+
+Wed 02 Dec 2026
+char[] Message = "Hello, 9to5!"

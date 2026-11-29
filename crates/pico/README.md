@@ -1,0 +1,54 @@
+# 9to5 Pico
+
+No-std UART and memory support for running 9to5 on RP2040-based boards.
+
+`UartIoService<U>` wraps any `embedded-io` UART that implements `ReadReady`,
+`Read`, and `Write`. The enabled UART in `rp2040-hal` provides these traits.
+The adapter returns `NoInput` while the receive FIFO is empty, allowing the
+machine to wait for input without blocking its execution loop.
+
+The default firmware loads a calendar from an SD card into SRAM at startup. The
+`embedded-calendar` feature instead embeds a compiled package in flash and
+copies its calendar image into matching SRAM storage at startup. For embedded
+builds, the calendar profile is selected from the package (`2k`,
+`4k`, `8k`, or `16k`). In both modes, the machine runs from the mutable
+SRAM calendar; it does not access the SD card or embedded flash image during
+execution.
+
+## RP2040 firmware entry point
+
+The `firmware` feature enables the `9to5-pico` binary. It initializes the
+RP2040 clocks and UART0 on GPIO0/GPIO1 at 115200 baud. By default it mounts a
+FAT SD card on SPI0 (GP16 MISO, GP17 CS, GP18 SCK, GP19 MOSI) and loads
+`CALENDAR.9T5C` from the root. The card should have an MBR partition with a FAT
+filesystem. The binary reserves a 128 KiB allocator heap for runtime metadata;
+the return stack is a fixed 128-frame array.
+
+To embed a calendar instead, set `NINETO5_PICO_EMBEDDED_CALENDAR` to either a
+`.9t5` source schedule or a `.9t5c` package, then enable `embedded-calendar`.
+Source schedules are compiled by SCK during the host build. The calendar type
+in the source header or package determines the runtime storage size. Select
+`2k`, `4k`, `8k`, or `16k` in the schedule header
+to choose the corresponding image size:
+
+```sh
+NINETO5_PICO_EMBEDDED_CALENDAR=public/examples/hello.9t5 \
+  cargo build --release --target thumbv6m-none-eabi \
+  -p nineto5-pico --features embedded-calendar --bin 9to5-pico
+```
+
+The build embeds only the selected calendar image, so package source-map data
+is not placed in flash. The feature omits SD-card initialization and fails the
+build when the input is missing or malformed.
+
+Build the firmware with:
+
+```sh
+cargo build --release --target thumbv6m-none-eabi \
+  -p nineto5-pico --features firmware --bin 9to5-pico
+```
+
+The crate supplies the RP2040 memory/linker layout for a 2 MiB flash board.
+Flash the resulting ELF/UF2 with the tool used by your board setup.
+
+License: MIT.

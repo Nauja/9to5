@@ -1,0 +1,1105 @@
+.page {
+  padding: 28px 12px 72px;
+  min-height: 100vh;
+  font-family: var(--font-mono, "IBM Plex Mono", "Courier New", monospace);
+  scroll-padding-top: 3.5rem;
+}
+
+.siteNav {
+  position: sticky;
+  top: 0;
+  z-index: 20;
+  width: 100%;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: flex-end;
+  gap: 10px 18px;
+  margin-top: 28px;
+  padding: 12px 20px;
+  border-bottom: 2px solid #504b40;
+  background: rgba(232, 225, 211, 0.94);
+  backdrop-filter: blur(6px);
+}
+
+.navLinks {
+  display: flex;
+  align-items: baseline;
+  margin-left: auto;
+}
+
+.features,
+.downloads,
+.usage,
+.documentation {
+  scroll-margin-top: 3.5rem;
+}
+
+.siteNav a {
+  color: #4a453a;
+  text-decoration: none;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+}
+
+.siteNav a:hover,
+.siteNav a:focus-visible {
+  color: #a33a29;
+}
+
+.siteNav .navLinks .nav-link {
+  padding: 0;
+  color: #4a453a;
+}
+
+.siteNav .navLinks .nav-link:hover,
+.siteNav .navLinks .nav-link:focus-visible {
+  color: #a33a29;
+}
+
+.navLinks > a::before {
+  content: '|';
+  margin-right: 0.85rem;
+  color: #696253;
+  font-weight: 700;
+}
+
+.siteNav a.navBrand {
+  margin-right: 16px;
+  font-family: var(--font-display, "Fraunces", Georgia, serif);
+  font-size: 1.15rem;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  text-transform: none;
+  color: #a33a29;
+}
+
+.hero {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding-bottom: 0;
+}
+
+.heroCopy {
+  padding-bottom: 0;
+}
+
+.titleBlock {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.titleRow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px 24px;
+}
+
+.brand {
+  margin: 0;
+  font-family: var(--font-display, "Fraunces", Georgia, serif);
+  font-size: clamp(4.2rem, 14vw, 7.5rem);
+  font-weight: 800;
+  line-height: 0.9;
+  letter-spacing: 0.06em;
+  color: #a33a29;
+}
+
+.tagline {
+  margin: 0;
+  font-family: var(--font-display, "Fraunces", Georgia, serif);
+  font-size: clamp(0.95rem, 1.6vw, 1.15rem);
+  font-weight: 700;
+  line-height: 1.35;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: #696253;
+}
+
+.tryIt {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  margin-left: auto;
+  font-family: var(--font-display, "Fraunces", Georgia, serif);
+  font-size: clamp(0.95rem, 1.6vw, 1.15rem);
+  font-weight: 700;
+  font-style: italic;
+  line-height: 1;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  text-decoration: none;
+  color: #a33a29;
+}
+
+.tryIt:hover,
+.tryIt:focus-visible {
+  color: #7a2a1e;
+}
+
+.tryIt svg {
+  width: 1.15rem;
+  height: 1.15rem;
+  flex-shrink: 0;
+}
+
+.siteNav a.githubLink {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  margin-left: 8px;
+  font-family: var(--font-display, "Fraunces", Georgia, serif);
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: none;
+  color: #696253;
+}
+
+.siteNav .navLinks .githubLink {
+  margin-left: 8px;
+  color: #696253;
+}
+
+.siteNav a.githubLink:hover,
+.siteNav a.githubLink:focus-visible {
+  color: #a33a29;
+}
+
+.siteNav a.githubLink svg {
+  width: 1rem;
+  height: 1rem;
+  flex-shrink: 0;
+}
+
+@media (max-width: 991.98px) {
+  .siteNav {
+    align-items: center;
+    justify-content: space-between;
+    gap: 0;
+    padding: 10px 14px;
+  }
+
+  .siteNav a.navBrand {
+    margin-right: auto;
+  }
+
+  .siteNav :global(.navbar-toggler) {
+    padding: 0.4rem 0.55rem;
+    border: 2px solid #504b40;
+    border-radius: 0;
+    box-shadow: none;
+  }
+
+  .siteNav :global(.navbar-toggler:hover),
+  .siteNav :global(.navbar-toggler:focus-visible) {
+    border-color: #a33a29;
+  }
+
+  .siteNav :global(.navbar-collapse) {
+    flex-basis: 100%;
+  }
+
+  .navLinks {
+    align-items: stretch;
+    gap: 0;
+    margin: 10px 0 0;
+    border-top: 1px solid #bdb5a5;
+  }
+
+  .siteNav .navLinks .nav-link {
+    display: flex;
+    align-items: center;
+    min-height: 40px;
+    padding: 7px 2px;
+    border-bottom: 1px solid #bdb5a5;
+  }
+
+  .navLinks > a::before {
+    content: none;
+  }
+
+  .siteNav .navLinks .githubLink {
+    margin-left: 0;
+  }
+}
+
+.heroVisual {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  min-height: 36rem;
+  padding: 12px;
+  box-sizing: border-box;
+  scroll-margin-top: 1rem;
+  background:
+    linear-gradient(145deg, rgba(255, 252, 238, 0.55), rgba(139, 104, 54, 0.08)),
+    #f4f0e6;
+  border: 1px solid #bdb5a5;
+  box-shadow: 0 4px 18px #433c2d16;
+}
+
+.heroStage {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
+  gap: 10px;
+  align-items: center;
+  flex: 1 1 auto;
+  width: 100%;
+  min-height: 0;
+}
+
+.heroVisual:has(:global(.month-grid)) .heroStage,
+.heroVisual:has(:global(.year-grid)) .heroStage {
+  flex-basis: auto;
+}
+
+.heroPlayer {
+  display: flex;
+  flex-direction: column;
+  width: 80%;
+  min-width: 0;
+  min-height: 0;
+  height: auto;
+  align-self: stretch;
+  justify-self: center;
+  /* Visible so the week-grid hard shadow isn't clipped; padding on .hero reserves room. */
+  overflow: visible;
+}
+
+@media (max-width: 980px) {
+  .heroPlayer {
+    width: 100%;
+  }
+}
+
+.heroPlayer > :last-child {
+  flex: 1 1 auto;
+  min-height: 0;
+}
+
+@media (min-width: 981px) {
+  .titleRow .tryIt {
+    margin-right: calc(10% + 1.25rem);
+  }
+}
+
+/* Give the homepage's week preview a little more vertical room than embeds. */
+.heroVisual .heroPlayer :global(.week-grid) {
+  grid-template-rows: auto repeat(8, minmax(48px, auto)) auto;
+}
+
+.heroVisual:has(:global(.month-grid)) .heroPlayer,
+.heroVisual:has(:global(.year-grid)) .heroPlayer {
+  height: auto;
+  overflow: visible;
+}
+
+.features {
+  padding-top: 48px;
+  max-width: none;
+}
+
+.assemblerIntro {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
+  align-items: start;
+  gap: 28px;
+  padding-top: 48px;
+}
+
+.typesIntro {
+  display: grid;
+  grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
+  align-items: start;
+  gap: 28px;
+  padding-top: 48px;
+}
+
+.assemblerTitle {
+  margin: 0 0 10px;
+  font-family: var(--font-display, "Fraunces", Georgia, serif);
+  font-size: 1.35rem;
+  font-weight: 800;
+  letter-spacing: 0.02em;
+  color: #a33a29;
+}
+
+.assemblerCopy p {
+  max-width: 50rem;
+  margin: 0;
+  color: #4a453a;
+  line-height: 1.7;
+}
+
+.assemblerCopy p + p {
+  margin-top: 0.85rem;
+}
+
+.assemblerCopy code {
+  color: #a33a29;
+}
+
+.typesCopy {
+  text-align: left;
+}
+
+.typesCopy p {
+  margin: 0;
+  color: #4a453a;
+  line-height: 1.7;
+}
+
+.typesCopy p + p {
+  margin-top: 0.85rem;
+}
+
+.typesCopy code {
+  color: #a33a29;
+}
+
+.featureSourceEmbed {
+  display: block;
+  align-self: stretch;
+  min-width: 0;
+  width: 100%;
+  border: 0;
+}
+
+.features h2,
+.downloads h2,
+.usage h2,
+.documentation h2 {
+  margin: 0 0 10px;
+  font-family: var(--font-display, "Fraunces", Georgia, serif);
+  font-size: 1.35rem;
+  font-weight: 800;
+  letter-spacing: 0.02em;
+  color: #a33a29;
+}
+
+.downloads,
+.usage,
+.documentation {
+  padding-top: 48px;
+  max-width: none;
+}
+
+@media (max-width: 760px) {
+  .assemblerIntro {
+    grid-template-columns: 1fr;
+    gap: 18px;
+  }
+
+  .typesIntro {
+    grid-template-columns: 1fr;
+    gap: 18px;
+  }
+}
+
+.downloads h2,
+.usage h2,
+.documentation h2 {
+  margin-bottom: 10px;
+}
+
+.releaseTitle {
+  display: inline-block;
+  margin: 0 0 22px;
+  color: #a33a29;
+  font: 700 0.95rem/1.4 var(--font-mono, "IBM Plex Mono", "Courier New", monospace);
+  letter-spacing: 0.04em;
+  white-space: nowrap;
+}
+
+.releaseTitle a {
+  color: inherit;
+  text-decoration: underline;
+  text-decoration-color: transparent;
+  text-underline-offset: 3px;
+  transition: text-decoration-color 120ms ease;
+}
+
+.releaseTitle a:hover,
+.releaseTitle a:focus-visible {
+  text-decoration-color: currentColor;
+}
+
+.releaseDescription {
+  max-width: 60rem;
+  margin: -12px 0 28px;
+  color: #4a453a;
+  line-height: 1.55;
+}
+
+.releaseDescription > :first-child {
+  margin-top: 0;
+}
+
+.releaseDescription > :last-child {
+  margin-bottom: 0;
+}
+
+.releaseDescription h1,
+.releaseDescription h2,
+.releaseDescription h3,
+.releaseDescription h4,
+.releaseDescription h5,
+.releaseDescription h6 {
+  margin: 14px 0 6px;
+  color: var(--ink, #212530);
+  font-family: var(--font-mono, "IBM Plex Mono", "Courier New", monospace);
+  font-size: 0.9rem;
+  font-weight: 700;
+}
+
+.releaseDescription p,
+.releaseDescription ul,
+.releaseDescription ol {
+  margin-top: 0;
+  margin-bottom: 8px;
+}
+
+.releaseDescription code {
+  font-family: var(--font-mono, "IBM Plex Mono", "Courier New", monospace);
+  font-size: 0.92em;
+}
+
+.releaseDescription a {
+  color: #a33a29;
+}
+
+.downloads > .featuresLead {
+  margin-bottom: 6px;
+}
+
+.sourceBox {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  max-height: 100%;
+  width: 100%;
+  overflow: hidden;
+  border: 2px solid var(--ink, #212530);
+  background: var(--card, #fbf7eb);
+  box-shadow: 6px 6px 0 rgba(33, 37, 48, 0.22);
+}
+
+.sourceTitle {
+  position: relative;
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 10px;
+  border-bottom: 2px solid var(--ink, #212530);
+  color: var(--ink, #212530);
+  background: var(--paper-deep, #e6dcc3);
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.2em;
+  text-transform: uppercase;
+}
+
+.sourceContent {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-items: start;
+  gap: 12px;
+  flex: 1 1 auto;
+  min-height: 0;
+  min-width: 0;
+  box-sizing: border-box;
+  overflow: hidden;
+  padding: 14px 12px 14px 16px;
+  background: var(--card, #fbf7eb);
+}
+
+.sourceContentCopyable {
+  grid-template-columns: minmax(0, 1fr) auto;
+}
+
+.sourceContentText {
+  min-width: 0;
+}
+
+.sourceUsageBox {
+  margin: 0 0 28px;
+  width: 100%;
+}
+
+.sourceUsageBox:last-child {
+  margin-bottom: 0;
+}
+
+.usageCode {
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  font: 13px/1.55 var(--font-mono, "IBM Plex Mono", "Courier New", monospace);
+  color: var(--ink, #212530);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.usageCopy {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+  padding: 2px 4px;
+  border: 0;
+  background: transparent;
+  color: var(--ink, #212530);
+  cursor: pointer;
+  font: 600 11px/1 var(--font-mono, "IBM Plex Mono", "Courier New", monospace);
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+
+.usageCopy:hover,
+.usageCopy:focus-visible {
+  color: #a33a29;
+}
+
+.usageCopy svg {
+  width: 14px;
+  height: 14px;
+  flex-shrink: 0;
+}
+
+.usage .sectionLead {
+  margin-bottom: 14px;
+}
+
+.usage .sectionLead:not(:first-of-type) {
+  margin-top: 8px;
+}
+
+.sectionLead code {
+  font-family: var(--font-mono, "IBM Plex Mono", "Courier New", monospace);
+  font-size: 0.92em;
+  color: #a33a29;
+}
+
+.sectionLead {
+  margin: 0 0 28px;
+  max-width: 40rem;
+  color: #4a453a;
+  line-height: 1.55;
+}
+
+.downloadVariants {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0;
+  margin: 0 0 28px;
+}
+
+.allReleases {
+  margin: -16px 0 28px;
+  text-align: right;
+  font-size: 0.85rem;
+}
+
+.allReleases a {
+  color: #a33a29;
+  text-underline-offset: 3px;
+}
+
+.documentation .downloadVariants {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+
+.downloadSubsection {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  padding: 8px 24px 24px;
+  min-width: 0;
+}
+
+.downloadSubsection + .downloadSubsection {
+  border-left: 1px solid #cfc8ba;
+}
+
+.downloadSubsectionTitle {
+  display: flex;
+  align-items: baseline;
+  justify-content: flex-start;
+  gap: 12px;
+  margin: 0 0 10px;
+  font-family: var(--font-mono, "IBM Plex Mono", "Courier New", monospace);
+  font-size: 0.95rem;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  color: var(--ink, #212530);
+}
+
+.downloadSubsectionTitle small {
+  color: #696253;
+  font-size: 0.78em;
+  font-weight: 500;
+  letter-spacing: 0;
+  white-space: nowrap;
+}
+
+.downloadSubsectionLead {
+  margin: 0 0 20px;
+  max-width: none;
+  color: #4a453a;
+  line-height: 1.55;
+  font-size: 0.95rem;
+}
+
+.downloadSubsectionLead code {
+  font-family: var(--font-mono, "IBM Plex Mono", "Courier New", monospace);
+  font-size: 0.92em;
+  color: #a33a29;
+}
+
+.downloadList {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: grid;
+  justify-content: center;
+  gap: 20px 32px;
+}
+
+.downloadPlatforms {
+  grid-template-columns: repeat(3, max-content);
+  justify-content: center;
+  justify-items: center;
+  margin-top: auto;
+  margin-bottom: 0;
+  gap: 20px 36px;
+}
+
+.downloads .featureBody code {
+  font-family: var(--font-mono, "IBM Plex Mono", "Courier New", monospace);
+  font-size: 0.92em;
+  color: #a33a29;
+}
+
+.docDownload {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  text-align: center;
+}
+
+.documentation .docDownload {
+  margin-top: auto;
+}
+
+.docFormats {
+  margin: 0;
+  font-family: var(--font-mono, "IBM Plex Mono", "Courier New", monospace);
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: #4a453a;
+}
+
+.docFormats a {
+  color: #a33a29;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.docFolderLink {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  font-family: var(--font-mono, "IBM Plex Mono", "Courier New", monospace);
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: #a33a29;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.docFolderLink .downloadIcon {
+  color: #4a453a;
+}
+
+.downloadItem {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.downloadIcon {
+  width: 2.75rem;
+  height: 2.75rem;
+  color: #4a453a;
+}
+
+.downloadItem > a {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  font-family: var(--font-mono, "IBM Plex Mono", "Courier New", monospace);
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: #a33a29;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.downloadItem > a .downloadIcon {
+  color: #4a453a;
+}
+
+.downloadItemLabel {
+  display: inline-flex;
+  align-items: baseline;
+  justify-content: center;
+  gap: 5px;
+}
+
+.featuresLead {
+  margin: 0 0 28px;
+  max-width: 40rem;
+  color: #4a453a;
+  line-height: 1.55;
+}
+
+.consoleLayout {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  align-items: stretch;
+  gap: 20px;
+}
+
+.consolePreview {
+  grid-column: span 1;
+  align-self: start;
+  min-width: 0;
+  margin: 0;
+  overflow: hidden;
+  padding: 4px;
+  border: 3px solid #000;
+  background: #000;
+  box-shadow: 6px 6px 0 rgba(33, 37, 48, 0.22);
+}
+
+.consolePreview img {
+  display: block;
+  width: 100%;
+  height: auto;
+  aspect-ratio: 1;
+  image-rendering: pixelated;
+}
+
+.consoleTableWrap {
+  display: flex;
+  grid-column: span 3;
+  overflow-x: auto;
+  border: 2px solid var(--ink, #212530);
+  background: var(--card, #fbf7eb);
+  box-shadow: 6px 6px 0 rgba(33, 37, 48, 0.22);
+}
+
+.consoleTable {
+  width: 100%;
+  height: 100%;
+  border-collapse: collapse;
+  color: var(--ink, #212530);
+  font-size: 12px;
+  line-height: 1.55;
+}
+
+.consoleTable th,
+.consoleTable td {
+  padding: 10px 14px;
+  border-bottom: 1px solid #c2b292;
+  text-align: left;
+  vertical-align: top;
+}
+
+.consoleTable tr:last-child th,
+.consoleTable tr:last-child td {
+  border-bottom: 0;
+}
+
+.consoleTable th {
+  width: 150px;
+  color: #a33a29;
+  font-family: var(--font-mono, "IBM Plex Mono", "Courier New", monospace);
+  font-size: 10px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+
+.featureList {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 18px 20px;
+}
+
+.featurePanel {
+  display: flex;
+  flex-direction: column;
+  box-sizing: border-box;
+  width: calc((100% - 40px) / 3);
+  min-width: 0;
+  border: 2px solid var(--ink, #212530);
+  background: var(--card, #fbf7eb);
+  box-shadow: 6px 6px 0 rgba(33, 37, 48, 0.22);
+}
+
+.featureListFour .featurePanel {
+  width: calc((100% - 60px) / 4);
+}
+
+.featurePanel .sourceContent {
+  padding: 0;
+}
+
+.featurePanel .sourceContentText {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+}
+
+.featureTitle {
+  margin: 0;
+  font-family: var(--font-mono, "IBM Plex Mono", "Courier New", monospace);
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.2em;
+  text-transform: uppercase;
+  background: var(--paper-deep, #e6dcc3);
+  border-bottom: 2px solid var(--ink, #212530);
+  padding: 6px 10px;
+  color: var(--ink, #212530);
+}
+
+.featureBody {
+  margin: 0;
+  flex: 1 1 auto;
+  padding: 12px 12px 10px;
+  color: #4a453a;
+  line-height: 1.55;
+}
+
+.featureBody a {
+  color: #a33a29;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.featureExamples {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  align-items: center;
+  gap: 6px;
+  margin: auto 10px 12px;
+  padding: 0;
+}
+
+.featureExamples > div:only-child {
+  grid-column: 1 / -1;
+}
+
+.featureExamples > div:not(.featureExampleArrow) {
+  padding: 8px;
+  background: #f5f0e3;
+  min-width: 0;
+  overflow-x: auto;
+  align-self: stretch;
+}
+
+.featureExampleArrow {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: #a33a29;
+  line-height: 0;
+  padding: 0 2px;
+}
+
+.featureExampleArrow svg {
+  width: 1.1rem;
+  height: 1.1rem;
+}
+
+.featureExamples h4 {
+  margin: 0 0 5px;
+  font-size: 0.72rem;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: #6d6250;
+}
+
+.featureExamples > div:last-child h4 {
+  color: #a33a29;
+}
+
+.featureCalendar {
+  width: 100%;
+  border-collapse: collapse;
+  table-layout: fixed;
+  font: 11px/1.1 var(--font-mono, "IBM Plex Mono", "Courier New", monospace);
+}
+
+.featureCalendar th,
+.featureCalendar td {
+  border: 1px solid #c2b292;
+  height: 18px;
+  text-align: center;
+  padding: 1px 2px;
+}
+
+.featureCalendar thead th,
+.featureCalendar tbody th {
+  background: #e7dfca;
+  font-weight: 600;
+}
+
+.featureCalendar th:first-child {
+  width: 44px;
+  text-align: right;
+  padding-right: 4px;
+}
+
+.calEmpty {
+  background: #f8f1e0;
+}
+
+.calEvent {
+  background: #e6cf98;
+  color: #a33a29;
+  font-weight: 800;
+}
+
+.calCursor {
+  background: #f8e9b5;
+  color: #a33a29;
+  font-weight: 800;
+  box-shadow: inset 0 0 0 1.5px #a33a29;
+}
+
+.calLunchRow > * {
+  background: repeating-linear-gradient(135deg, #ddd6c8, #ddd6c8 4px, #e8e2d6 4px, #e8e2d6 8px);
+  color: #827b70;
+}
+
+.calDisabled {
+  color: #827b70;
+  font-weight: 700;
+}
+
+.siteFooter {
+  margin-top: 56px;
+  padding-top: 18px;
+  border-top: 2px solid #504b40;
+  text-align: right;
+}
+
+.siteFooter p {
+  margin: 0;
+  font-size: 11px;
+  letter-spacing: 0.06em;
+  color: #696253;
+}
+
+@media (max-width: 820px) {
+  .consoleLayout {
+    grid-template-columns: 1fr;
+  }
+
+  .consolePreview {
+    max-width: 480px;
+  }
+
+  .consoleTableWrap {
+    grid-column: span 1;
+  }
+
+  .brand {
+    letter-spacing: 0.04em;
+  }
+
+  .heroStage {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: minmax(0, 1fr);
+  }
+
+  .heroVisual {
+    width: 100%;
+  }
+
+  .heroPlayer {
+    width: 100%;
+  }
+
+  .featurePanel,
+  .featureListFour .featurePanel {
+    width: calc((100% - 20px) / 2);
+  }
+
+  .downloadVariants {
+    grid-template-columns: 1fr;
+  }
+
+  .documentation .downloadVariants {
+    grid-template-columns: 1fr;
+  }
+
+  .downloadSubsection {
+    padding: 20px 0 24px;
+  }
+
+  .downloadSubsection + .downloadSubsection {
+    border-left: none;
+    border-top: 1px solid #cfc8ba;
+  }
+}
+
+@media (max-width: 520px) {
+  .page {
+    padding: 16px 14px 56px;
+  }
+
+  .featurePanel,
+  .featureListFour .featurePanel {
+    width: 100%;
+  }
+}
+
+@media (max-width: 768px) {
+  .usageCopyLabel {
+    display: none;
+  }
+}

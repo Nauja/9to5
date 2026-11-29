@@ -1,0 +1,19 @@
+name: BranchCallReturn
+blurb: Branch around a call and return from a routine
+calendar: 8k
+---
+Mon 30 Nov 2026 Main:
+  on Value
+  handoff Done if == 0
+  consult Increment
+  shelve &Value
+  println
+Done:
+  halt
+
+Increment:
+  on Value
+  inc Value
+  return
+
+u7 Value = 1

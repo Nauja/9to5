@@ -1,0 +1,19 @@
+name: ImplicitSlots
+blurb: Continue untimed instructions onto the next workday
+calendar: 8k
+---
+Mon 30 Nov 2026 Main:
+  on Ready
+  book 1
+  on Active
+  book 1
+  on Visible
+  book 1
+  on Complete
+  book 1
+  halt
+
+bool Ready = false
+bool Active = false
+bool Visible = false
+bool Complete = false

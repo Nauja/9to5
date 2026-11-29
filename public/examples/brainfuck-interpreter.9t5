@@ -1,0 +1,184 @@
+name: BrainfuckInterpreter
+author: 9to5
+blurb: Interpret Brainfuck from stdin with a full calendar tape
+---
+# When prompted, enter the Brainfuck program to interpret as the first input line.
+# The first input line is buffered in the Source byte array. Bytes after its
+# newline remain on stdin for the Brainfuck `,` instruction. Source pointers
+# are offsets into that array, so the interpreter can read any source byte
+# without treating a day address as a label-table index.
+
+# Interpreter instructions begin at address zero.
+Mon 30 Nov 2026 SourceRead:
+  on _Src
+  halt if == _SrcEnd
+  on Source[_Src]
+  brief
+  on Source[_Src]
+  unshelve
+
+SourceCheck:
+  handoff SourceDone if == _LF
+  handoff SourceDone if == 0
+  handoff SourceIncrement
+
+SourceIncrement:
+  on _Src
+  inc _Src
+  handoff SourceRead
+
+SourceDone:
+  on Source[_Src]
+  book 0
+  handoff Fetch
+
+Fetch:
+  on Source[_IP]
+  halt if == 0
+  handoff DispatchA
+
+DispatchA:
+  handoff OpRight if == '>'
+  handoff OpLeft if == '<'
+  handoff OpIncrement if == '+'
+  handoff OpDecrement if == '-'
+
+DispatchB:
+  handoff OpOutput if == '.'
+  handoff OpInput if == ','
+  handoff OpOpen if == '['
+  handoff OpClose if == ']'
+
+Advance:
+  on _IP
+  inc _IP
+  handoff Fetch
+
+OpRight:
+  on _DP
+  inc _DP
+  on _DP
+  handoff DPWrapRight if == 256
+  handoff Advance
+
+OpLeft:
+  on _DP
+  handoff DPWrapLeft if == 0
+  on _DP
+  dec _DP
+  handoff Advance
+
+DPWrapRight:
+  on _DP
+  book 0
+  handoff Advance
+
+DPWrapLeft:
+  on _DP
+  book 255
+  handoff Advance
+
+OpIncrement:
+  inc Tape[_DP]
+  handoff Advance
+
+OpDecrement:
+  dec Tape[_DP]
+  handoff Advance
+
+OpOutput:
+  on Tape[_DP]
+  shelve
+  print
+  handoff Advance
+
+OpInput:
+  on Tape[_DP]
+  brief
+  unshelve
+  handoff Advance
+
+OpOpen:
+  on Tape[_DP]
+  handoff ScanForward if == 0
+  handoff Advance
+
+OpClose:
+  on Tape[_DP]
+  handoff ScanBackward if != 0
+  handoff Advance
+
+# At a zero-valued `[`, skip to its matching `]`, counting nested brackets.
+ScanForward:
+  on _Depth
+  book 1
+  handoff IncrementIPForward
+
+ScanForwardCheck:
+  on Source[_IP]
+  halt if == 0
+  handoff ScanForwardOpen if == '['
+  handoff ScanForwardClose if == ']'
+  handoff ScanForwardNext
+
+ScanForwardOpen:
+  on _Depth
+  inc _Depth
+  handoff ScanForwardNext
+
+ScanForwardClose:
+  on _Depth
+  dec _Depth
+  handoff Advance if == 0
+  handoff ScanForwardNext
+
+ScanForwardNext:
+  handoff IncrementIPForward
+
+# At a nonzero `]`, scan back to `[`. Fetch rechecks the opening bracket.
+ScanBackward:
+  on _Depth
+  book 1
+  handoff DecrementIPBackward
+
+ScanBackwardCheck:
+  on Source[_IP]
+  halt if == 0
+  handoff ScanBackwardClose if == ']'
+  handoff ScanBackwardOpen if == '['
+  handoff ScanBackwardNext
+
+ScanBackwardClose:
+  on _Depth
+  inc _Depth
+  handoff ScanBackwardNext
+
+ScanBackwardOpen:
+  on _Depth
+  dec _Depth
+  handoff Fetch if == 0
+  handoff ScanBackwardNext
+
+ScanBackwardNext:
+  handoff DecrementIPBackward
+
+IncrementIPForward:
+  on _IP
+  inc _IP
+  handoff ScanForwardCheck
+
+DecrementIPBackward:
+  on _IP
+  dec _IP
+  handoff ScanBackwardCheck
+
+# These are data-only labels, placed separately from the executable days.
+# Tape values are chars so `print` emits Brainfuck output as characters.
+u14 _DP = 0
+u14 _Depth
+u14 _Src
+u14 _IP
+u14 _SrcEnd = 10000
+u7 _LF = 10
+char[256] Tape
+char[10000] Source

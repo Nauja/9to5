@@ -1,0 +1,77 @@
+name: Deploy GitHub Pages
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Install Rust (wasm32)
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+
+      - name: Cache Cargo
+        uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: pages-wasm
+
+      - name: Install wasm-bindgen CLI
+        run: cargo install wasm-bindgen-cli --version 0.2.100 --locked
+
+      - name: Setup Node
+        uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Configure Pages
+        id: pages
+        uses: actions/configure-pages@v5
+
+      - name: Build static export
+        run: npm run build
+        env:
+          NEXT_PUBLIC_BASE_PATH: /${{ github.event.repository.name }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          NEXT_PUBLIC_DOWNLOAD_URL_LINUX: https://github.com/${{ github.repository }}/releases/latest/download/9to5-linux-x86_64
+          NEXT_PUBLIC_DOWNLOAD_URL_MACOS: https://github.com/${{ github.repository }}/releases/latest/download/9to5-macos-aarch64
+          NEXT_PUBLIC_DOWNLOAD_URL_WINDOWS: https://github.com/${{ github.repository }}/releases/latest/download/9to5-windows-x86_64.exe
+          NEXT_PUBLIC_DOWNLOAD_URL_LINUX_SLIM: https://github.com/${{ github.repository }}/releases/latest/download/9to5-linux-x86_64-slim
+          NEXT_PUBLIC_DOWNLOAD_URL_MACOS_SLIM: https://github.com/${{ github.repository }}/releases/latest/download/9to5-macos-aarch64-slim
+          NEXT_PUBLIC_DOWNLOAD_URL_WINDOWS_SLIM: https://github.com/${{ github.repository }}/releases/latest/download/9to5-windows-x86_64-slim.exe
+          NEXT_PUBLIC_DOWNLOAD_URL_SCK_LINUX: https://github.com/${{ github.repository }}/releases/latest/download/9to5-sck-linux-x86_64
+          NEXT_PUBLIC_DOWNLOAD_URL_SCK_MACOS: https://github.com/${{ github.repository }}/releases/latest/download/9to5-sck-macos-aarch64
+          NEXT_PUBLIC_DOWNLOAD_URL_SCK_WINDOWS: https://github.com/${{ github.repository }}/releases/latest/download/9to5-sck-windows-x86_64.exe
+
+      - name: Upload Pages artifact
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: out
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4

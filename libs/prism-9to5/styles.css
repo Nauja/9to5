@@ -1,0 +1,52 @@
+/* Prism tokens for 9to5 — bureau paper palette. */
+.language-nineto5 .token.comment {
+  color: #7a6f5c;
+}
+
+.language-nineto5 .token.string {
+  color: #2f6b4f;
+}
+
+.language-nineto5 .token.keyword {
+  color: #a33a29;
+}
+
+.language-nineto5 .token.field,
+.language-nineto5 .token.field-name {
+  color: #684d7a;
+}
+
+.language-nineto5 .token.syscall {
+  color: #7651a3;
+}
+
+.language-nineto5 .token.boolean,
+.language-nineto5 .token.constant,
+.language-nineto5 .token.builtin {
+  color: #8a5a12;
+}
+
+.language-nineto5 .token.number,
+.language-nineto5 .token.time {
+  color: #3d5a80;
+}
+
+.language-nineto5 .token.important,
+.language-nineto5 .token.day-header {
+  color: #5c4a2e;
+}
+
+.language-nineto5 .token.symbol {
+  color: #2c4a6e;
+}
+
+.language-nineto5 .token.operator,
+.language-nineto5 .token.punctuation {
+  color: #6b6356;
+}
+
+/* Keep numeric type names (e.g. `u7`) styled like `bool`, ahead of number rules. */
+.language-nineto5 .token.type,
+.language-nineto5 .token.record-keyword {
+  color: #a34f78;
+}

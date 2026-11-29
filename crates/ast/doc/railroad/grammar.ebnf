@@ -1,0 +1,221 @@
+# 9to5 calendar language grammar (hand-authored reference)
+#
+# This file lists the source-level productions accepted by language/crates/ast's
+# parser. Semantic restrictions and equivalences are noted below the rules.
+# The README links here; it does not duplicate the grammar.
+#
+# Notation: juxtaposition is sequence, `|` is alternation, and `?`, `*`, `+`
+# are optional, zero-or-more, and one-or-more. Token spacing is implicit where words are separated; physical lines
+# delimit headers, comments, and events.
+
+# ─── Complete schedule ───────────────────────────────────────────────────────
+# A `.9t5` schedule has YAML front matter terminated by a line containing `---`.
+# The body grammar below describes the text after that separator.
+# Unmodeled header entries are preserved in the AST's `extra` map.
+
+schedule = yaml-header separator schedule-body ;
+yaml-header = yaml-line* ;
+yaml-line = yaml-char* newline ;
+separator = "---" line-end ;
+
+schedule-body = ( blank-line | comment-line )* record-declaration*
+               ( day-block ( blank-line | comment-line | day-block )* )?
+               ( blank-line | comment-line )* ;
+
+# The first calendar day header must carry an absolute date. Later headers may
+# be label-only and are resolved relative to the source schedule's dates. This
+# is a semantic constraint on the first day-block, enforced by parse_schedule.
+
+day-block = ( absolute-header header-declaration? | header-declaration )
+            ( "=" header-value line-end
+            | ":" line-end day-content*
+            | line-end ) ;
+day-content = blank-line | comment-line | event-line ;
+record-declaration = "record" record-name ":" line-end
+                     ( record-field-type field-name line-end )+ ;
+scalar-type = "bool" | "char"
+            | "label" | "type"
+            | "u7" | "i7" | "u14" | "i14"
+            | "f14" ;
+# An omitted array size is inferred from a label initializer, or remains 0 in typeof.
+record-field-type = ( scalar-type | record-name ) ( "[" digit* "]" )? "*"* ;
+
+absolute-header = ( weekday-name day-number )? month-name year-number ;
+
+# The type precedes its label, C-style. A header with a value must declare a type;
+# A typed data label may omit both `=` and its initializer, using the type's
+# default value. An untyped code label still ends with `:`.
+# A typed declaration's initializer omits numeric type suffixes because its
+# representation is selected by the type before the label.
+header-declaration = label-name | record-field-type label-name ;
+
+header-value = boolean | header-string | time-list | character
+             | integer-literal | value | header-array | record-initializer ;
+header-string = triple-quoted-string | quoted-string ;
+triple-quoted-string = "\"\"\"" triple-string-char* "\"\"\"" ;
+quoted-string = "\"" quoted-string-char* "\"" ;
+# Initializer whitespace is insignificant, including indented line breaks;
+# nested initializers can therefore mirror the record's field structure.
+# Omitted fields keep the zero value of their declared type.
+record-initializer = record-name "(" ( record-initializer-field ( "," record-initializer-field )* )? ")" ;
+record-initializer-field = field-name "=" header-value | header-value ;
+header-array = "[" record-name ";" digit+ "]"
+             | "[" array-integer ";" digit+ "]"
+             | "[" array-integer ( "," array-integer )* "]" ;
+array-integer = signed-integer-literal | unsigned-integer-literal ;
+
+# Header values never repeat their declared type. Numeric suffixes are not valid.
+integer-literal = signed-header-integer | unsigned-header-integer | header-float-literal ;
+signed-header-integer = sign integer-digits integer-width? ;
+unsigned-header-integer = integer-digits integer-width? ;
+header-float-literal = sign? digit+ "." digit+ "f14"? ;
+integer-width = "i7" | "u7" | "i14" | "u14" ;
+sign = "+" | "-" ;
+
+# When event-time is omitted, the compiler assigns the next working hour in
+# sequence starting at 09:00 and skipping 12:00. An explicit time advances so later omitted
+# times continue after it. An explicit time must not collide with a previously
+# assigned (explicit or inferred) slot on the same day.
+event-line = event-time? instruction
+             line-end ;
+event-time = hour ":" minute ;
+comment-line = "#" comment-char* line-end ;
+blank-line = line-end ;
+line-end = newline | end-of-input ;
+
+# ─── Shared source forms ────────────────────────────────────────────────────
+# The working day has seven slots: 09:00, 10:00, 11:00, 13:00, 14:00, 15:00,
+# and 16:00. Noon is not a slot and no event can be placed there.
+
+time = clock-time | am-time | pm-time ;
+clock-time = ( "09" | "10" | "11" | "13" | "14" | "15" | "16" ) ":00" ;
+am-time = ( "9" | "10" | "11" ) ( "am" | "AM" | "aM" | "Am" ) ;
+pm-time = ( "1" | "2" | "3" | "4" )
+          ( "pm" | "PM" | "pM" | "Pm" ) ;
+time-list = time ( "," time ){0,6} ;
+
+address = ( "*" )? label ( record-path-step )* ;
+record-path-step = "[" index-offset "]"
+                 | "." field-name
+                 | "->" field-name ;
+
+# Numeric indices are unsigned seven-bit values. A label index reads the value
+# at that label. Both are scaled by the span of the base label.
+index-offset = label | byte-digits ;
+
+day-number = digit+ ;
+year-number = "-"? digit{4,} ;
+month-name = "jan" | "feb" | "mar" | "apr" | "may" | "jun"
+           | "jul" | "aug" | "sep" | "oct" | "nov" | "dec" ;
+weekday-name = "monday" | "mon" | "tuesday" | "tue" | "tues"
+             | "wednesday" | "wed" | "thursday" | "thu" | "thur" | "thurs"
+             | "friday" | "fri" | "saturday" | "sat" | "sunday" | "sun" ;
+
+label = ( lib-ident "." )? label-name ;
+label-name = "_"? capitalized-name ;
+record-name = capitalized-name ;
+field-name = lowercase-letter ( alphanumeric | "_" )* ;
+capitalized-name = uppercase-letter ( alphanumeric | "_" )*
+                 | uppercase-letter ( alphanumeric | "_" )*
+                   ( alphanumeric | "'" ) ;
+lib-ident = uppercase-letter ( alphanumeric | "_" )* ;
+alphanumeric = digit | uppercase-letter | lowercase-letter ;
+
+# Length values return the declared element count of an array; other resolved
+# types fault at runtime.
+value = "typeof" "(" ( record-field-type | label ) ")"
+      | "spanof" "(" ( record-field-type | label ) ")"
+      | "lengthof" "(" ( record-field-type | label ) ")"
+      | "#" address
+      | "&" address
+      | boolean
+      | character
+      | time-list
+      | signed-immediate | unsigned-immediate | float-immediate
+      | syscall ;
+# Instruction immediates use U14 without a sign, I14 with an explicit sign,
+# and F14 for decimal fractions. Immediate type suffixes are not accepted.
+signed-immediate = sign integer-digits ;
+unsigned-immediate = integer-digits ;
+float-immediate = sign? digit+ "." digit+ ;
+
+boolean = "true" | "false" ;
+character = "'" character-char "'" ;
+character-char = character-escape | any-character-except ( "'" | "\\" | newline ) ;
+character-escape = "\\" ( "n" | "r" | "t" | "0" | "\\" | "'"
+                   | "x" hexdigit hexdigit ) ;
+byte-digits = hexadecimal | binary | decimal ;
+integer-digits = hexadecimal | binary | decimal ;
+hexadecimal = "0" ( "x" | "X" ) hexdigit{1,4} ;
+binary = "0" ( "b" | "B" ) bindigit{1,14} ;
+decimal = digit+ ;
+
+# The compiler resolves custom syscall names to numeric IDs.
+syscall = syscall-name ;
+syscall-name = lowercase-letter ( letter | digit | "_" | "-" )* ;
+letter = uppercase-letter | lowercase-letter ;
+
+# ─── Instructions ───────────────────────────────────────────────────────────
+# Event lines contain only instructions. A set bit without a bytecode instruction
+# is displayed as a busy slot.
+
+instruction = halt | return | on | book | overbook | underbook | recur | settle | allot | inc | dec
+            | compare | dispatch | syscall
+            | free | merge | shift
+            | handoff | consult | swap | shelve | unshelve ;
+
+halt = "halt" handoff-condition? ;
+return = "return" handoff-condition? ;
+on = "on" address ;
+book = "book" ( ( "not" | "flip" ) ( value | address )?
+               | ( value | address )? ) ;
+overbook = "overbook" ( ( value | address ) )? ;
+underbook = "underbook" ( ( value | address ) )? ;
+recur = "recur" ( value | address ) ;
+settle = "settle" address? ;
+allot = "allot" ( value | address ) ;
+inc = "inc" address ;
+dec = "dec" address ;
+compare = "compare" ( value | address ) ;
+dispatch = "dispatch" ( syscall | address ) ;
+free = "free" ( ( value | address ) )? ;
+merge = "merge" ( "only-or" | "only-and" )? ( value | address ) ;
+shift = "shift" ( "roll" )? ( "by" ( value | address ) )? ;
+handoff = "handoff" address handoff-condition? ;
+consult = "consult" address handoff-condition? ;
+swap = "swap" address ;
+shelve = "shelve" ( ( value | address ) )? ;
+unshelve = "unshelve" ( ( "discard" | address ) )? ;
+
+handoff-condition = "if" ( relation ( value | address )? | "true" | "false" ) ;
+relation = "==" | "!=" | "<" | ">" | "<=" | ">=" ;
+
+# ─── Character classes and layout ──────────────────────────────────────────
+
+integer = digit+ ;
+digit = "0" | "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9" ;
+bindigit = "0" | "1" ;
+hexdigit = digit | "a" | "b" | "c" | "d" | "e" | "f"
+         | "A" | "B" | "C" | "D" | "E" | "F" ;
+uppercase-letter = "A" | "B" | "C" | "D" | "E" | "F" | "G" | "H" | "I"
+                  | "J" | "K" | "L" | "M" | "N" | "O" | "P" | "Q" | "R"
+                  | "S" | "T" | "U" | "V" | "W" | "X" | "Y" | "Z" ;
+lowercase-letter = "a" | "b" | "c" | "d" | "e" | "f" | "g" | "h" | "i"
+                  | "j" | "k" | "l" | "m" | "n" | "o" | "p" | "q" | "r"
+                  | "s" | "t" | "u" | "v" | "w" | "x" | "y" | "z" ;
+newline = "\n" | "\r\n" ;
+end-of-input = EOF ;
+
+# The YAML header is delegated to the YAML parser and ends at a line whose
+# trimmed text is `---`. Keywords are case-sensitive except weekday names,
+# month names, and the am/pm suffixes, which are case-insensitive.
+hour = digit+ ;
+minute = digit+ ;
+yaml-char = any-character ;
+quoted-string-char = any-character-except "\"" ;
+triple-string-char = any-character-not-starting "\"\"\"" ;
+comment-char = any-character-except newline ;
+any-character = wildcard-character ;
+any-character-except = any-character ;
+any-character-not-starting = any-character ;
+wildcard-character = any single Unicode scalar value ;

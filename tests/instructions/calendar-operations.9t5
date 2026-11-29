@@ -1,0 +1,47 @@
+name: InstructionCalendarOperations
+blurb: Exercise merge, swap, shift, and rotate instructions
+---
+Jan 2024 Start:
+  on Mask
+  book 0b1010101
+  merge 0b0101010
+  halt if != 127
+  merge only-or 127
+  halt if != 0
+  book 0b1010110
+  merge only-and 0b0011111
+  halt if != 22
+
+Shifts:
+  book 1
+  shift by 1
+  halt if != 2
+  shift by -1
+  halt if != 1
+  book 64
+  shift roll by 1
+  halt if != 1
+  shift roll by -1
+  halt if != 64
+  shift roll by 0
+  halt if != 64
+
+SwapValues:
+  on Left
+  book 12
+  on Right
+  book 34
+  on Left
+  swap Right
+  halt if != 34
+  on Right
+  halt if != 12
+  on Mask
+  shelve &Passed
+  print
+  halt
+
+u7 Mask
+u7 Left
+u7 Right
+char[27] Passed = "PASS: calendar operations\n"

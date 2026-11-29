@@ -1,0 +1,10 @@
+name: TimedSlots
+blurb: Place instructions at explicit hours across the workday
+---
+Mon 30 Nov 2026 Main:
+  09:00 on Counter
+  10:00 inc Counter
+  13:00 inc Counter
+  16:00 halt
+
+u7 Counter = 0
