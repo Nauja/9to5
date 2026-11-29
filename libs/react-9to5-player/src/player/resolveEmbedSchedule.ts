@@ -79,7 +79,7 @@ export async function resolveEmbedSchedule(query: EmbedQuery): Promise<ResolvedS
   const autoplay = flag(query.autoplay);
   const schedulesBaseUrl = one(query.schedules) ?? assetURL('schedules');
   const requestedView = one(query.view);
-  const initialView = requestedView === 'source'
+  const initialView: ResolvedScheduleEmbed['initialView'] = requestedView === 'source'
     || requestedView === 'month'
     || requestedView === 'year'
     ? requestedView
