@@ -9,6 +9,9 @@ those events in time order, so control flow and data live in the same calendar.
 > **9to5 is under heavy development.** It runs, but major changes and breaking
 > changes are expected.
 
+Read the [documentation](https://nauja.github.io/9to5/docs/) for language
+guides and reference material.
+
 ## A language close to the machine
 
 The instruction set takes inspiration from the 6502. Instructions and control
