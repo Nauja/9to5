@@ -33,10 +33,13 @@ jobs:
       - name: Check CLI
         run: cargo check --locked -p nineto5-cli --bin 9to5
       - name: Check standalone SCK
+        if: github.event_name != 'pull_request'
         run: cargo check --locked -p nineto5-sck --features cli --bin 9to5-sck
 
   build:
     name: Build ${{ matrix.artifact }}
+    # The complete artifact matrix runs on main pushes and reusable calls.
+    if: github.event_name != 'pull_request'
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
@@ -122,3 +125,18 @@ jobs:
           name: ${{ matrix.artifact }}
           path: dist/out/
           if-no-files-found: error
+
+  build-pr:
+    name: Build 9to5-linux-x86_64
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: language-cli-full
+      - name: Test CLI
+        run: cargo test --locked -p nineto5-cli --bin 9to5
+      - name: Build full CLI
+        run: cargo build --locked --release -p nineto5-cli --bin 9to5
