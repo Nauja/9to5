@@ -319,6 +319,14 @@ function PlayerSourceView({
   }, [source]);
 
   useEffect(() => {
+    // Validation can finish before PlayerProvider finishes compiling the
+    // package. In that order, handleValidityChange copies the old `compiling`
+    // status into draftStatus; keep it synchronized once the draft is again
+    // the committed source so controls do not remain disabled after compile.
+    if (draft === source) setDraftStatus(compileStatus);
+  }, [compileStatus, draft, source]);
+
+  useEffect(() => {
     onDraftCompileStatusChange(draftStatus);
   }, [draftStatus, onDraftCompileStatusChange]);
 
