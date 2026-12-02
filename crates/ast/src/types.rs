@@ -146,6 +146,8 @@ pub enum RecordPathStep {
     Index(RelativeOffset),
     /// Follow a typed pointer before resolving the next field or index.
     Dereference,
+    /// Interpret the completed path as this record-field type.
+    AsType(String),
 }
 
 /// A parsed label address, optionally qualified by its schedule.

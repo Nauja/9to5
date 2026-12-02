@@ -179,7 +179,6 @@ fn dump_body(
         for field in &record.fields {
             writeln!(output, "  {} {}", field.kind, field.name).unwrap();
         }
-        output.push('\n');
     }
 
     for (entry_index, entry) in entries.iter().enumerate() {
@@ -566,24 +565,30 @@ fn dump_address(address: &AddressExpr) -> Result<String, DumpError> {
             text
         }
         AddressExpr::RecordPath { base, steps } => {
-            let dereference_base = matches!(steps.last(), Some(RecordPathStep::Dereference));
-            let path_steps = if dereference_base {
-                &steps[..steps.len() - 1]
-            } else {
-                steps.as_slice()
-            };
-            let mut text = if dereference_base {
-                format!("*{}", dump_label(base))
-            } else {
-                dump_label(base)
-            };
-            for step in path_steps {
+            let mut text = dump_label(base);
+            for (index, step) in steps.iter().enumerate() {
                 match step {
-                    RecordPathStep::Field(field) => write!(text, ".{field}").unwrap(),
+                    RecordPathStep::Field(field) => {
+                        if text.ends_with("->") {
+                            write!(text, "{field}").unwrap();
+                        } else {
+                            write!(text, ".{field}").unwrap();
+                        }
+                    }
                     RecordPathStep::Index(offset) => {
                         write!(text, "[{}]", dump_offset(offset)?).unwrap();
                     }
-                    RecordPathStep::Dereference => text.push_str("->"),
+                    RecordPathStep::Dereference => match steps.get(index + 1) {
+                        Some(RecordPathStep::Field(_)) => text.push_str("->"),
+                        Some(RecordPathStep::Index(_)) => text = format!("(*{text})"),
+                        _ => text = format!("*{text}"),
+                    },
+                    RecordPathStep::AsType(kind) => {
+                        write!(text, " as {kind}").unwrap();
+                        if index + 1 < steps.len() {
+                            text = format!("({text})");
+                        }
+                    }
                 }
             }
             text

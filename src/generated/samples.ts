@@ -41,6 +41,11 @@ const samples: SampleMeta[] = [
     "blurb": "Store and follow a pointer to a record"
   },
   {
+    "slug": "docs/addresses/type-override",
+    "name": "TypeOverride",
+    "blurb": "Interpret the same calendar cells through different types"
+  },
+  {
     "slug": "docs/calendar-model/implicit-slots",
     "name": "ImplicitSlots",
     "blurb": "Continue untimed instructions onto the next workday"

@@ -407,6 +407,22 @@ impl Compiler {
             index
         };
         let mut resolve_syscall = |name: &str| {
+            if let Some(kind_name) = name.strip_prefix("\0as_type:") {
+                let resolved = {
+                    let mut compiler = compiler.borrow_mut();
+                    record_path_override_kind(kind_name, &compiler.record_names)
+                        .and_then(|kind| compiler.intern_kind(kind).ok())
+                };
+                return match resolved {
+                    Some(index) => index,
+                    None => {
+                        if unknown_type.is_none() {
+                            unknown_type = Some(kind_name.to_string());
+                        }
+                        0
+                    }
+                };
+            }
             if let Some(argument) = name.strip_prefix("\0spanof:") {
                 let span = compiler.borrow().resolve_spanof_span(owner, argument).ok();
                 return match span {
@@ -485,46 +501,76 @@ impl Compiler {
                     let compiler_ref = compiler.borrow();
                     let schedule = lib.unwrap_or(owner);
                     let qname = format!("{schedule}.{base}");
-                    let resolved = compiler_ref.record_label_types.get(&qname).and_then(
-                        |(type_id, root_pointer)| {
-                            let layouts = &compiler_ref.record_types;
-                            let mut current_type = *type_id;
-                            let mut current_kind = if *root_pointer {
-                                TypeExpr::RecordPtr(current_type)
+                    let cast_root = parent_fields
+                        .iter()
+                        .rposition(|entry| entry.starts_with("\0as:"));
+                    let root = if let Some(index) = cast_root {
+                        let kind = record_path_override_kind(
+                            &parent_fields[index][4..],
+                            &compiler_ref.record_names,
+                        );
+                        kind.map(|kind| (kind, &parent_fields[index + 1..]))
+                    } else {
+                        compiler_ref.record_label_types.get(&qname).map(
+                            |(type_id, root_pointer)| {
+                                (
+                                    if *root_pointer {
+                                        TypeExpr::RecordPtr(*type_id)
+                                    } else {
+                                        TypeExpr::Record(*type_id)
+                                    },
+                                    parent_fields,
+                                )
+                            },
+                        )
+                    };
+                    let resolved = root.and_then(|(root_kind, parent_fields)| {
+                        let layouts = &compiler_ref.record_types;
+                        let mut current_kind = root_kind;
+                        let mut current_type = match current_kind {
+                            TypeExpr::Record(id)
+                            | TypeExpr::RecordPtr(id)
+                            | TypeExpr::ArrayRecord(id, _)
+                            | TypeExpr::ArrayRecordPtr(id, _) => id,
+                            _ => return None,
+                        };
+                        for parent_field in parent_fields {
+                            if let Some(name) = parent_field.strip_prefix("\0as:") {
+                                current_kind =
+                                    record_path_override_kind(name, &compiler_ref.record_names)?;
+                                current_type = match current_kind {
+                                    TypeExpr::Record(id) | TypeExpr::ArrayRecord(id, _) => id,
+                                    _ => return None,
+                                };
+                            } else if parent_field.is_empty() {
+                                current_kind = current_kind.pointer_target()?;
+                                current_type = match current_kind {
+                                    TypeExpr::Record(id) => id,
+                                    TypeExpr::ArrayRecord(id, _) => id,
+                                    _ => return None,
+                                };
                             } else {
-                                TypeExpr::Record(current_type)
-                            };
-                            for parent_field in parent_fields {
-                                if parent_field.is_empty() {
-                                    current_kind = current_kind.pointer_target()?;
-                                    current_type = match current_kind {
-                                        TypeExpr::Record(id) => id,
-                                        TypeExpr::ArrayRecord(id, _) => id,
-                                        _ => return None,
-                                    };
-                                } else {
-                                    current_type = match current_kind {
-                                        TypeExpr::Record(id) => id,
-                                        TypeExpr::ArrayRecord(id, _) => id,
-                                        _ => return None,
-                                    };
-                                    let parent = layouts.get(current_type as usize)?;
-                                    let parent =
-                                        parent.fields.iter().find(|f| f.name == *parent_field)?;
-                                    current_kind = parent.kind;
-                                    current_type = match parent.kind {
-                                        TypeExpr::Record(id) | TypeExpr::RecordPtr(id) => id,
-                                        TypeExpr::ArrayRecord(id, _)
-                                        | TypeExpr::ArrayRecordPtr(id, _) => id,
-                                        _ => current_type,
-                                    };
-                                }
+                                current_type = match current_kind {
+                                    TypeExpr::Record(id) => id,
+                                    TypeExpr::ArrayRecord(id, _) => id,
+                                    _ => return None,
+                                };
+                                let parent = layouts.get(current_type as usize)?;
+                                let parent =
+                                    parent.fields.iter().find(|f| f.name == *parent_field)?;
+                                current_kind = parent.kind;
+                                current_type = match parent.kind {
+                                    TypeExpr::Record(id) | TypeExpr::RecordPtr(id) => id,
+                                    TypeExpr::ArrayRecord(id, _)
+                                    | TypeExpr::ArrayRecordPtr(id, _) => id,
+                                    _ => current_type,
+                                };
                             }
-                            layouts.get(current_type as usize).and_then(|record| {
-                                record.fields.iter().position(|f| f.name == field)
-                            })
-                        },
-                    );
+                        }
+                        layouts
+                            .get(current_type as usize)
+                            .and_then(|record| record.fields.iter().position(|f| f.name == field))
+                    });
                     if resolved.is_none() {
                         unknown_record_field = Some((qname, field.to_string()));
                     }
@@ -552,6 +598,12 @@ impl Compiler {
                             .and_then(|mut kind| {
                                 for step in steps {
                                     kind = match step {
+                                        AstRecordPathStep::AsType(name) => {
+                                            record_path_override_kind(
+                                                name,
+                                                &compiler_ref.record_names,
+                                            )?
+                                        }
                                         AstRecordPathStep::Dereference => kind.pointer_target()?,
                                         AstRecordPathStep::Index(_) => kind.array_elem()?,
                                         AstRecordPathStep::Field(name) => {
@@ -1420,6 +1472,17 @@ fn value_expr_kind(value: &ValueExpr) -> Option<TypeExpr> {
 }
 
 #[cfg(feature = "parser")]
+fn record_path_override_kind(name: &str, record_names: &HashMap<String, u16>) -> Option<TypeExpr> {
+    record_field_kind(name, record_names).or_else(|| {
+        let suffix = name.strip_prefix("U14")?;
+        if !suffix.is_empty() && !suffix.starts_with('[') && !suffix.starts_with('*') {
+            return None;
+        }
+        record_field_kind(&format!("u14{suffix}"), record_names)
+    })
+}
+
+#[cfg(feature = "parser")]
 fn record_field_kind(name: &str, record_names: &HashMap<String, u16>) -> Option<TypeExpr> {
     let pointer_depth = name.len() - name.trim_end_matches('*').len();
     let name = &name[..name.len() - pointer_depth];
@@ -1846,6 +1909,10 @@ impl Compiler {
         if let AddressExpr::RecordPath { steps, .. } = address {
             for step in steps {
                 kind = match step {
+                    RecordPathStep::AsType(name) => {
+                        record_path_override_kind(name, &self.record_names)
+                            .with_context(|| format!("unknown record path type {name:?}"))?
+                    }
                     RecordPathStep::Dereference => kind
                         .pointer_target()
                         .context("dereference in header address requires a pointer")?,
@@ -1918,6 +1985,10 @@ impl Compiler {
             AddressExpr::RecordPath { steps, .. } => {
                 for step in steps {
                     match step {
+                        RecordPathStep::AsType(name) => {
+                            kind = record_path_override_kind(name, &self.record_names)
+                                .with_context(|| format!("unknown record path type {name:?}"))?;
+                        }
                         RecordPathStep::Field(name) => {
                             let type_id = match kind {
                                 TypeExpr::Record(type_id) | TypeExpr::ArrayRecord(type_id, _) => {
@@ -2647,6 +2718,78 @@ mod tests {
     use nineto5_ast::{SourceScheduleBody, SourceScheduleHeader};
     use nineto5_lang::{Bytecode, Calendar, Memory, Package};
     use std::collections::BTreeMap;
+
+    #[test]
+    fn record_path_overrides_fold_static_offsets_into_one_encoded_step() {
+        use nineto5_lang::{CalendarValueType, RecordPathStep};
+
+        for (suffix, expected_type) in [
+            (" as u14", CalendarValueType::U14),
+            ("", CalendarValueType::U7),
+        ] {
+            let source = format!("name: FoldPath\n---\nrecord Raw:\n  u7[2] prefix\n  u7 x\nrecord View:\n  u7[3] prefix\n  u7 y\nMon 30 Nov 2026 Start:\n  on (Data.x as View).y{suffix}\n  halt\nRaw Data\n");
+            let package = compile_packer(MemPacker::new(source, BTreeMap::new())).unwrap();
+            let words = package.calendar_words();
+            let pc = usize::from(package.metadata().start_address);
+            let opcode = words[pc];
+            let has_argument = Bytecode::opcode_has_argument(opcode);
+            let bytecode =
+                Bytecode::from_opcode_words(opcode, has_argument.then(|| words[pc + 1])).unwrap();
+            let path = pc + 1 + usize::from(has_argument) + usize::from(bytecode.has_operand());
+            assert_eq!(words[path], RecordPathStep::Offset as u16);
+            assert_eq!(words[path + 1], 5);
+            assert_eq!(words[path + 2], RecordPathStep::Stop as u16);
+            let type_index = words[path + 3];
+            assert_eq!(
+                CalendarValueType::from_slice(type_index, &package.types()),
+                Some(expected_type)
+            );
+        }
+    }
+
+    #[test]
+    fn record_path_type_overrides_can_be_nested_and_executed() {
+        use nineto5_lang::{Machine, MachineOptions, MachineStatus};
+        let source = "name: CastTest\n---\nrecord Raw:\n  u7 x\n  u7 padding\nrecord View:\n  u7 a\n  u7 y\nMon 30 Nov 2026 Start:\n  on (Data.x as View).y as u14\n  book 300\n  on Result\n  book (Data.x as View).y as U14\n  halt\nRaw Data\nu14 Result\n";
+        let package = compile_packer(MemPacker::new(source, BTreeMap::new())).unwrap();
+        let result = package.label_named("CastTest.Result").unwrap().day;
+        let mut machine = Machine::from_bytecode_calendar(package, MachineOptions);
+        machine.run_bounded(100);
+        assert_eq!(machine.status, MachineStatus::Halted);
+        let actual = u16::from(machine.memory.read_low_byte(result).unwrap())
+            | (u16::from(machine.memory.read_low_byte(result + 1).unwrap()) << 7);
+        assert_eq!(actual, 300);
+        let formatted = nineto5_ast::dump::format_schedule(source).unwrap();
+        assert!(formatted.contains("(Data.x as View).y as u14"));
+        compile_packer(MemPacker::new(formatted, BTreeMap::new())).unwrap();
+    }
+
+    #[test]
+    fn record_path_override_allows_field_on_reinterpreted_array_element() {
+        use nineto5_lang::{Machine, MachineOptions, MachineStatus};
+        let source = "name: ArrayCast\n---\nrecord View:\n  u7 x\n  u7 y\nMon 30 Nov 2026 Start:\n  on (Bytes[0] as View).y\n  book 42\n  halt\nu7[4] Bytes\n";
+        let package = compile_packer(MemPacker::new(source, BTreeMap::new())).unwrap();
+        let bytes = package.label_named("ArrayCast.Bytes").unwrap().day;
+        let mut machine = Machine::from_bytecode_calendar(package, MachineOptions);
+        machine.run_bounded(100);
+        assert_eq!(machine.status, MachineStatus::Halted);
+        assert_eq!(machine.memory.read_low_byte(bytes + 1).unwrap(), 42);
+    }
+
+    #[test]
+    fn record_path_override_rejects_unknown_types() {
+        let source = "name: CastTest\n---\nrecord Raw:\n  u7 x\nMon 30 Nov 2026 Start:\n  on Data.x as Missing\n  halt\nRaw Data\n";
+        assert!(compile_packer(MemPacker::new(source, BTreeMap::new())).is_err());
+    }
+
+    #[test]
+    fn record_path_overrides_format_pointer_paths() {
+        let source = "name: PointerCast\n---\nrecord Node:\n  u7 value\nMon 30 Nov 2026 Start:\n  on (*Ptr as Node).value as u14\n  on Ptr->value as u14\n  halt\nNode Data\nNode* Ptr = &Data\n";
+        let formatted = nineto5_ast::dump::format_schedule(source).unwrap();
+        assert!(formatted.contains("(*Ptr as Node).value as u14"));
+        assert!(formatted.contains("Ptr->value as u14"));
+        compile_packer(MemPacker::new(formatted, BTreeMap::new())).unwrap();
+    }
 
     fn test_slot(calendar: &Package, day: i32, hour: u32) -> Option<nineto5_lang::Bytecode> {
         if hour >= nineto5_lang::BITS_PER_DAY {

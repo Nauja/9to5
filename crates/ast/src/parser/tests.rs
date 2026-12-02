@@ -136,6 +136,14 @@ fn address_pointer_path() {
 }
 
 #[test]
+fn address_supports_nested_record_path_type_overrides() {
+    let address = parse_address(b"(Data.x as View).y as u14".as_slice()).unwrap();
+    assert!(matches!(address, AddressExpr::RecordPath { steps, .. }
+        if matches!(&steps[..], [RecordPathStep::Field(a), RecordPathStep::AsType(b), RecordPathStep::Field(c), RecordPathStep::AsType(d)] if a == "x" && b == "View" && c == "y" && d == "u14")));
+    assert!(parse_address(b"Data.x as invalid".as_slice()).is_none());
+}
+
+#[test]
 fn address_rejects_garbage() {
     assert_eq!(parse_address(b"someday".as_slice()), None);
     assert_eq!(parse_address(b"2026-02-31".as_slice()), None);

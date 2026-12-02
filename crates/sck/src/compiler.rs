@@ -223,6 +223,14 @@ fn compact_record_path(
 
     for item in path {
         match item.step {
+            Pending::AsType => {
+                // Overrides change compile-time type resolution only. Keep the
+                // accumulated offset so adjacent static steps collapse into one.
+                kind_index = item
+                    .operand
+                    .context("record path type override is missing")?;
+                kind = decode(kind_index)?;
+            }
             Pending::Field(field_index) => {
                 let Some(record_id) = kind.record_index() else {
                     anyhow::bail!(

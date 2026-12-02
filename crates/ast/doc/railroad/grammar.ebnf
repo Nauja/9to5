@@ -94,7 +94,7 @@ pm-time = ( "1" | "2" | "3" | "4" )
           ( "pm" | "PM" | "pM" | "Pm" ) ;
 time-list = time ( "," time ){0,6} ;
 
-address = ( "*" )? label ( record-path-step )* ;
+address = ( "*" )? ( label | "(" address ")" ) ( record-path-step )* ( "as" record-field-type )? ;
 record-path-step = "[" index-offset "]"
                  | "." field-name
                  | "->" field-name ;

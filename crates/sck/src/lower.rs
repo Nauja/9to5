@@ -16,6 +16,7 @@ pub enum PendingRecordPathStep {
     LiteralIndex(U14),
     LabelIndex(U14),
     Dereference,
+    AsType,
     Reference,
     Length,
     Stop,
@@ -181,9 +182,17 @@ fn path_steps(
     let mut parent = Vec::new();
     for s in steps {
         match s {
-            AstRecordPathStep::Dereference => out.push(PendingRecordPathItem::new(
-                PendingRecordPathStep::Dereference,
-            )),
+            AstRecordPathStep::AsType(kind) => {
+                out.push(PendingRecordPathItem::with_operand(
+                    PendingRecordPathStep::AsType,
+                    syscall(&format!("\0as_type:{kind}")),
+                ));
+                parent.push(format!("\0as:{kind}"));
+            }
+            AstRecordPathStep::Dereference => {
+                out.push(PendingRecordPathItem::new(PendingRecordPathStep::Dereference));
+                parent.push(String::new());
+            }
             AstRecordPathStep::Field(f) => {
                 out.push(PendingRecordPathItem::new(PendingRecordPathStep::Field(
                     field(base_expr.lib.as_deref(), &base_expr.name, &parent, f) & U7_MAX,
