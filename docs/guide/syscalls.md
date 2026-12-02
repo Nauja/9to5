@@ -45,7 +45,20 @@ the resulting value is stored in the compiled program.
   `bool` state followed by a `u7` pin. A host without GPIO support reads low
   and ignores writes.
 - **Timing:** `sleep` pops a `u14` duration in milliseconds. The host may
-  provide its own sleep implementation.
+  provide its own sleep implementation. `time` takes no arguments and shelves
+  the current UTC hour, minute, and second in that order as three `u7` values;
+  the second is on top, so callers unshelve second, minute, then hour. Each value
+  is packed BCD, with the tens digit in the
+  high nibble (for example, 23 is `0x23`). A host without a wall clock reports
+  a runtime error. Hosts can provide a clock through
+  `UnknownSyscallHandler::utc_seconds_since_midnight`.
+  `millis` shelves monotonic milliseconds as two `u14` values: high 14 bits
+  first, then low 14 bits on top. Callers unshelve low, then high. The origin
+  is unspecified and the 28-bit
+  count wraps every 268,435,456 ms (about 3.1 days); calculate elapsed time
+  modulo 2²⁸. Resolution and behavior during system sleep depend on the host.
+  A host without a monotonic clock reports a runtime error; embedded hosts can
+  implement `UnknownSyscallHandler::monotonic_millis`.
 - **Floating point:** `ffrom`, `ftou`, `ftoi`, `fcmp`, `fadd`, `fsub`, `fmul`,
   `fdiv`, `flerp`, `fsqrt`, `ffloor`, `fceil`, and `fmod`. Numeric operations
   accept integer or `f14` operands unless stated otherwise; `ftou` and `ftoi`

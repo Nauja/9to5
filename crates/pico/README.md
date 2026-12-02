@@ -24,6 +24,10 @@ FAT SD card on SPI0 (GP16 MISO, GP17 CS, GP18 SCK, GP19 MOSI) and loads
 filesystem. The binary reserves a 128 KiB allocator heap for runtime metadata;
 the return stack is a fixed 128-frame array.
 
+Enable `rtc-clock` to read UTC time from a DS3231-compatible RTC at I2C address
+`0x68`, using I2C1 on GP14 (SDA) and GP15 (SCL). The `time` syscall reports an
+error if the RTC cannot be read or its oscillator-stop flag is set.
+
 To embed a calendar instead, set `NINETO5_PICO_EMBEDDED_CALENDAR` to either a
 `.9t5` source schedule or a `.9t5c` package, then enable `embedded-calendar`.
 Source schedules are compiled by SCK during the host build. The calendar type

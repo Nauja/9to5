@@ -23,6 +23,7 @@ use hal::gpio::FunctionSpi;
 use hal::pac;
 #[cfg(not(feature = "embedded-calendar"))]
 use hal::spi::Spi;
+use hal::i2c::I2C;
 use hal::uart::{DataBits, StopBits, UartConfig, UartPeripheral};
 #[cfg(not(feature = "embedded-calendar"))]
 use nineto5_lang::SD_BLOCK_SIZE;
@@ -32,6 +33,9 @@ use nineto5_lang::{
 };
 use panic_halt as _;
 use rp2040_hal as hal;
+
+#[cfg(feature = "rtc-clock")]
+mod clock;
 
 #[cfg(pico_calendar_16k)]
 use nineto5_lang::Calendar16k as PicoCalendar;
@@ -74,8 +78,28 @@ enum PicoGpioPin {
     Output(PicoOutputPin),
 }
 
-#[derive(Default)]
-struct PicoUnknown;
+#[cfg(feature = "rtc-clock")]
+struct PicoUnknown<C> {
+    timer: hal::Timer,
+    clock: C,
+}
+
+#[cfg(not(feature = "rtc-clock"))]
+struct PicoUnknown {
+    timer: hal::Timer,
+}
+
+#[cfg(feature = "rtc-clock")]
+trait PicoClockService {
+    fn utc_seconds_since_midnight(&self) -> Option<u32>;
+}
+
+#[cfg(feature = "rtc-clock")]
+impl<I: embedded_hal::i2c::I2c> PicoClockService for clock::Ds3231Clock<I> {
+    fn utc_seconds_since_midnight(&self) -> Option<u32> {
+        clock::Ds3231Clock::utc_seconds_since_midnight(self)
+    }
+}
 
 #[cfg(not(feature = "embedded-calendar"))]
 struct CardTime;
@@ -420,9 +444,35 @@ impl OutputPin for PicoGpioPin {
     }
 }
 
-impl UnknownSyscallHandler for PicoUnknown {
+#[cfg(feature = "rtc-clock")]
+impl<C: PicoClockService> UnknownSyscallHandler for PicoUnknown<C> {
+    fn monotonic_millis(&self) -> Option<u64> {
+        Some(self.timer.get_counter().ticks() / 1_000)
+    }
+    #[cfg(feature = "rtc-clock")]
+    fn utc_seconds_since_midnight(&self) -> Option<u32> {
+        self.clock.utc_seconds_since_midnight()
+    }
     fn sleep_ms(&self, millis: nineto5_core::U14) {
         // RP2040 runs at the configured 125 MHz system clock.
+        cortex_m::asm::delay(u32::from(millis).saturating_mul(125_000));
+    }
+
+    fn dispatch_unknown(
+        &self,
+        _id: nineto5_core::U14,
+        _context: &mut dyn nineto5_lang::SyscallContext,
+    ) -> Result<Option<nineto5_lang::SyscallFlow>, nineto5_lang::MachineError> {
+        Ok(None)
+    }
+}
+
+#[cfg(not(feature = "rtc-clock"))]
+impl UnknownSyscallHandler for PicoUnknown {
+    fn monotonic_millis(&self) -> Option<u64> {
+        Some(self.timer.get_counter().ticks() / 1_000)
+    }
+    fn sleep_ms(&self, millis: nineto5_core::U14) {
         cortex_m::asm::delay(u32::from(millis).saturating_mul(125_000));
     }
 
@@ -476,8 +526,11 @@ fn main() -> ! {
     gpio[11] = PicoGpioPin::Input(pins.gpio11.into_floating_input().into_dyn_pin());
     gpio[12] = PicoGpioPin::Input(pins.gpio12.into_floating_input().into_dyn_pin());
     gpio[13] = PicoGpioPin::Input(pins.gpio13.into_floating_input().into_dyn_pin());
-    gpio[14] = PicoGpioPin::Input(pins.gpio14.into_floating_input().into_dyn_pin());
-    gpio[15] = PicoGpioPin::Input(pins.gpio15.into_floating_input().into_dyn_pin());
+    #[cfg(not(feature = "rtc-clock"))]
+    {
+        gpio[14] = PicoGpioPin::Input(pins.gpio14.into_floating_input().into_dyn_pin());
+        gpio[15] = PicoGpioPin::Input(pins.gpio15.into_floating_input().into_dyn_pin());
+    }
     gpio[20] = PicoGpioPin::Input(pins.gpio20.into_floating_input().into_dyn_pin());
     gpio[21] = PicoGpioPin::Input(pins.gpio21.into_floating_input().into_dyn_pin());
     gpio[22] = PicoGpioPin::Input(pins.gpio22.into_floating_input().into_dyn_pin());
@@ -497,10 +550,28 @@ fn main() -> ! {
         )
         .unwrap();
 
+    let timer = hal::Timer::new(peripherals.TIMER, &mut peripherals.RESETS, &clocks);
+    #[cfg(feature = "rtc-clock")]
+    let clock = {
+        // DS3231-compatible modules commonly expose SDA on GP14 and SCL on GP15.
+        let i2c = I2C::i2c1(
+            peripherals.I2C1,
+            pins.gpio14.into_function(),
+            pins.gpio15.into_function(),
+            100.kHz(),
+            &mut peripherals.RESETS,
+            clocks.peripheral_clock.freq(),
+        );
+        clock::Ds3231Clock::new(i2c)
+    };
     let io = UartIoService::new(uart);
     let mut machine = Machine::<PicoCalendar, _, _, _>::new_with_services_gpio(
         MachineOptions,
-        PicoUnknown,
+        PicoUnknown {
+            timer,
+            #[cfg(feature = "rtc-clock")]
+            clock,
+        },
         io,
         gpio_service,
     );

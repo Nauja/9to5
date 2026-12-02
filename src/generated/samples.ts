@@ -116,6 +116,11 @@ const samples: SampleMeta[] = [
     "blurb": "Print a zero-terminated string"
   },
   {
+    "slug": "pico-seven-segment-clock",
+    "name": "PicoSevenSegmentClock",
+    "blurb": "Display UTC hours and minutes on a multiplexed four-digit display"
+  },
+  {
     "slug": "records",
     "name": "Records",
     "blurb": "Declare a record and access its fields"

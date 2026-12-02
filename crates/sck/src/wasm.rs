@@ -125,7 +125,31 @@ struct BrowserIo {
 #[derive(Default)]
 struct BrowserSyscalls;
 
+#[wasm_bindgen]
+extern "C" {
+    #[wasm_bindgen(js_namespace = Date, js_name = now)]
+    fn date_now() -> f64;
+    #[wasm_bindgen(js_namespace = performance, js_name = now)]
+    fn performance_now() -> f64;
+}
+
 impl UnknownSyscallHandler for BrowserSyscalls {
+    fn monotonic_millis(&self) -> Option<u64> {
+        let millis = performance_now();
+        if millis.is_finite() && millis >= 0.0 {
+            Some(millis as u64)
+        } else {
+            None
+        }
+    }
+    fn utc_seconds_since_midnight(&self) -> Option<u32> {
+        let millis = date_now();
+        if millis.is_finite() && millis >= 0.0 {
+            Some(((millis / 1000.0) as u64 % 86_400) as u32)
+        } else {
+            None
+        }
+    }
     fn dispatch_unknown(
         &self,
         _id: nineto5_core::U14,

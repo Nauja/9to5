@@ -446,6 +446,10 @@ const DISPATCH_SYSCALLS = [
     [38, "gpioget", "Pop a u7 pin number and push a bool indicating whether the pin is high; hosts without GPIO support report low."],
     [39, "gpioset", "Pop a bool high/low value, then a u7 pin number, and set that host GPIO pin; hosts without GPIO support ignore the write."],
   ]],
+  ["Timing", [
+    [41, "time", "Shelve the current UTC hour, minute, and second as packed BCD u7 values. The second is on top, so unshelve second, minute, then hour; for example, 23:45:59 yields 0x59, 0x45, 0x23 in that order. A host without a wall clock raises a runtime error."],
+    [42, "millis", "Shelve monotonic milliseconds as high then low u14 values. The low part is on top, so unshelve low then high. The origin is unspecified; the 28-bit count wraps every 268,435,456 ms. Resolution and behavior during system sleep depend on the host; a host without a monotonic clock raises a runtime error."],
+  ]],
   ["Text I/O", [
     [2, "print", "Pop and format a typed value from the stack: signed and floating-point values include their sign, strings stop at NUL or their declared span, arrays use Python-style brackets, and records show named fields. A pointer is followed once; a pointer reached through it is printed as an ISO date."],
     [3, "brief", "Consume the next input character and push it as a typed char. It pauses when the host has no input ready."],
@@ -536,6 +540,8 @@ const SYSCALL_STACK_SCHEMAS = {
   islabel: ["type value", "bool; type value remains on stack"],
   gpioget: ["pin (u7)", "state (bool; low = false; high = true)"],
   gpioset: ["pin (u7), state (bool)", "—"],
+  time: ["—", "second (BCD u7), minute (BCD u7), hour (BCD u7)"],
+  millis: ["—", "low 14 bits (u14), high 14 bits (u14)"],
   iadd: ["X, Y (integer values)", "i14"],
   uadd: ["X, Y (integer values)", "u14"],
   isub: ["X, Y (integer values)", "i14"],
@@ -580,7 +586,7 @@ const SYSCALL_ICON_MARKS = {
   drawtxt: "T", drawtxtcol: "T•", vblnk: "∿",
   drawrct: "▱", drawrctcol: "▰", drawrctfill: "■", drawrctcolfill: "▣",
   drawcirc: "◯", drawcirccol: "◉", drawcircfill: "●", drawcirccolfill: "⊙",
-  drawline: "╱", drawlinecol: "╳", ms: "ms", now: "s", hms: "◷", dtms: "◴", dt: "◴",
+  drawline: "╱", drawlinecol: "╳", ms: "ms", millis: "ms", now: "s", hms: "◷", time: "◷", dtms: "◴", dt: "◴",
   isdown: "↓", ispressed: "↯",
   sound: "♫", silence: "♪×",
   rngseed: "⚄", rngnext: "?",
@@ -662,7 +668,17 @@ function renderSyscallTable() {
           ? `<span class="stack-cell stack-empty">—</span>`
           : items.split(", ").map((item) => `<span class="stack-cell"><code>${escapeHtml(item)}</code></span>`).join("");
         const icon = `<span class="syscall-icon${names.length > 1 ? " syscall-icon-pair" : ""}" aria-hidden="true">${names.map((iconName) => `<img src="${escapeHtml(syscallIconPath(iconName))}" alt="">`).join("")}</span>`;
-        return `<section class="opcode syscall-entry" id="syscall-${slug(name)}"><div class="opcode-title">${icon}<h2>${escapeHtml(name)}</h2><span class="syscall-number">ID ${ids.join(" / ")}</span></div><p class="description action-summary">${escapeHtml(effect)}</p><div class="syscall-schema"><div class="stack-row"><strong class="stack-label">Shelve</strong><div class="stack-cells">${renderCells(schema[0])}<span class="stack-top">TOP</span></div></div><div class="stack-row"><strong class="stack-label">Unshelve</strong><div class="stack-cells">${renderCells(schema[1])}</div></div></div></section>`;
+        const timeBits = name === "time" ? `<p class="description">Each component occupies one 7-bit value: bits 6–4 hold the BCD tens digit and bits 3–0 hold the BCD ones digit.</p><pre class="time-bits"><code>                high / tens  low / ones
+bit position:      6 5 4  |  3 2 1 0
+hour (HH):         H H H  |  H H H H
+minute (MM):       M M M  |  M M M M
+second (SS):       S S S  |  S S S S
+
+23:45:59 example:
+hour   23 = 0x23:  0 1 0  |  0 0 1 1
+minute 45 = 0x45:  1 0 0  |  0 1 0 1
+second 59 = 0x59:  1 0 1  |  1 0 0 1</code></pre>` : "";
+        return `<section class="opcode syscall-entry" id="syscall-${slug(name)}"><div class="opcode-title">${icon}<h2>${escapeHtml(name)}</h2><span class="syscall-number">ID ${ids.join(" / ")}</span></div><p class="description action-summary">${escapeHtml(effect)}</p>${timeBits}<div class="syscall-schema"><div class="stack-row"><strong class="stack-label">Shelve</strong><div class="stack-cells">${renderCells(schema[0])}<span class="stack-top">TOP</span></div></div><div class="stack-row"><strong class="stack-label">Unshelve</strong><div class="stack-cells">${renderCells(schema[1])}</div></div></div></section>`;
       },
     ).join("\n")}`,
   ).join("\n")}`;
@@ -716,6 +732,7 @@ main{max-width:1080px;margin:32px auto;padding:48px 56px 80px}header.hero{border
 .opcode{background:var(--panel);border-left:4px solid var(--accent);padding:14px 16px;margin:16px 0;break-inside:avoid}.opcode-family{margin:26px 0 8px;padding-bottom:5px;border-bottom:2px solid var(--accent);font:800 1rem var(--font-display);letter-spacing:.04em;text-transform:uppercase;color:var(--accent)}.opcode-title{display:flex;align-items:center;gap:9px}.opcode-title h2{font-size:1.25rem;margin:0}.opcode-icon img{display:block;width:32px;height:32px}.syntax{color:var(--accent);font:600 .9rem/1.4 var(--font-mono)}.description{margin:7px 0 9px}.action-summary{margin-bottom:2px}.examples{display:grid;grid-template-columns:1fr 1fr;gap:12px}.examples>div{padding:8px;background:#f5f0e3}.examples h3{font-size:.72rem;letter-spacing:.08em;text-transform:uppercase;color:var(--muted);margin:0 0 5px}.examples>div:nth-child(2) h3{color:var(--accent)}.calendar{width:100%;border-collapse:collapse;table-layout:fixed;font:12px/1.1 var(--font-mono)}.calendar th,.calendar td{border:1px solid var(--line);height:20px;text-align:center;padding:2px}.calendar thead th,.calendar tbody th{background:#e7dfca;font-weight:600}.calendar th:first-child{width:56px;text-align:right;padding-right:5px}.calendar td.empty{background:var(--empty)}.calendar td.event{background:var(--active);color:var(--accent);font-weight:800}.variant-table-wrap{overflow-x:auto;margin-top:10px;border-top:1px solid var(--line);padding-top:12px}.syscall-table-wrap{border-top:0;padding-top:0;margin:8px 0 10px}.variants{width:100%;border-collapse:collapse;font-size:.8rem}.variants th,.variants td{border:1px solid var(--line);padding:5px 8px;text-align:left;vertical-align:top}.variants thead th{background:#e7dfca;font-size:.72rem;text-transform:uppercase;letter-spacing:.04em}.variants td code{font:inherit}.variants .opcode-number{font:700 .8rem var(--font-mono);color:var(--accent)}.syscalls td:first-child{width:3.5rem;text-align:right;font-variant-numeric:tabular-nums}.syscalls td:nth-child(2){white-space:nowrap}.trace{padding:0;margin:9px 0 0;font-size:.87rem}.trace strong{color:var(--accent);font-size:.72rem;letter-spacing:.07em;text-transform:uppercase}
 footer{display:flex;justify-content:space-between;align-items:center;border-top:1px solid var(--line);margin-top:28px;padding-top:10px;color:var(--muted);font-size:.8rem}
 .syscall-number{margin-left:auto;color:var(--muted);font:600 .78rem var(--font-mono);white-space:nowrap}.syscall-icon img{display:block;width:32px;height:32px}.syscall-icon-pair{display:flex;gap:2px}.syscall-icon-pair img{width:28px;height:28px}.syscall-entry .opcode-title h2{color:var(--ink);text-transform:none;letter-spacing:-0.01em}.syscall-entry .action-summary{margin-bottom:8px}.syscall-schema{display:grid;gap:5px}.stack-row{display:grid;grid-template-columns:76px minmax(0,1fr);align-items:stretch;gap:6px}.stack-label{display:flex;align-items:center;color:var(--muted);font-size:.7rem;text-transform:uppercase;letter-spacing:.04em}.stack-cells{display:flex;align-items:stretch;gap:3px;min-width:0;overflow-x:auto}.stack-cell{display:flex;align-items:center;justify-content:center;min-height:30px;padding:4px 8px;border:1px solid var(--line);background:var(--paper);font-size:.72rem;white-space:nowrap}.stack-cell code{font:inherit}.stack-empty{color:var(--muted);min-width:38px}.stack-top{display:flex;align-items:center;padding:0 5px;color:var(--accent);font:700 .62rem var(--font-mono);letter-spacing:.04em}
+.time-bits{overflow-x:auto;margin:8px 0;padding:10px;background:var(--paper);font:.8rem/1.4 var(--font-mono)}
 @media(max-width:650px){main{margin:12px;padding:28px 20px 48px}.examples{grid-template-columns:1fr}.opcode{padding:12px}.calendar th:first-child{width:52px}}
 .calendar tr.disabled-slot th,.calendar td.disabled{background:repeating-linear-gradient(135deg,#ddd6c8,#ddd6c8 4px,#e8e2d6 4px,#e8e2d6 8px);color:#827b70;font-weight:700}
 /* Match cheatsheet: Fraunces display + IBM Plex Mono body. */

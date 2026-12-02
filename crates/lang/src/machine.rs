@@ -2658,6 +2658,98 @@ mod calendar_clear_tests {
     use super::*;
     use crate::Calendar16k;
 
+    struct FixedClock(Option<u32>);
+    impl UnknownSyscallHandler for FixedClock {
+        fn dispatch_unknown(
+            &self,
+            _: U14,
+            _: &mut dyn SyscallContext,
+        ) -> Result<Option<SyscallFlow>, MachineError> {
+            Ok(None)
+        }
+        fn utc_seconds_since_midnight(&self) -> Option<u32> {
+            self.0
+        }
+    }
+
+    struct FixedMillis(Option<u64>);
+    impl UnknownSyscallHandler for FixedMillis {
+        fn dispatch_unknown(
+            &self,
+            _: U14,
+            _: &mut dyn SyscallContext,
+        ) -> Result<Option<SyscallFlow>, MachineError> {
+            Ok(None)
+        }
+        fn monotonic_millis(&self) -> Option<u64> {
+            self.0
+        }
+    }
+
+    #[test]
+    fn millis_returns_low_then_high_and_wraps_at_28_bits() {
+        for (millis, high, low) in [
+            (0, 0, 0),
+            (0x1234567, 0x48d, 0x567),
+            ((1 << 28) + 0x4001, 1, 1),
+        ] {
+            let mut machine = Machine::from_bytecode_calendar(Calendar16k::new(), MachineOptions);
+            let handler = SyscallHandler::new(
+                FixedMillis(Some(millis)),
+                crate::NullIoService,
+                NullGpioService,
+            );
+            assert_eq!(
+                handler
+                    .dispatch(crate::Syscall::Millis.id(), &mut machine)
+                    .unwrap(),
+                Some(SyscallFlow::Advance)
+            );
+            assert_eq!(
+                machine.pop_scalar_calendar_type().unwrap(),
+                (CalendarValueType::U14, low)
+            );
+            assert_eq!(
+                machine.pop_scalar_calendar_type().unwrap(),
+                (CalendarValueType::U14, high)
+            );
+        }
+        let mut machine = Machine::from_bytecode_calendar(Calendar16k::new(), MachineOptions);
+        let handler = SyscallHandler::new(FixedMillis(None), crate::NullIoService, NullGpioService);
+        assert!(matches!(
+            handler.dispatch(crate::Syscall::Millis.id(), &mut machine),
+            Err(MachineError::Runtime)
+        ));
+    }
+
+    #[test]
+    fn time_unshelves_bcd_in_second_minute_hour_order() {
+        let mut machine = Machine::from_bytecode_calendar(Calendar16k::new(), MachineOptions);
+        let handler = SyscallHandler::new(
+            FixedClock(Some(23 * 3600 + 45 * 60 + 59)),
+            crate::NullIoService,
+            NullGpioService,
+        );
+        assert_eq!(
+            handler
+                .dispatch(crate::Syscall::Time.id(), &mut machine)
+                .unwrap(),
+            Some(SyscallFlow::Advance)
+        );
+        for expected in [0x59, 0x45, 0x23] {
+            assert_eq!(
+                machine.pop_scalar_calendar_type().unwrap(),
+                (CalendarValueType::U7, expected)
+            );
+        }
+        let unavailable =
+            SyscallHandler::new(FixedClock(None), crate::NullIoService, NullGpioService);
+        assert!(matches!(
+            unavailable.dispatch(crate::Syscall::Time.id(), &mut machine),
+            Err(MachineError::Runtime)
+        ));
+    }
+
     fn set_byte(calendar: &mut Calendar16k, address: usize, value: u8) {
         let word = &mut calendar.as_u14_words_mut()[address];
         *word = (*word & !nineto5_core::U14::from(0x7fu16)) | nineto5_core::U14::from(value & 0x7f);

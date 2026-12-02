@@ -89,6 +89,8 @@ fn builtin_syscall_id(name: &str) -> Option<U14> {
         "gpioget" => Some(Syscall::GpioGet.id()),
         "gpioset" => Some(Syscall::GpioSet.id()),
         "sleep" => Some(Syscall::Sleep.id()),
+        "time" => Some(Syscall::Time.id()),
+        "millis" => Some(Syscall::Millis.id()),
         _ => None,
     }
 }
@@ -708,6 +710,23 @@ pub fn lower_instruction_with_record_fields_and_extra_and_syscalls_and_reference
 mod tests {
     use super::*;
     use nineto5_ast::parser::parse_instruction;
+    #[test]
+    fn time_resolves_as_a_builtin_syscall() {
+        for source in [b"time".as_slice(), b"dispatch time".as_slice()] {
+            let slot = lower_unlinked(parse_instruction(source).unwrap());
+            assert_eq!(slot.bytecode, B::DispatchSyscall(Syscall::Time.id() as U7));
+        }
+    }
+    #[test]
+    fn millis_resolves_as_a_builtin_syscall() {
+        for source in [b"millis".as_slice(), b"dispatch millis".as_slice()] {
+            let slot = lower_unlinked(parse_instruction(source).unwrap());
+            assert_eq!(
+                slot.bytecode,
+                B::DispatchSyscall(Syscall::Millis.id() as U7)
+            );
+        }
+    }
     #[test]
     fn reference_is_lowered_as_record_extension() {
         let mut l = |_: Option<&str>, _: &str| 0x35a;

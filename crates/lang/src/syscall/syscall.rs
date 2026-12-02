@@ -52,6 +52,8 @@ pub enum Syscall {
     GpioGet,
     GpioSet,
     Sleep,
+    Time,
+    Millis,
 }
 
 impl Syscall {
@@ -76,6 +78,37 @@ pub trait UnknownSyscallHandler {
         std::thread::sleep(std::time::Duration::from_millis(u64::from(millis)));
         #[cfg(not(feature = "std"))]
         let _ = millis;
+    }
+    /// UTC seconds since midnight, or None when no wall clock is available.
+    fn utc_seconds_since_midnight(&self) -> Option<u32> {
+        #[cfg(all(feature = "std", not(target_arch = "wasm32")))]
+        {
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .ok()
+                .map(|duration| (duration.as_secs() % 86_400) as u32)
+        }
+        #[cfg(any(not(feature = "std"), target_arch = "wasm32"))]
+        {
+            None
+        }
+    }
+    /// Monotonic milliseconds from an unspecified origin, or None if unavailable.
+    fn monotonic_millis(&self) -> Option<u64> {
+        #[cfg(all(feature = "std", not(target_arch = "wasm32")))]
+        {
+            static ORIGIN: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+            Some(
+                ORIGIN
+                    .get_or_init(std::time::Instant::now)
+                    .elapsed()
+                    .as_millis() as u64,
+            )
+        }
+        #[cfg(any(not(feature = "std"), target_arch = "wasm32"))]
+        {
+            None
+        }
     }
     fn return_at_task_root(&self, _context: &mut dyn SyscallContext) -> Result<bool, MachineError> {
         Ok(false)
@@ -167,6 +200,28 @@ impl<U: UnknownSyscallHandler, I: IoService, G: GpioService> SyscallHandler<U, I
             Ok(Syscall::Sleep) => {
                 let millis = context.pop_integer_width(14)? as U14;
                 self.unknown.sleep_ms(millis);
+                Ok(Some(SyscallFlow::Advance))
+            }
+            Ok(Syscall::Time) => {
+                let seconds = self
+                    .unknown
+                    .utc_seconds_since_midnight()
+                    .ok_or(MachineError::Runtime)?
+                    % 86_400;
+                for value in [seconds / 3600, (seconds / 60) % 60, seconds % 60] {
+                    context
+                        .push_scalar_value((value / 10) * 16 + value % 10, CalendarValueType::U7)?;
+                }
+                Ok(Some(SyscallFlow::Advance))
+            }
+            Ok(Syscall::Millis) => {
+                let millis = self
+                    .unknown
+                    .monotonic_millis()
+                    .ok_or(MachineError::Runtime)?;
+                context
+                    .push_scalar_value(((millis >> 14) & 0x3fff) as u32, CalendarValueType::U14)?;
+                context.push_scalar_value((millis & 0x3fff) as u32, CalendarValueType::U14)?;
                 Ok(Some(SyscallFlow::Advance))
             }
             Ok(Syscall::TypeOf) => {
