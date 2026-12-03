@@ -1,6 +1,6 @@
 # VS Code extension
 
-The 9to5 Language Support extension adds syntax highlighting and schedule commands to Visual Studio Code for `.9t5` files.
+The 9to5 Language Support extension adds a language server, syntax highlighting, formatting, and schedule commands to Visual Studio Code for `.9t5` files.
 
 ## Install
 
@@ -10,7 +10,7 @@ For local development, open `editors/vscode-9to5` in VS Code and press **F5**. T
 
 ## Use the extension
 
-Open a `.9t5` file to enable syntax highlighting for instructions, types, labels, fields, comments, strings, dates, and times. The editor also registers a formatter for **Format Document** (`Shift+Alt+F` on Windows/Linux, `Shift+Option+F` on macOS, depending on your keybindings). The **9to5: Format Schedule** command provides the same formatting operation.
+Open a `.9t5` file to start the language server. It validates source with the 9to5 parser and compiler, and provides completions, instruction/type hover help, go-to-definition, find references, document symbols, and formatting. Syntax highlighting covers instructions, types, labels, fields, comments, strings, dates, and times. **Format Document** (`Shift+Alt+F` on Windows/Linux, `Shift+Option+F` on macOS, depending on your keybindings) and **9to5: Format Schedule** both use the language formatter.
 
 The Command Palette provides all of these commands. Run, Pack, Pack as PNG, and BF to 9to5 appear in the editor title menu for `.bf` and `.ook` files. Run, Pack, and Pack as PNG appear for `.9t5` files. Run and Pack as PNG also appear for `.9t5c` packages; Run appears for PNG calendars too. Unpack Calendar appears for `.9t5c` and `.png` files.
 
@@ -24,7 +24,7 @@ The Command Palette provides all of these commands. Run, Pack, Pack as PNG, and 
 - **9to5: Format Schedule** formats the current schedule in the editor.
 - **9to5: Update CLI** downloads the latest CLI if the extension manages it.
 
-The extension downloads the `9to5` CLI from the project's [GitHub releases](https://github.com/Nauja/9to5/releases) the first time you run, compile, or format a schedule. It caches the executable in VS Code's global extension storage. Automatic downloads are supported on Linux x86-64, macOS Apple Silicon, and Windows x86-64. The extension needs network access to GitHub for the initial download and CLI updates.
+The extension downloads the separate `9to5-analyzer` executable from the project's [GitHub releases](https://github.com/Nauja/9to5/releases) the first time you open a `.9t5` file. It downloads the full `9to5` CLI the first time you run a schedule command. Both are cached in VS Code's global extension storage. Automatic downloads are supported on Linux x86-64, macOS Apple Silicon, and Windows x86-64. Set **9to5: Analyzer Path** or **9to5: Cli Path** to use existing executables. The extension needs network access to GitHub for initial downloads and CLI updates.
 
 To use an existing CLI instead, set **9to5: Cli Path** in VS Code settings to its executable path. If your schedule imports dependencies from a schedule home directory, set `NINETO5_HOME` in the environment from which VS Code is launched. The extension runs the CLI with the saved schedule's directory as its working directory.
 

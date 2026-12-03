@@ -3,6 +3,7 @@ const path = require('path');
 const fs = require('fs');
 const https = require('https');
 const { spawn } = require('child_process');
+const { LanguageClient } = require('vscode-languageclient/node');
 
 function quote(value) {
   if (process.platform === 'win32') {
@@ -51,18 +52,19 @@ async function currentCalendar(extensions, promptLabel) {
   return selected?.[0]?.fsPath;
 }
 
-function cliAsset() {
-  if (process.platform === 'win32' && process.arch === 'x64') return '9to5-windows-x86_64.exe';
-  if (process.platform === 'darwin' && process.arch === 'arm64') return '9to5-macos-aarch64';
-  if (process.platform === 'linux' && process.arch === 'x64') return '9to5-linux-x86_64';
-  throw new Error(`Automatic 9to5 CLI installation is not available for ${process.platform}/${process.arch}. Set 9to5.cliPath to an installed CLI.`);
+function binaryAsset(kind) {
+  const prefix = kind === 'analyzer' ? '9to5-analyzer' : '9to5';
+  if (process.platform === 'win32' && process.arch === 'x64') return `${prefix}-windows-x86_64.exe`;
+  if (process.platform === 'darwin' && process.arch === 'arm64') return `${prefix}-macos-aarch64`;
+  if (process.platform === 'linux' && process.arch === 'x64') return `${prefix}-linux-x86_64`;
+  throw new Error(`Automatic 9to5 ${kind} installation is not available for ${process.platform}/${process.arch}. Set 9to5.${kind === 'analyzer' ? 'analyzerPath' : 'cliPath'} to an installed executable.`);
 }
 
 function downloadFile(url, destination, progress, redirects = 0) {
   return new Promise((resolve, reject) => {
     const parsedUrl = new URL(url);
     if (parsedUrl.protocol !== 'https:') {
-      reject(new Error('The 9to5 download redirected to a non-HTTPS URL.'));
+          reject(new Error('The 9to5 download redirected to a non-HTTPS URL.'));
       return;
     }
 
@@ -71,7 +73,7 @@ function downloadFile(url, destination, progress, redirects = 0) {
       if (status >= 300 && status < 400 && response.headers.location) {
         response.resume();
         if (redirects >= 10) {
-          reject(new Error('Too many redirects while downloading the 9to5 CLI.'));
+          reject(new Error('Too many redirects while downloading 9to5.'));
           return;
         }
         const nextUrl = new URL(response.headers.location, parsedUrl);
@@ -107,16 +109,17 @@ function downloadFile(url, destination, progress, redirects = 0) {
       output.on('finish', () => output.close(resolve));
       response.pipe(output);
     });
-    request.setTimeout(30000, () => request.destroy(new Error('Timed out downloading the 9to5 CLI.')));
+    request.setTimeout(30000, () => request.destroy(new Error('Timed out downloading 9to5.')));
     request.on('error', reject);
   });
 }
 
-async function cliPath(context) {
-  const configured = vscode.workspace.getConfiguration('9to5').get('cliPath', '');
+async function executablePath(context, kind) {
+  const setting = kind === 'analyzer' ? 'analyzerPath' : 'cliPath';
+  const configured = vscode.workspace.getConfiguration('9to5').get(setting, '');
   if (configured.trim()) return configured.trim();
 
-  const asset = cliAsset();
+  const asset = binaryAsset(kind);
   const binDir = path.join(context.globalStorageUri.fsPath, 'bin');
   const binary = path.join(binDir, asset);
   try {
@@ -130,7 +133,7 @@ async function cliPath(context) {
   try {
     return await vscode.window.withProgress({
       location: vscode.ProgressLocation.Notification,
-      title: 'Downloading the 9to5 CLI',
+      title: `Downloading the 9to5 ${kind === 'analyzer' ? 'language server' : 'CLI'}`,
       cancellable: false,
     }, async progress => {
       progress.report({ message: 'Connecting to GitHub…' });
@@ -145,8 +148,16 @@ async function cliPath(context) {
   }
 }
 
+function cliPath(context) {
+  return executablePath(context, 'cli');
+}
+
+function analyzerPath(context) {
+  return executablePath(context, 'analyzer');
+}
+
 function reportInstallError(error) {
-  vscode.window.showErrorMessage(`Could not install or start the 9to5 CLI: ${error.message}`);
+  vscode.window.showErrorMessage(`Could not install or start 9to5: ${error.message}`);
 }
 
 function runCli(executable, args, cwd) {
@@ -184,6 +195,20 @@ async function formatSource(context, executable, source, sourceName) {
 }
 
 function activate(context) {
+  const serverOptions = async () => ({
+    command: await analyzerPath(context),
+    args: [],
+    options: { cwd: vscode.workspace.workspaceFolders?.[0]?.uri.fsPath },
+  });
+  const languageClient = new LanguageClient(
+    '9to5-language-server',
+    '9to5 Language Server',
+    serverOptions,
+    { documentSelector: [{ scheme: 'file', language: '9to5' }] },
+  );
+  context.subscriptions.push(languageClient);
+  languageClient.start().catch(reportInstallError);
+
   const run = vscode.commands.registerCommand('9to5.runSchedule', async () => {
     try {
       const file = await currentCalendar(['.9t5', '.b', '.bf', '.ook', '.9t5c', '.png'], 'Run Schedule');
@@ -378,24 +403,6 @@ function activate(context) {
     }
   });
 
-  const formatter = vscode.languages.registerDocumentFormattingEditProvider('9to5', {
-    async provideDocumentFormattingEdits(document) {
-      try {
-        const executable = await cliPath(context);
-        const formatted = await formatSource(context, executable, document.getText(), document.uri.fsPath);
-        if (formatted === document.getText()) return [];
-        const range = new vscode.Range(
-          document.positionAt(0),
-          document.positionAt(document.getText().length),
-        );
-        return [vscode.TextEdit.replace(range, formatted)];
-      } catch (error) {
-        vscode.window.showErrorMessage(`Could not format the schedule: ${error.message}`);
-        return [];
-      }
-    },
-  });
-
   const updateCli = vscode.commands.registerCommand('9to5.updateCli', async () => {
     const configured = vscode.workspace.getConfiguration('9to5').get('cliPath', '').trim();
     if (configured) {
@@ -412,7 +419,7 @@ function activate(context) {
     }
   });
 
-  context.subscriptions.push(run, pack, packPng, convertBfTo9to5, info, infoFull, unpack, format, formatter, updateCli);
+  context.subscriptions.push(run, pack, packPng, convertBfTo9to5, info, infoFull, unpack, format, updateCli);
 }
 
 function deactivate() {}

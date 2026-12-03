@@ -68,6 +68,9 @@ jobs:
             "9to5-sck-linux-x86_64|9to5-sck-linux-x86_64"
             "9to5-sck-macos-aarch64|9to5-sck-macos-aarch64"
             "9to5-sck-windows-x86_64|9to5-sck-windows-x86_64.exe"
+            "9to5-analyzer-linux-x86_64|9to5-analyzer-linux-x86_64"
+            "9to5-analyzer-macos-aarch64|9to5-analyzer-macos-aarch64"
+            "9to5-analyzer-windows-x86_64|9to5-analyzer-windows-x86_64.exe"
           )
 
           for entry in "${artifacts[@]}"; do
@@ -89,7 +92,7 @@ jobs:
           done
 
           ls -la release-files
-          test "$(find release-files -maxdepth 1 -type f | wc -l)" -eq 9
+          test "$(find release-files -maxdepth 1 -type f | wc -l)" -eq 12
 
       - uses: softprops/action-gh-release@v2
         with:

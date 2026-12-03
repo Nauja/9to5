@@ -32,6 +32,9 @@ jobs:
           shared-key: language-cli
       - name: Check CLI
         run: cargo check --locked -p nineto5-cli --bin 9to5
+      - name: Check analyzer
+        if: github.event_name != 'pull_request'
+        run: cargo check --locked -p nineto5-cli --bin 9to5-analyzer --no-default-features --features sck
       - name: Check standalone SCK
         if: github.event_name != 'pull_request'
         run: cargo check --locked -p nineto5-sck --features cli --bin 9to5-sck
@@ -90,6 +93,21 @@ jobs:
             variant: sck
             binary: target/release/9to5-sck.exe
             output: 9to5-sck.exe
+          - os: ubuntu-latest
+            artifact: 9to5-analyzer-linux-x86_64
+            variant: analyzer
+            binary: target/release/9to5-analyzer
+            output: 9to5-analyzer
+          - os: macos-latest
+            artifact: 9to5-analyzer-macos-aarch64
+            variant: analyzer
+            binary: target/release/9to5-analyzer
+            output: 9to5-analyzer
+          - os: windows-latest
+            artifact: 9to5-analyzer-windows-x86_64
+            variant: analyzer
+            binary: target/release/9to5-analyzer.exe
+            output: 9to5-analyzer.exe
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
@@ -109,6 +127,9 @@ jobs:
               ;;
             sck)
               cargo build --locked --release -p nineto5-sck --bin 9to5-sck --features cli
+              ;;
+            analyzer)
+              cargo build --locked --release -p nineto5-cli --bin 9to5-analyzer --no-default-features --features sck
               ;;
           esac
       - name: Stage binary

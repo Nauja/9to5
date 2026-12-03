@@ -31,6 +31,10 @@ jobs:
             exit 1
           fi
 
+      - name: Install extension dependencies
+        working-directory: editors/vscode-9to5
+        run: npm ci
+
       - name: Publish extension
         working-directory: editors/vscode-9to5
         env:

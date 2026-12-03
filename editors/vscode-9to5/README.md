@@ -1,10 +1,11 @@
 # 9to5 Language Support for VS Code
 
-This extension provides basic syntax highlighting and commands for `.9t5` schedule files.
+This extension provides language-server features, syntax highlighting, formatting, and schedule commands for `.9t5` files.
 
 ## Features
 
 - Recognizes `.9t5` files and highlights comments, strings, types, instructions, labels, dates, and times.
+- The 9to5 analyzer reports parser and compiler diagnostics and provides completion, hover help, go-to-definition, find references, document symbols, and formatting.
 - Provides the 9to5 CLI formatter through VS Code's **Format Document** command.
 - **9to5: Run Schedule** runs an active `.9t5`, `.bf`, `.ook`, `.9t5c`, or PNG calendar in the integrated terminal.
 - **9to5: Pack Schedule** packages an active `.9t5`, `.bf`, or `.ook` source as `<filename-slug>.9t5c` beside the source file.
@@ -16,11 +17,11 @@ This extension provides basic syntax highlighting and commands for `.9t5` schedu
 - **9to5: Format Schedule** formats the active saved schedule and updates the editor buffer.
 - **9to5: Update CLI** downloads the latest CLI release when the extension manages the executable.
 
-The first time you run or compile a schedule, the extension downloads the matching `9to5` CLI release from GitHub and caches it in VS Code's extension storage. Automatic downloads are available for Linux x86-64, macOS Apple Silicon, and Windows x86-64. Set `9to5.cliPath` in VS Code settings to use an existing executable instead. The CLI resolves schedule dependencies using its normal rules; set `NINETO5_HOME` in the VS Code environment when needed.
+The first time you open a `.9t5` file, the extension downloads the separate `9to5-analyzer` executable from the matching GitHub release. The first time you run a schedule command, it downloads the full `9to5` CLI. Both are cached in VS Code's extension storage. Automatic downloads are available for Linux x86-64, macOS Apple Silicon, and Windows x86-64. Set `9to5.analyzerPath` or `9to5.cliPath` in VS Code settings to use existing executables. The CLI resolves schedule dependencies using its normal rules; set `NINETO5_HOME` in the VS Code environment when needed.
 
 ## Development
 
-Open this directory in VS Code and press **F5** to launch an Extension Development Host with the repository's `public/examples` folder open. Choose a `.9t5` file in that new window to try the highlighting and commands. The extension has no build step or runtime dependencies.
+Open this directory in VS Code and press **F5** to launch an Extension Development Host with the repository's `public/examples` folder open. Choose a `.9t5` file in that new window to try the language server and commands. Run `npm ci` after checking out the extension so its VS Code language-client dependency is installed.
 
 ## Publishing
 

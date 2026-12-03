@@ -1255,11 +1255,13 @@ dependencies = [
  "anyhow",
  "clap",
  "crossterm",
+ "nineto5-ast",
  "nineto5-core",
  "nineto5-lang",
  "nineto5-sck",
  "ratatui",
  "rstest",
+ "serde_json",
 ]
 
 [[package]]
