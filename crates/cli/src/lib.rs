@@ -6,8 +6,19 @@ pub mod syscalls;
 pub mod tui;
 pub use nineto5_sck::value_format;
 
-use nineto5_core::{working_hour_at, ArenaIndex, U14};
-use nineto5_lang::{IoService, Machine, Package, SourceMap, UnknownSyscallHandler, WORK_START};
+use nineto5_core::{working_hour_at, ArenaIndex, U14, U14_MAX};
+use nineto5_lang::{Machine, Memory, Package, SourceMap, WORK_START};
+
+/// Read a day's event byte for CLI rendering.
+pub fn byte_of_day(memory: &impl Memory, day: i32) -> u8 {
+    if !(0..=i32::from(U14_MAX)).contains(&day) {
+        return 0;
+    }
+    memory
+        .read_rom_word(day as U14)
+        .map(|word| (word & 0x7f) as u8)
+        .unwrap_or(0)
+}
 
 /// Find the source slot corresponding to an instruction pointer for CLI diagnostics.
 pub(crate) fn slot_for_program_counter(
@@ -66,8 +77,8 @@ pub fn format_trace(instruction_pointers: &[ArenaIndex], source_map: &SourceMap)
 
 /// Build a human-readable traceback from the CLI's calendar source map.
 /// Runtime memory deliberately exposes no source-text lookup API.
-pub fn stack_trace<H: UnknownSyscallHandler, I: IoService>(
-    machine: &Machine<Package, H, I>,
+pub fn stack_trace(
+    machine: &Machine<Package>,
     source_map: &SourceMap,
 ) -> Vec<((U14, u8), Option<String>)> {
     let mut trace = machine

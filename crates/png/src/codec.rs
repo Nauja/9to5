@@ -4,14 +4,14 @@
 //! style). Payloads are base64-encoded so arbitrary bytes survive the Latin-1
 //! value field.
 //!
-//! A serialized `.9t5c` Calendar16k is stored under the `9to5` keyword.
+//! A serialized `.9t5c` Calendar32k is stored under the `9to5` keyword.
 
 use super::error::{EmbedError, LoadError};
 use nineto5_lang::Package;
 use std::io::{BufRead, Read};
 use std::path::Path;
 
-/// The `tEXt` keyword under which a `.9t5c` Calendar16k is stored.
+/// The `tEXt` keyword under which a `.9t5c` Calendar32k is stored.
 const CALENDAR_CHUNK_KEYWORD: &str = "9to5";
 
 const PNG_SIGNATURE: [u8; 8] = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
@@ -238,7 +238,7 @@ impl BufRead for Base64Reader<'_> {
     }
 }
 
-/// Embed serialized `.9t5c` Calendar16k bytes into `png`'s `tEXt` chunk
+/// Embed serialized `.9t5c` Calendar32k bytes into `png`'s `tEXt` chunk
 /// under [`CALENDAR_CHUNK_KEYWORD`].
 pub fn embed_calendar_buffer(png: &[u8], package: &Package) -> Result<Vec<u8>, EmbedError> {
     let calendar_bytes = package
@@ -277,14 +277,14 @@ pub fn embed_calendar_path(path: impl AsRef<Path>, package: &Package) -> Result<
     Ok(())
 }
 
-/// Extract the `.9t5c` / Calendar16k bytes embedded in a PNG calendar.
+/// Extract the `.9t5c` / Calendar32k bytes embedded in a PNG calendar.
 pub fn load_calendar_reader<R: BufRead>(mut reader: R) -> Result<Package, LoadError> {
     let mut bytes = Vec::new();
     reader.read_to_end(&mut bytes)?;
     load_calendar_buffer(&bytes)
 }
 
-/// Extract the `.9t5c` / Calendar16k bytes embedded in PNG `bytes`.
+/// Extract the `.9t5c` / Calendar32k bytes embedded in PNG `bytes`.
 pub fn load_calendar_buffer(bytes: &[u8]) -> Result<Package, LoadError> {
     let calendar_bytes =
         load_embedded_bytes(bytes, CALENDAR_CHUNK_KEYWORD)?.ok_or(LoadError::NoEmbeddedCalendar)?;
@@ -337,7 +337,7 @@ fn b64_value(c: u8) -> Option<u8> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use nineto5_lang::{Calendar16k, SourceMap};
+    use nineto5_lang::{Calendar, Calendar32k, SourceMap};
 
     fn minimal_png() -> Vec<u8> {
         // 1Ã—1 transparent PNG (valid PNG with IHDR, IDAT, IEND)
@@ -367,8 +367,8 @@ mod tests {
         assert!(embed_calendar_buffer(
             &png,
             &Package::new(
-                nineto5_lang::CalendarType::Calendar16k,
-                Calendar16k::default().as_u14_words().to_vec(),
+                nineto5_lang::CalendarType::Calendar32k,
+                Calendar32k::default().as_u14_words().to_vec(),
                 SourceMap::default()
             )
         )
@@ -379,8 +379,8 @@ mod tests {
     fn embed_calendar_buffer_roundtrips_calendar_bytes() {
         let png = minimal_png();
         let package = Package::new(
-            nineto5_lang::CalendarType::Calendar16k,
-            Calendar16k::default().as_u14_words().to_vec(),
+            nineto5_lang::CalendarType::Calendar32k,
+            Calendar32k::default().as_u14_words().to_vec(),
             SourceMap::default(),
         );
         let embedded = embed_calendar_buffer(&png, &package).unwrap();

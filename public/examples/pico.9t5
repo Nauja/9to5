@@ -1,7 +1,7 @@
 name: Pico
 author: "9to5"
 blurb: "Print a zero-terminated string"
-calendar: 4k
+memory: 8k
 ---
 # Hello World with a 4K calendar so it fits more easily on the Pico.
 Mon 30 Nov 2026:

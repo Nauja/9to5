@@ -22,10 +22,11 @@ NINETO5_PICO_EMBEDDED_CALENDAR=public/examples/blink.9t5 \
   -p nineto5-pico --features embedded-calendar --bin 9to5-pico
 ```
 
-The schedule's `calendar` header selects the runtime memory size. Use `2k`,
-`4k`, `8k`, or `16k` according to the program's needs. The build copies the
-compiled calendar into flash; at startup, the firmware copies it into SRAM and
-runs the mutable SRAM copy.
+The schedule's `memory` header selects the runtime memory profile. Each
+profile name gives total ROM-plus-RAM capacity. Base profiles allocate 80% to
+ROM and 20% to RAM; `ram` profiles split capacity evenly. The build copies the compiled package into flash;
+at startup, the firmware copies its ROM image and RAM into SRAM and runs the
+mutable SRAM copy.
 
 ## Flash and debug from VS Code
 

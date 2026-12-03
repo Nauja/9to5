@@ -7,14 +7,15 @@ use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
 use crate::host_services::{BriefQueue, CliIoService};
-use crate::syscalls::CliSyscalls;
+use crate::syscalls::CliSyscallHandler;
 use nineto5_core::U14;
-use nineto5_lang::{byte_of_day, Calendar, Machine, MachineOptions, MachineStatus, Memory};
+use nineto5_lang::{Calendar, Machine, MachineOptions, MachineStatus, Memory};
 use nineto5_lang::{Package, SourceMap, WORK_START};
 #[cfg(feature = "sck")]
 use nineto5_sck::{compile_packer, SourcePacker};
 
-type CliMachine = Machine<Package, CliSyscalls, CliIoService>;
+type CliMachine = Machine<Package>;
+type CliHandler = CliSyscallHandler;
 
 #[derive(Debug)]
 pub enum ScheduleInput {
@@ -135,31 +136,23 @@ fn source_day_for_address(package: &Package, source_map: &SourceMap, address: i3
     // keyed by physical RAM addresses. Prefer instruction metadata here so a
     // RAM address with the same numeric value cannot misdate an instruction.
     if address >= 0 && address < i32::from(source_map.program_map_size) {
-        if let Some(day) = source_map
-            .days
-            .get(&(address as U14))
-            .and_then(|day| {
-                day.slots
-                    .iter()
-                    .find(|slot| slot.instruction != 0)
-                    .map(|slot| slot.source.source_day)
-            })
-        {
+        if let Some(day) = source_map.days.get(&(address as U14)).and_then(|day| {
+            day.slots
+                .iter()
+                .find(|slot| slot.instruction != 0)
+                .map(|slot| slot.source.source_day)
+        }) {
             return i64::from(day);
         }
         return i64::from(address);
     }
-    if let Some((day, offset)) = source_map
-        .label_indices()
-        .find_map(|index| {
-            let label = package.get_label(index).ok()?;
-            let metadata = source_map.labels.get(&index)?;
-            let offset = address.checked_sub(i32::from(label.day))?;
-            let span = label_span(package, &label);
-            (offset >= 0 && offset < i32::from(span))
-                .then_some((metadata.source_day, offset))
-        })
-    {
+    if let Some((day, offset)) = source_map.label_indices().find_map(|index| {
+        let label = package.get_label(index).ok()?;
+        let metadata = source_map.labels.get(&index)?;
+        let offset = address.checked_sub(i32::from(label.day))?;
+        let span = label_span(package, &label);
+        (offset >= 0 && offset < i32::from(span)).then_some((metadata.source_day, offset))
+    }) {
         return advance_source_workdays(i64::from(day), offset);
     }
     if let Some(day) = source_map.source_day_for_calendar_day(address) {
@@ -171,11 +164,7 @@ fn source_day_for_address(package: &Package, source_map: &SourceMap, address: i3
 /// Resolve the source date for one executed instruction slot. Several source
 /// dates can share a compiled day, so cursor and traceback locations must use
 /// the specific slot's source metadata instead of the day's first instruction.
-fn source_day_for_slot(
-    package: &Package,
-    source_map: &SourceMap,
-    slot: (U14, u8),
-) -> i64 {
+fn source_day_for_slot(package: &Package, source_map: &SourceMap, slot: (U14, u8)) -> i64 {
     source_map
         .source_for_slot(slot.0, slot.1)
         .filter(|source| source.line_no != 0 || !source.raw.is_empty())
@@ -195,7 +184,7 @@ fn source_days_to_addresses(package: &Package, source_map: &SourceMap) -> BTreeM
         let Ok(label) = package.get_label(index) else {
             continue;
         };
-        if usize::from(label.day) < package.rom_end() {
+        if label.kind == 0 {
             continue;
         }
         let Some(metadata) = source_map.labels.get(&index) else {
@@ -204,7 +193,10 @@ fn source_days_to_addresses(package: &Package, source_map: &SourceMap) -> BTreeM
         let span = label_span(package, &label);
         for offset in 0..i32::from(span) {
             source_to_addresses
-                .entry(advance_source_workdays(i64::from(metadata.source_day), offset))
+                .entry(advance_source_workdays(
+                    i64::from(metadata.source_day),
+                    offset,
+                ))
                 .or_default()
                 .push(i32::from(label.day) + offset);
         }
@@ -226,6 +218,22 @@ struct LoadedState {
     package: Package,
     /// Live machine — `None` while browsing the compiled image.
     machine: Option<CliMachine>,
+    handler: Option<CliHandler>,
+}
+
+impl LoadedState {
+    fn service_machine_event(handler: &CliHandler, machine: &mut CliMachine) {
+        match machine.status {
+            MachineStatus::DispatchRequired(id) => {
+                let result = handler.dispatch(id, machine);
+                let _ = machine.complete_pending_syscall(id, result);
+            }
+            MachineStatus::TaskRootReturnRequired => {
+                let _ = machine.complete_task_root_return(false);
+            }
+            _ => {}
+        }
+    }
 }
 
 // ── TUI runtime ───────────────────────────────────────────────────────────────
@@ -348,6 +356,7 @@ impl Runtime {
         self.loaded = Some(LoadedState {
             package,
             machine: None,
+            handler: None,
         });
         Ok(info)
     }
@@ -373,8 +382,8 @@ impl Runtime {
                 if !(from_day..=to_day).contains(&source_day) {
                     continue;
                 }
-                let hour = nineto5_core::working_hour_at(hour_index as u32)
-                    .unwrap_or(WORK_START) as i64;
+                let hour =
+                    nineto5_core::working_hour_at(hour_index as u32).unwrap_or(WORK_START) as i64;
                 *code_bytes.entry(source_day).or_default() |= 1 << hour_index;
                 view.events.push(CalendarEvent {
                     day: source_day,
@@ -398,7 +407,12 @@ impl Runtime {
                                 })
                                 .and_then(|day| l.package.source_map.event_bytes.get(&day).copied())
                         })
-                        .unwrap_or_else(|| byte_of_day(package, address));
+                        .unwrap_or_else(|| {
+                            usize::try_from(address)
+                                .ok()
+                                .and_then(|offset| package.ram.get(offset).copied())
+                                .unwrap_or(0)
+                        });
                     byte |= address_byte;
                 }
             }
@@ -412,10 +426,9 @@ impl Runtime {
                 let label = package.get_label(index).ok()?;
                 let metadata = l.package.source_map.labels.get(&index)?;
                 let day = i64::from(metadata.source_day);
-                // Code labels point into ROM and carry the runtime's two-cell
-                // label-address type. In the source calendar they mark only
-                // their authored day; only data labels occupy their value span.
-                let span = if usize::from(label.day) < package.rom_end() {
+                // Code labels use the built-in label type; only data labels
+                // occupy their value span.
+                let span = if label.kind == 0 {
                     1
                 } else {
                     i32::from(label_span(package, &label).max(1))
@@ -445,6 +458,8 @@ impl Runtime {
             (MachineStatus::Paused, true) => RunStatus::Running,
             (MachineStatus::WaitingForInput, true) => RunStatus::Running,
             (MachineStatus::Running, _) => RunStatus::Running,
+            (MachineStatus::DispatchRequired(_), _) => RunStatus::Running,
+            (MachineStatus::TaskRootReturnRequired, _) => RunStatus::Running,
             (MachineStatus::Paused, _) => RunStatus::Paused,
             (MachineStatus::WaitingForInput, _) => RunStatus::Paused,
             (MachineStatus::Halted, _) => RunStatus::Halted,
@@ -502,17 +517,16 @@ impl Runtime {
             queue.waiting = false;
             queue.eof = false;
         }
-        let machine = Machine::from_bytecode_calendar_with_services(
-            calendar,
-            MachineOptions,
-            CliSyscalls::default(),
-            CliIoService::with_queues(
-                Arc::clone(&self.input_queue),
-                Arc::clone(&self.print_sink),
-                &self.loaded.as_ref().unwrap().package.source_map,
-            ),
+        let io = CliIoService::with_queues(
+            Arc::clone(&self.input_queue),
+            Arc::clone(&self.print_sink),
+            &self.loaded.as_ref().unwrap().package.source_map,
         );
-        self.loaded.as_mut().unwrap().machine = Some(machine);
+        let handler = CliSyscallHandler::new(io);
+        let machine = Machine::from_bytecode_calendar(calendar, MachineOptions);
+        let loaded = self.loaded.as_mut().unwrap();
+        loaded.machine = Some(machine);
+        loaded.handler = Some(handler);
 
         Ok(self.snapshot())
     }
@@ -526,6 +540,9 @@ impl Runtime {
                 }
                 if !m.blocked && !waiting && m.status == MachineStatus::Running {
                     m.step();
+                }
+                if let Some(handler) = &l.handler {
+                    LoadedState::service_machine_event(handler, m);
                 }
             }
         }
@@ -546,9 +563,21 @@ impl Runtime {
                     m.resume();
                 }
                 let mut n = 0u64;
-                while m.status == MachineStatus::Running && !m.blocked && !waiting && n < max_steps
+                while matches!(
+                    m.status,
+                    MachineStatus::Running
+                        | MachineStatus::DispatchRequired(_)
+                        | MachineStatus::TaskRootReturnRequired
+                ) && !m.blocked
+                    && !waiting
+                    && n < max_steps
                 {
-                    m.step();
+                    if m.status == MachineStatus::Running {
+                        m.step();
+                    }
+                    if let Some(handler) = &l.handler {
+                        LoadedState::service_machine_event(handler, m);
+                    }
                     n += 1;
                     if let Some(dl) = deadline {
                         if (n & 1023) == 0 && Instant::now() >= dl {
@@ -597,6 +626,7 @@ impl Runtime {
     pub fn reset(&mut self) {
         if let Some(l) = &mut self.loaded {
             l.machine = None;
+            l.handler = None;
         }
     }
 }

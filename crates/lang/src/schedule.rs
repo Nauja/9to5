@@ -72,7 +72,7 @@ pub struct ScheduleHeader {
 
 /// One named schedule in a linked image: layout bounds and authored metadata.
 ///
-/// Day storage lives on [`crate::Calendar16k`]; [`Self::start`] / [`Self::span`]
+/// Day storage lives on [`crate::Calendar32k`]; [`Self::start`] / [`Self::span`]
 /// describe the contiguous global day range reserved for this schedule.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[repr(C)]

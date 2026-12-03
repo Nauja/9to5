@@ -196,6 +196,9 @@ export function WasmExecutionHost({
         pendingOutbox.current.push(message);
       } else if (message.type === 'step') {
         vm.stepOnce();
+        const status = vm.snapshot().status;
+        if (status === 'dispatch-required') vm.dispatchPendingSyscall();
+        if (status === 'task-root-return-required') vm.completeTaskRootReturn();
         if (calendar) publish(vm.snapshot(), calendar);
       } else if (message.type === 'submit-brief-input') {
         vm.pushInput(message.text);
@@ -225,7 +228,12 @@ export function WasmExecutionHost({
         count = Math.min(1000, Math.floor(accumulator / speed));
         accumulator -= count * speed;
       }
-      if (count > 0) vm.runBounded(count);
+      if (count > 0) {
+        vm.runBounded(count);
+        const status = vm.snapshot().status;
+        if (status === 'dispatch-required') vm.dispatchPendingSyscall();
+        if (status === 'task-root-return-required') vm.completeTaskRootReturn();
+      }
       const snapshot = vm.snapshot();
       if (time - lastPublished >= 100 || snapshot.status !== 'running') {
         publish(snapshot, calendar);

@@ -38,7 +38,12 @@ fn uart_format_error() -> MachineError {
     MachineError::Runtime
 }
 
-fn read_value_bits(memory: &dyn Memory, address: U14, width: u8) -> Result<u32, MachineError> {
+fn read_value_bits(
+    memory: &dyn Memory,
+    address: U14,
+    width: u8,
+    first_payload_high: bool,
+) -> Result<u32, MachineError> {
     let count = usize::from(width.div_ceil(7));
     let mut value = 0u32;
     for offset in 0..count {
@@ -46,8 +51,9 @@ fn read_value_bits(memory: &dyn Memory, address: U14, width: u8) -> Result<u32, 
             .checked_add(offset)
             .and_then(|index| U14::try_from(index).ok())
             .ok_or_else(|| MachineError::Runtime)?;
+        let _ = first_payload_high;
         let byte = memory
-            .read_low_byte(index)
+            .read_ram_byte(index)
             .map_err(|_| MachineError::Runtime)?;
         value |= u32::from(byte & 0x7f) << (offset * 7);
     }
@@ -60,6 +66,7 @@ fn write_uart_value<U: Write>(
     address: U14,
     type_index: ArenaIndex,
     depth: usize,
+    first_payload_high: bool,
 ) -> Result<(), MachineError> {
     if depth > 32 {
         return writer.write_str("…").map_err(|_| uart_format_error());
@@ -69,26 +76,15 @@ fn write_uart_value<U: Write>(
         .map_err(|_| MachineError::Runtime)?;
 
     if let Some(target_index) = kind.pointer_target() {
-        let pointer = read_value_bits(memory, address, 14)? as U14;
-        let stored_index = memory
-            .read_high_byte(pointer)
-            .map(ArenaIndex::from)
-            .unwrap_or(ArenaIndex::from(target_index));
-        let actual_index = if memory
-            .get_type(stored_index)
-            .is_ok_and(|stored| stored != CalendarValueType::Label)
-        {
-            stored_index
-        } else {
-            ArenaIndex::from(target_index)
-        };
+        let pointer = read_value_bits(memory, address, 14, first_payload_high)? as U14;
+        let actual_index = ArenaIndex::from(target_index);
         let actual_kind = memory
             .get_type(actual_index)
             .map_err(|_| MachineError::Runtime)?;
-        if actual_kind.is_pointer() {
+        if actual_kind.is_pointer() || actual_kind == CalendarValueType::Label {
             return write!(writer, "{pointer}").map_err(|_| uart_format_error());
         }
-        return write_uart_value(writer, memory, pointer, actual_index, depth + 1);
+        return write_uart_value(writer, memory, pointer, actual_index, depth + 1, false);
     }
 
     if let Some(element_index) = kind.array_element() {
@@ -115,7 +111,7 @@ fn write_uart_value<U: Write>(
                     .and_then(|index| U14::try_from(index).ok())
                     .ok_or_else(|| MachineError::Runtime)?;
                 let byte = memory
-                    .read_low_byte(index)
+                    .read_ram_byte(index)
                     .map_err(|_| MachineError::Runtime)?;
                 if byte == 0 {
                     break;
@@ -135,7 +131,14 @@ fn write_uart_value<U: Write>(
                 .checked_add(item.saturating_mul(stride))
                 .and_then(|index| U14::try_from(index).ok())
                 .ok_or_else(|| MachineError::Runtime)?;
-            write_uart_value(writer, memory, item_address, element_index, depth + 1)?;
+            write_uart_value(
+                writer,
+                memory,
+                item_address,
+                element_index,
+                depth + 1,
+                first_payload_high && item == 0,
+            )?;
         }
         return writer.write_char(']').map_err(|_| uart_format_error());
     }
@@ -145,7 +148,7 @@ fn write_uart_value<U: Write>(
     }
 
     let width = kind.width_bits().unwrap_or(14);
-    let value = read_value_bits(memory, address, width)?;
+    let value = read_value_bits(memory, address, width, first_payload_high)?;
     match kind {
         CalendarValueType::Bool => writer
             .write_str(if value == 0 { "False" } else { "True" })
@@ -218,7 +221,14 @@ where
     ) -> Result<(), MachineError> {
         let mut uart = self.uart.borrow_mut();
         let mut writer = UartTextWriter(&mut *uart);
-        write_uart_value(&mut writer, memory, day_index, type_index, 0)?;
+        write_uart_value(
+            &mut writer,
+            memory,
+            day_index.checked_add(1).ok_or_else(uart_format_error)?,
+            type_index,
+            0,
+            false,
+        )?;
         if newline {
             writer.write_char('\n').map_err(|_| uart_format_error())?;
         }

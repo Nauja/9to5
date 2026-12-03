@@ -55,10 +55,10 @@ fn builtin_syscall_id(name: &str) -> Option<U14> {
         "brief" => Some(Syscall::Brief.id()),
         "peek" => Some(Syscall::Peek.id()),
         "flush" => Some(Syscall::Flush.id()),
-        "typeof" => Some(Syscall::TypeOf.id()),
-        "isinstanceof" => Some(Syscall::IsInstanceOf.id()),
-        "spanof" => Some(Syscall::SpanOf.id()),
-        "lengthof" => Some(Syscall::LengthOf.id()),
+        "type" => Some(Syscall::Type.id()),
+        "isinstance" => Some(Syscall::IsInstance.id()),
+        "span" => Some(Syscall::Span.id()),
+        "length" => Some(Syscall::Length.id()),
         "println" => Some(Syscall::Println.id()),
         "ffrom" => Some(Syscall::FFrom.id()),
         "ftou" => Some(Syscall::FToU.id()),
@@ -92,6 +92,7 @@ fn builtin_syscall_id(name: &str) -> Option<U14> {
         "sleep" => Some(Syscall::Sleep.id()),
         "time" => Some(Syscall::Time.id()),
         "millis" => Some(Syscall::Millis.id()),
+        "datatype" => Some(Syscall::DataType.id()),
         _ => None,
     }
 }
@@ -154,8 +155,8 @@ fn val(v: &ValueExpr, syscall: &mut impl FnMut(&str) -> U14) -> ImmediateValue {
         // The resolver is shared with the SCK's compiler-owned type interner;
         // this sentinel cannot collide with a source syscall name.
         ValueExpr::TypeOf(kind) => ImmediateValue::Type(syscall(&format!("\0typeof:{kind}"))),
-        ValueExpr::SpanOf(kind) => ImmediateValue::U14(syscall(&format!("\0spanof:{kind}"))),
-        ValueExpr::LengthOf(kind) => ImmediateValue::U14(syscall(&format!("\0lengthof:{kind}"))),
+        ValueExpr::SpanOf(kind) => ImmediateValue::U14(syscall(&format!("\0span:{kind}"))),
+        ValueExpr::LengthOf(kind) => ImmediateValue::U14(syscall(&format!("\0length:{kind}"))),
         _ => ImmediateValue::U14(0),
     }
 }
@@ -755,6 +756,28 @@ mod tests {
                 slot.bytecode,
                 B::DispatchSyscall(Syscall::Millis.id() as U7)
             );
+        }
+    }
+    #[test]
+    fn datatype_resolves_as_a_builtin_syscall() {
+        for source in [b"datatype".as_slice(), b"dispatch datatype".as_slice()] {
+            let slot = lower_unlinked(parse_instruction(source).unwrap());
+            assert_eq!(
+                slot.bytecode,
+                B::DispatchSyscall(Syscall::DataType.id() as U7)
+            );
+        }
+    }
+    #[test]
+    fn renamed_diagnostic_syscalls_resolve_as_builtins() {
+        for (source, syscall) in [
+            (b"type".as_slice(), Syscall::Type),
+            (b"isinstance".as_slice(), Syscall::IsInstance),
+            (b"span".as_slice(), Syscall::Span),
+            (b"length".as_slice(), Syscall::Length),
+        ] {
+            let slot = lower_unlinked(parse_instruction(source).unwrap());
+            assert_eq!(slot.bytecode, B::DispatchSyscall(syscall.id() as U7));
         }
     }
     #[test]

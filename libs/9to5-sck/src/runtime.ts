@@ -27,6 +27,8 @@ type SckWasmModule = {
 
 type WasmMachineApi = {
   runBounded(maxSteps: number): number;
+  dispatchPendingSyscall(): void;
+  completeTaskRootReturn(): void;
   pushInput(text: string): void;
   snapshot(): MachineSnapshot;
   free(): void;
@@ -37,6 +39,8 @@ export class SckMachine {
   constructor(private readonly machine: WasmMachineApi) {}
 
   runBounded(maxSteps: number): number { return this.machine.runBounded(maxSteps); }
+  dispatchPendingSyscall(): void { this.machine.dispatchPendingSyscall(); }
+  completeTaskRootReturn(): void { this.machine.completeTaskRootReturn(); }
   pushInput(text: string): void { this.machine.pushInput(text); }
   snapshot(): MachineSnapshot { return this.machine.snapshot(); }
   stepOnce(): number { return this.machine.runBounded(1); }

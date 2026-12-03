@@ -39,7 +39,7 @@ scalar-type = "bool" | "char"
             | "label" | "type"
             | "u7" | "i7" | "u14" | "i14"
             | "f14" ;
-# An omitted array size is inferred from a label initializer, or remains 0 in typeof.
+# An omitted array size is inferred from a label initializer, or remains 0 in type.
 record-field-type = ( scalar-type | record-name ) ( "[" digit* "]" )? "*"* ;
 
 absolute-header = ( weekday-name day-number )? month-name year-number ;
@@ -127,8 +127,8 @@ alphanumeric = digit | uppercase-letter | lowercase-letter ;
 # Length values return the declared element count of an array; other resolved
 # types fault at runtime.
 value = "typeof" "(" ( record-field-type | label ) ")"
-      | "spanof" "(" ( record-field-type | label ) ")"
-      | "lengthof" "(" ( record-field-type | label ) ")"
+      | "span" "(" ( record-field-type | label ) ")"
+      | "length" "(" ( record-field-type | label ) ")"
       | "#" address
       | "&" address
       | boolean

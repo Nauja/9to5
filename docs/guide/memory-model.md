@@ -1,100 +1,57 @@
 # Memory model
 
-A calendar is a fixed-size address space of U14 words. Each word carries two
-seven-bit cells. Metadata, type information, label addresses, instructions,
-and writable data all live in this address space. The sections at the top have
-fixed capacities; the remaining words are shared by the program and its data.
-These limits make each profile's memory footprint predictable, which helps
-9to5 fit bare-metal devices and embed cleanly inside a host program.
+A calendar has a fixed U14-word ROM image and separate byte-addressed RAM.
+ROM words carry two seven-bit cells. RAM is a const-sized `[U7]` buffer with
+addresses independent of ROM word addresses. Profile names give total memory:
+base profiles allocate 80% to ROM and 20% to RAM, and `ram` profiles split
+capacity evenly.
 
 ```text
 lower addresses
 ┌────────────────────────────────────┐
-│ Metadata                 2 words   │  program start, rom_end
-├────────────────────────────────────┤
 │ Type descriptors         N words   │  one per type index
 ├────────────────────────────────────┤
 │ Type spans               N words   │  one per type index
 ├────────────────────────────────────┤
-│ Label table              L words   │  label index → calendar address
+│ Label addresses          L words   │  word addresses or RAM byte offsets
+├────────────────────────────────────┤
+│ Label types              L words   │  address-space/type for each label
 ├────────────────────────────────────┤
 │ Arena                              │
 │   Opcode words                     │  compiled instructions
 │   Program map                      │  one word per logical program day
-│   Writable data                    │  typed values
+├────────────────────────────────────┤
+│ Metadata                 1 word    │  program start
 └────────────────────────────────────┘
 higher addresses
+
+separate RAM, zero-based byte addresses
+┌────────────────────────────────────┐
+│ Type-index byte, payload bytes ... │  packed U7 values and stack
+└────────────────────────────────────┘
 ```
 
-All addresses and capacities below are measured in U14 words. The selected
-calendar profile fixes the capacities of the metadata and tables.
+Code addresses and calendar capacities are measured in U14 words. RAM data
+addresses are zero-based U14 byte offsets into the dedicated RAM buffer. RAM
+capacity is a separate const parameter from the ROM profile.
 
-<!-- example: docs/data-types/records.9t5 -->
-
-The full output below was captured by running
-`9to5-sck info --full public/examples/docs/data-types/records.9t5`. It shows
-the sections populated by that real program; shorter excerpts appear under
-their corresponding sections below.
-
-```text
-name: Records
-calendar: 16k
-size: 96 / 32768 B (0.29%)
-types: 11 / 128 (8.59%)
-labels: 2 / 1024 (0.20%)
-schedules:
-  - Records
-    start: 0x0502
-    size: 52 / 96 B (54.17%)
-
-
-Memory: 1304 / 16384 U14 words used (7.96%; arena 22/15102)
-|-- 0x0000-0x0001 Metadata (0.01%):
-|   |-- start_address 0x0502
-|   `-- rom_end 0x0516
-|-- 11/128 Types (8.59%):
-|   |-- 0 label 2B
-|   |-- 1 bool 1B
-|   |-- 2 char 1B
-|   |-- 3 u7 1B
-|   |-- 4 i7 1B
-|   |-- 5 u14 2B
-|   |-- 6 i14 2B
-|   |-- 7 f14 2B
-|   |-- 8 type 2B
-|   |-- 9 Point 2B
-|   `-- 10 Point* 2B
-|-- 2/1024 Labels (0.20%):
-|   |-- 0 label Start -> 0x0502
-|   `-- 1 Point Position -> 0x0516
-|-- 0x0502-0x0513 Program (0.12%):
-|   |-- 0x0502 on Position.x [OnExtended(RecordField), LabelBase(0x0001), Stop; Type(3)]
-|   |-- 0x0507 book 12 [BookImmediate(U14), U14(12)]
-|   |-- 0x050A shelve &Position [ShelveExtended(RecordField), LabelBase(0x0001), Reference, Stop; Type(10)]
-|   `-- 0x0510 println [DispatchSyscall(10)]
-|-- 0x0514-0x0515 ROM (0.01%):
-|   |-- 0x0000 on Position.x [CalendarDay(0x0502)]
-|   |-- 0x0001  [CalendarDay(0x0512)]
-|   `-- 0x0502 label Records.Start
-|-- 0x0516-0x0517 RAM (0.01%):
-|   `-- 0x0516 Point Records.Position
-```
+The examples below show the shape of the `info` output. Exact ROM addresses
+depend on the selected profile because table capacities change between
+profiles; RAM offsets are independent of those addresses.
 
 ## Metadata
 
-The first two words store the program start address and `rom_end`. `rom_end` is
-the absolute address at which writable data begins, after the opcode words and
-program map. Keeping these boundaries in fixed metadata lets the runtime find
-the entry point and distinguish program memory from writable values without
-searching the arena.
+The metadata section follows the ROM arena and stores the program start
+address. Keeping it at the end lets future metadata fields be added without
+shifting the type tables or code addresses. The compiler produces valid
+instruction addresses within the ROM arena, so the calendar does not need a
+runtime ROM boundary. Writable typed values live in the separate RAM buffer.
 
-The metadata size is always two words. These fields do not grow with the
-program, so they cannot be used to store extra per-program information.
+The metadata section currently contains one word and does not grow with the
+program. Future metadata fields can be added after the existing section.
 
 ```text
-|-- 0x0000-0x0001 Metadata (0.01%):
-|   |-- start_address 0x0502
-|   `-- rom_end 0x0516
+└── Metadata: start_address (after the arena)
 ```
 
 ## Type descriptors
@@ -111,22 +68,18 @@ table fixed avoids growing type metadata at runtime and makes the maximum
 lookup cost known in advance.
 
 The `info --types` output includes the built-ins and the types declared by the
-program:
+program beneath the ROM subsection:
 
 ```text
-|-- 11/128 Types (8.59%):
-|   |-- 0 label 2B
-|   |-- 1 bool 1B
-|   |-- ...
-|   |-- 9 Point 2B
-|   `-- 10 Point* 2B
+├── ROM: used ROM address range
+│   └── Types: built-in and declared type descriptors
 ```
 
 ## Type spans
 
-Each type index has a corresponding span word. It records how many U14 words a
-value of that type occupies, allowing the runtime to advance across arrays,
-records, and other multiword values without recalculating their layouts. A
+Each type index has a corresponding span word. It records how many payload
+bytes a value of that type occupies, allowing the runtime to advance across
+arrays, records, and other multi-byte values without recalculating their layouts. A
 separate table keeps this lookup direct: the type index selects both its
 descriptor and its span.
 
@@ -139,86 +92,97 @@ index.
 The type listing shows each type's span, as in `Point 2B`:
 
 ```text
-|   |-- 9 Point 2B
-|   `-- 10 Point* 2B
+│   ├── 9 Point 2B
+│   └── 10 Point* 2B
 ```
 
 ## Label table
 
-Each label index maps to one absolute calendar address. Code labels point into
-the program image; value labels point to writable data. Fixed indices make a
-label reference a compact, direct lookup.
+Each label index maps to an address and has a matching type entry. Code labels
+point to U14 words in the program image; value labels point to U14 byte offsets
+in RAM. The type entry distinguishes the two address spaces.
 
 The label capacity is a hard limit on the number of labels in the linked
-program. Each slot costs one U14 word regardless of how much data the label
-names, and unused slots remain reserved in the fixed layout. The direct table
-lookup keeps label references compact and predictable; adding labels beyond
-the profile requires choosing a profile with more slots.
+program. Each slot uses one U14 word for its address and one for its type,
+regardless of how much data the label names. Unused slots remain reserved in
+the fixed layout.
 
-For the `Records` program, `info --labels` shows the code and value labels:
+For the `Records` program, `info --labels` shows the code and value labels
+beneath the ROM subsection:
 
 ```text
-|-- 2/1024 Labels (0.20%):
-|   |-- 0 label Start -> 0x0502
-|   `-- 1 Point Position -> 0x0516
+├── ROM: used ROM address range
+│   └── Labels: code labels point into ROM; value labels point into RAM
 ```
 
 ## Shared arena
 
-The arena holds the variable-sized parts of the image in order: opcode words,
-the program map, then writable data. Opcode words encode instructions and
+The arena holds the variable-sized parts of the image in order: opcode words
+and the program map. Opcode words encode instructions and
 their operands. As in bytecode-based runtimes such as Lua, execution uses
 compiled instructions instead of interpreting the source text or a syntax
 tree. This keeps the executable representation compact and practical to embed
 in a host program. The program map uses one word per logical program day and
-points each day to its first opcode. Together these form the program image;
-`rom_end` marks where its writable data begins.
+points each day to its first opcode. Together these form the program image.
 
-Data labels reserve words according to their type spans. A typed value stores
-its type index in the high seven bits of its first word and its first value
-cell in the low seven bits; later words store additional cells. This packs
-type information with the first value cell while retaining the declared type.
+Data labels reserve one type-index byte followed by their payload bytes.
+Payload bytes occupy consecutive U7 RAM elements. RAM addresses are zero-based
+and profile-specific. The stack grows down from the exclusive end of the RAM
+buffer and uses the same type-prefix encoding.
 
-All three arena regions share one capacity. More instructions or logical
-program days leave fewer words for data, and larger typed values consume more
-of the remaining space. There are no separate arena quotas for code and data;
-the complete image must fit within the selected profile.
+Instructions and logical program days share the ROM arena capacity. Typed data
+and the stack use the separate RAM capacity.
 
-The `--arena` output reports these ranges separately:
+The detailed `--full` output reports these ranges separately:
 
 ```text
-|-- 0x0502-0x0513 Program (0.12%):
-|-- 0x0514-0x0515 ROM (0.01%):
-|-- 0x0516-0x0517 RAM (0.01%):
+├── ROM: program, program map, types, labels, and metadata
+└── RAM: typed values and stack
 ```
 
 ## Calendar profile limits
 
-Every profile uses the same two-word metadata prefix. The `2k`, `4k`, `8k`, and
-`16k` names refer to total U14-word capacities. The table shows the remaining
-fixed limits and the arena budget after those tables are reserved:
+Every profile uses the same one-word metadata section after the arena. Each profile name gives the total ROM-plus-RAM capacity. Base profiles allocate 80% to ROM and 20% to RAM, and `ram` profiles split capacity evenly. ROM byte allocations are rounded down to an even number so they contain whole U14 words. ROM word counts include metadata, type and label tables, and the shared arena:
 
-| Calendar type | Total U14 words | Type slots | Custom type slots | Label slots | Shared arena |
-| --- | ---: | ---: | ---: | ---: | ---: |
-| `2k` | 2,048 | 64 | 55 | 256 | 1,600 |
-| `4k` | 4,096 | 128 | 119 | 512 | 3,326 |
-| `8k` | 8,192 | 128 | 119 | 1,024 | 6,910 |
-| `16k` | 16,384 | 128 | 119 | 1,024 | 15,102 |
+| Calendar type | ROM U14 words | Type slots | Custom type slots | Label slots | Shared arena words | RAM bytes | Total storage |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| `128` | 51 | 10 | 1 | 8 | 14 | 26 | 128 B |
+| `ram128` | 32 | 10 | 1 | 2 | 7 | 64 | 128 B |
+| `256` | 102 | 10 | 1 | 8 | 65 | 52 | 256 B |
+| `ram256` | 64 | 10 | 1 | 2 | 39 | 128 | 256 B |
+| `512` | 204 | 16 | 7 | 16 | 139 | 104 | 512 B |
+| `ram512` | 128 | 10 | 1 | 8 | 91 | 256 | 512 B |
+| `1k` | 409 | 16 | 7 | 32 | 312 | 206 | 1 KiB |
+| `ram1k` | 256 | 16 | 7 | 16 | 191 | 512 | 1 KiB |
+| `2k` | 819 | 32 | 23 | 64 | 626 | 410 | 2 KiB |
+| `ram2k` | 512 | 16 | 7 | 32 | 415 | 1,024 | 2 KiB |
+| `4k` | 1,638 | 64 | 55 | 256 | 997 | 820 | 4 KiB |
+| `ram4k` | 1,024 | 64 | 55 | 128 | 639 | 2,048 | 4 KiB |
+| `8k` | 3,276 | 128 | 119 | 512 | 1,995 | 1,640 | 8 KiB |
+| `ram8k` | 2,048 | 128 | 119 | 256 | 1,279 | 4,096 | 8 KiB |
+| `16k` | 6,553 | 128 | 119 | 1,024 | 4,248 | 3,278 | 16 KiB |
+| `ram16k` | 4,096 | 128 | 119 | 512 | 2,815 | 8,192 | 16 KiB |
+| `32k` | 13,107 | 128 | 119 | 1,024 | 10,802 | 6,554 | 32 KiB |
+| `vec` | Dynamic | 128 max | 119 max | U14-bounded | U14-bounded | 16,384 max | Dynamic |
 
-The custom type slots are the type slots left after the nine built-in types.
-Although the profile names resemble byte sizes, these capacities count U14
-words. The complete calendar image is serialized using two bytes per word.
-Type, label, and arena limits are independent constraints: a calendar may
-exhaust one table while space remains in the others.
+The smallest profiles are omitted when their ROM allocation cannot hold the
+required metadata and tables. Even the minimum profile needs 50 bytes of ROM
+for the metadata, nine built-in types, one custom type, and two labels; a fixed
+executable profile also needs at least one arena word. This is why `16`, `32`,
+and `64` are unavailable: the 64-byte profile leaves room for only one
+instruction. The half-ROM `ram16`, `ram32`, and `ram64` profiles are also
+unavailable because their ROM allocations cannot hold the minimum tables.
 
-The summary at the top of `info` shows usage against the selected profile. For
-the example above:
+Every fixed profile supports at least one custom type and two labels. The custom type slots are the type slots left after the nine built-in types. Each ROM word uses two bytes, including table and arena words. Type, label, and arena limits are independent constraints: a calendar may exhaust one table while space remains in the others. `ram32k` is unavailable because a 50/50 split would require 16 KiB RAM, the full U14 RAM address range.
 
-```text
-size: 96 / 32768 B (0.29%)
-types: 11 / 128 (8.59%)
-labels: 2 / 1024 (0.20%)
-```
+The `info` summary reports total memory use, ROM and RAM use, and type and
+label usage. It does not print the selected profile name.
+
+The table includes `vec`, which allocates type, label, and arena sections dynamically for a
+compiled package. It supports 128 type entries maximum (119
+custom types after the nine built-ins), and U14 bounds on label indexes and
+ROM/RAM addresses. Its ROM and total storage depend on the compiled program;
+it does not reserve a fixed-capacity profile split.
 
 Each profile divides its fixed budget among the tables and shared arena. A
 smaller profile uses less fixed memory and can suit a small embedded target,

@@ -5,8 +5,7 @@ use crate::bytecode::{
 };
 use crate::bytecode::{Bytecode, BytecodeSlot, ExtendedArgKind};
 use crate::memory::MemoryError;
-use crate::syscall::{DefaultIoService, IoService};
-use crate::syscall::{GpioService, NullGpioService, SyscallHandler, UnknownSyscallHandler};
+use crate::syscall::{GpioService, IoService, SyscallHandler};
 use crate::ImmediateValue;
 use crate::{CalendarValueType, Memory};
 use alloc::string::String;
@@ -15,7 +14,7 @@ use alloc::vec::Vec;
 use nineto5_core::mask_for_width;
 use nineto5_core::{
     cells_for_width, pack_u32_7, unpack_u32_7, ArenaIndex, ArenaWord, CalendarDay, DataPointer,
-    U14, U14_MAX, U7, U7_MAX,
+    U14, U14_MAX, U7,
 };
 
 /// A resolved label or record path, always pointing at a whole day.
@@ -25,6 +24,7 @@ struct Resolved {
     label_kind: Option<ArenaIndex>,
     reference: bool,
     resolved_value: Option<u32>,
+    payload_starts_high: bool,
 }
 
 fn truncate_u32(value: u32, width: u8) -> u32 {
@@ -39,6 +39,10 @@ fn le_bytes_u32(value: u32, width: u8) -> Vec<u8> {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MachineStatus {
     Running,
+    /// The machine reached a syscall and is waiting for its host to dispatch it.
+    DispatchRequired(U14),
+    /// The machine returned from its root and is waiting for host task handling.
+    TaskRootReturnRequired,
     Paused,
     WaitingForInput,
     Halted,
@@ -62,9 +66,6 @@ pub enum MachineError {
     StackOverflow,
     StackUnderflow,
     UnshelveAsTypeTooLargeForStack {
-        type_index: ArenaIndex,
-    },
-    UnshelveAsCutsStackValue {
         type_index: ArenaIndex,
     },
     Syscall {
@@ -105,9 +106,6 @@ impl MachineError {
                     "type index {type_index} is too large for the available stack in unshelve as"
                 )
             }
-            MachineError::UnshelveAsCutsStackValue { type_index } => {
-                alloc::format!("unshelve as type index {type_index} would cut through a stack value")
-            }
             MachineError::Syscall { id } => alloc::format!("syscall {id} failed"),
             MachineError::UnknownSyscall { id } => alloc::format!("unknown syscall {id}"),
             MachineError::ExpectedTypeOnStack { syscall_id, expected_type_index, actual_type_index } => alloc::format!("syscall {syscall_id} expects type index {expected_type_index} on the stack, got type index {actual_type_index}"),
@@ -131,49 +129,6 @@ pub enum SyscallFlow {
     Keep,
     WaitForInput,
     Transferred,
-}
-
-pub trait SyscallContext {
-    /// Width of the value selected by the data pointer.
-    fn integer_width(&self) -> u8;
-    /// Address selected by the data pointer.
-    fn data_pointer(&self) -> DataPointer;
-    fn pop_integer_width(&mut self, width: u8) -> Result<u32, MachineError>;
-    /// Pop a scalar and return its arena-backed type descriptor.
-    fn pop_scalar_calendar_type(&mut self) -> Result<(CalendarValueType, u32), MachineError>;
-    fn push_scalar_value(
-        &mut self,
-        value: u32,
-        kind: CalendarValueType,
-    ) -> Result<(), MachineError>;
-    fn read_data_value(&self) -> Result<(CalendarValueType, u32), MachineError>;
-    fn write_data_value(&mut self, value: u32, kind: CalendarValueType)
-        -> Result<(), MachineError>;
-    fn push_value(&mut self, type_index: ArenaIndex, bytes: &[U7]) -> Result<(), MachineError>;
-    fn read_cstring_bytes(&self, day: i32) -> Result<Vec<u8>, MachineError>;
-    fn push_integer_width(&mut self, value: u32, width: u8) -> Result<(), MachineError>;
-    fn push_stack_raw_byte(&mut self, value: u8) -> Result<(), MachineError>;
-    fn read_day(&self, day: i32) -> Result<u8, MachineError>;
-    fn write_day(&mut self, day: i32, value: u8) -> Result<(), MachineError>;
-    /// Storage span of the typed value beginning at a calendar day.
-    fn data_span_at(&self, day: i32) -> Option<U14>;
-    /// Resolve a compact label-table index to its calendar target.
-    fn get_label(&self, index: U14) -> Result<crate::Label, MemoryError>;
-    fn read_typed_value_at(
-        &self,
-        day: i32,
-        type_index: ArenaIndex,
-    ) -> Result<Vec<U7>, MachineError>;
-    fn pop_value(&mut self) -> Result<(ArenaIndex, Vec<U7>), MachineError>;
-    fn stack_value(&self) -> Result<(ArenaIndex, Vec<U7>), MachineError>;
-    fn stack_is_empty(&self) -> bool;
-    fn stack_value_address(&self) -> U14;
-    fn memory(&self) -> &dyn Memory;
-    fn stack_trace(&self) -> Vec<ArenaIndex>;
-    fn type_span(&self, index: ArenaIndex) -> Result<U14, MachineError>;
-    fn same_type(&self, left: ArenaIndex, right: ArenaIndex) -> bool;
-    fn get_type(&self, index: U14) -> Result<CalendarValueType, MemoryError>;
-    fn set_status(&mut self, status: MachineStatus);
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -207,6 +162,7 @@ pub struct ReturnFrame {
     pub compare_value: Option<(i32, CalendarValueType)>,
     pub data_pointer: DataPointer,
     pub data_pointer_kind: Option<ArenaIndex>,
+    pub data_pointer_payload_starts_high: bool,
 }
 
 /// Maximum number of nested calls supported by the machine.
@@ -214,23 +170,19 @@ pub const RETURN_STACK_CAPACITY: usize = 128;
 
 /// Portable bytecode machine. Host I/O and other effects are delegated to `H`;
 /// program storage is accessed only through `M`.
-pub struct Machine<
-    M: Memory,
-    H: UnknownSyscallHandler = NoUnknownSyscalls,
-    I: IoService = DefaultIoService,
-    G: GpioService = NullGpioService,
-> {
+pub struct Machine<M: Memory> {
     pub memory: M,
     pub status: MachineStatus,
     pub steps: u64,
     pub blocked: bool,
     /// Small reserved message buffer so malformed bytecode can be reported
     /// even when decoding has nearly exhausted the allocator.
-    /// Calendar16k day selected for data operations; never includes an hour.
+    /// Zero-based RAM byte address selected for data operations.
     pub data_pointer: DataPointer,
     pub data_pointer_kind: Option<ArenaIndex>,
+    data_pointer_payload_starts_high: bool,
     pub compare_value: Option<(i32, CalendarValueType)>,
-    pub(crate) syscall_handler: Option<SyscallHandler<H, I, G>>,
+    pending_task_root_return: bool,
     pub instruction_pointer: ArenaIndex,
     next_instruction_pointer: ArenaIndex,
     /// Address of the first serialized value on the downward-growing stack.
@@ -243,69 +195,52 @@ pub struct Machine<
 #[derive(Debug, Default, Clone, Copy)]
 pub struct MachineOptions;
 
-#[derive(Debug, Default, Clone, Copy)]
-pub struct NoUnknownSyscalls;
-
-impl UnknownSyscallHandler for NoUnknownSyscalls {
-    fn dispatch_unknown(
-        &self,
-        _id: U14,
-        _context: &mut dyn SyscallContext,
-    ) -> Result<Option<SyscallFlow>, MachineError> {
-        Ok(None)
-    }
-}
-
-impl<M: Memory> Machine<M, NoUnknownSyscalls, DefaultIoService> {
-    pub fn from_bytecode_calendar(memory: M, options: MachineOptions) -> Self {
-        Self::from_bytecode_calendar_with_services(
+impl<M: Memory> Machine<M> {
+    pub fn from_bytecode_calendar(memory: M, _options: MachineOptions) -> Self {
+        let pc = ArenaIndex::from(memory.start_address());
+        let stack_pointer = memory.stack_pointer_start();
+        Self {
             memory,
-            options,
-            NoUnknownSyscalls,
-            DefaultIoService::default(),
-        )
+            status: MachineStatus::Running,
+            steps: 0,
+            blocked: false,
+            data_pointer: 0,
+            data_pointer_kind: None,
+            data_pointer_payload_starts_high: false,
+            compare_value: None,
+            pending_task_root_return: false,
+            instruction_pointer: pc,
+            next_instruction_pointer: pc,
+            stack_pointer,
+            return_stack: [ReturnFrame::default(); RETURN_STACK_CAPACITY],
+            return_stack_len: 0,
+        }
     }
-}
 
-impl<M: Memory, I: IoService> Machine<M, NoUnknownSyscalls, I> {
-    pub fn from_bytecode_calendar_with_io(memory: M, options: MachineOptions, io: I) -> Self {
-        Self::from_bytecode_calendar_with_services(memory, options, NoUnknownSyscalls, io)
-    }
-}
-
-impl<M: Memory, H: UnknownSyscallHandler> Machine<M, H, DefaultIoService> {
-    pub fn from_bytecode_calendar_with_handler(
-        memory: M,
-        _options: MachineOptions,
-        syscall_handler: H,
-    ) -> Self {
-        Self::from_bytecode_calendar_with_services(
+    pub fn new_empty(_options: MachineOptions) -> Self
+    where
+        M: Default,
+    {
+        let memory = M::default();
+        let stack_pointer = memory.stack_pointer_start();
+        Self {
             memory,
-            _options,
-            syscall_handler,
-            DefaultIoService::default(),
-        )
+            status: MachineStatus::Halted,
+            steps: 0,
+            blocked: false,
+            data_pointer: 0,
+            data_pointer_kind: None,
+            data_pointer_payload_starts_high: false,
+            compare_value: None,
+            pending_task_root_return: false,
+            instruction_pointer: 0,
+            next_instruction_pointer: 0,
+            stack_pointer,
+            return_stack: [ReturnFrame::default(); RETURN_STACK_CAPACITY],
+            return_stack_len: 0,
+        }
     }
-}
 
-impl<M: Memory, H: UnknownSyscallHandler, I: IoService> Machine<M, H, I> {
-    pub fn from_bytecode_calendar_with_services(
-        memory: M,
-        _options: MachineOptions,
-        syscall_handler: H,
-        io_service: I,
-    ) -> Self {
-        Self::from_bytecode_calendar_with_services_gpio(
-            memory,
-            _options,
-            syscall_handler,
-            io_service,
-            NullGpioService,
-        )
-    }
-}
-
-impl<M: Memory, H: UnknownSyscallHandler, I: IoService, G: GpioService> Machine<M, H, I, G> {
     pub fn return_stack_frames(&self) -> &[ReturnFrame] {
         &self.return_stack[..self.return_stack_len]
     }
@@ -319,69 +254,9 @@ impl<M: Memory, H: UnknownSyscallHandler, I: IoService, G: GpioService> Machine<
         Ok(())
     }
 
-    /// Create a machine with default, empty memory. Hosts can fill `memory`
-    /// in place, then call [`Self::start`] to begin at its configured entry.
-    pub fn new_with_services_gpio(
-        _options: MachineOptions,
-        unknown_handler: H,
-        io_service: I,
-        gpio_service: G,
-    ) -> Self
-    where
-        M: Default,
-    {
-        let memory = M::default();
-        let syscall_handler = SyscallHandler::new(unknown_handler, io_service, gpio_service);
-        syscall_handler.reset();
-        let stack_pointer = memory.stack_pointer_start();
-        Self {
-            memory,
-            status: MachineStatus::Halted,
-            steps: 0,
-            blocked: false,
-            data_pointer: 0,
-            data_pointer_kind: None,
-            compare_value: None,
-            syscall_handler: Some(syscall_handler),
-            instruction_pointer: 0,
-            next_instruction_pointer: 0,
-            stack_pointer,
-            return_stack: [ReturnFrame::default(); RETURN_STACK_CAPACITY],
-            return_stack_len: 0,
-        }
-    }
-
-    pub fn from_bytecode_calendar_with_services_gpio(
-        memory: M,
-        _options: MachineOptions,
-        unknown_handler: H,
-        io_service: I,
-        gpio_service: G,
-    ) -> Self {
-        let syscall_handler = SyscallHandler::new(unknown_handler, io_service, gpio_service);
-        syscall_handler.reset();
-        let pc = ArenaIndex::from(memory.start_address());
-        let stack_pointer = memory.stack_pointer_start();
-        Self {
-            memory,
-            status: MachineStatus::Running,
-            steps: 0,
-            blocked: false,
-            data_pointer: 0,
-            data_pointer_kind: None,
-            compare_value: None,
-            syscall_handler: Some(syscall_handler),
-            instruction_pointer: pc,
-            next_instruction_pointer: pc,
-            stack_pointer,
-            return_stack: [ReturnFrame::default(); RETURN_STACK_CAPACITY],
-            return_stack_len: 0,
-        }
-    }
-
     /// Restart execution from the entry address in the current memory image.
     /// Call this after loading an image into `memory` created with
-    /// [`Self::new_with_services_gpio`].
+    /// [`Self::new_empty`].
     pub fn start(&mut self) {
         let pc = ArenaIndex::from(self.memory.start_address());
         self.instruction_pointer = pc;
@@ -391,22 +266,21 @@ impl<M: Memory, H: UnknownSyscallHandler, I: IoService, G: GpioService> Machine<
         self.blocked = false;
         self.data_pointer = 0;
         self.data_pointer_kind = None;
+        self.data_pointer_payload_starts_high = false;
         self.compare_value = None;
+        self.pending_task_root_return = false;
         self.stack_pointer = self.memory.stack_pointer_start();
         self.return_stack_len = 0;
-        if let Some(handler) = self.syscall_handler.as_ref() {
-            handler.reset();
-        }
     }
 
     /// Print the retained failure, including an address-only call trace, via
     /// the configured host I/O service. This uses a fixed stack buffer so the
     /// failure path does not need to allocate another trace vector.
-    pub fn report_error(&self) {
+    pub fn report_error<I: IoService, G: GpioService, T: crate::TimeService>(
+        &self,
+        handler: &SyscallHandler<I, G, T>,
+    ) {
         let MachineStatus::Error(error) = self.status else {
-            return;
-        };
-        let Some(handler) = self.syscall_handler.as_ref() else {
             return;
         };
         let mut trace = [0; RETURN_STACK_CAPACITY + 1];
@@ -421,9 +295,10 @@ impl<M: Memory, H: UnknownSyscallHandler, I: IoService, G: GpioService> Machine<
     }
 }
 
-impl<M: Memory, H: UnknownSyscallHandler, I: IoService> Machine<M, H, I, NullGpioService> {}
-
-impl<M: Memory, H: UnknownSyscallHandler, I: IoService, G: GpioService> Machine<M, H, I, G> {
+impl<M: Memory> Machine<M> {
+    /// Run until the program blocks, halts, fails, or reaches a host syscall.
+    /// A [`MachineStatus::DispatchRequired`] result must be serviced by the
+    /// host before execution can continue.
     pub fn run(&mut self) {
         while self.status == MachineStatus::Running && !self.blocked {
             self.step();
@@ -460,6 +335,7 @@ impl<M: Memory, H: UnknownSyscallHandler, I: IoService, G: GpioService> Machine<
             compare_value: self.compare_value,
             data_pointer: self.data_pointer,
             data_pointer_kind: self.data_pointer_kind,
+            data_pointer_payload_starts_high: self.data_pointer_payload_starts_high,
         })?;
         self.commit_pc(target_pc);
         self.status = MachineStatus::Running;
@@ -477,28 +353,76 @@ impl<M: Memory, H: UnknownSyscallHandler, I: IoService, G: GpioService> Machine<
         }
     }
 
-    /// Access the host syscall handler for lifecycle configuration.
-    pub fn with_syscall_handler<Output>(&self, f: impl FnOnce(&H) -> Output) -> Output {
-        f(&self
-            .syscall_handler
-            .as_ref()
-            .expect("syscall handler is available")
-            .unknown)
+    /// Apply the host handler's result for the syscall currently pending.
+    /// The host owns and invokes the handler, then passes its result here.
+    pub fn complete_pending_syscall(
+        &mut self,
+        id: U14,
+        result: Result<Option<SyscallFlow>, MachineError>,
+    ) -> Result<(), MachineError> {
+        if self.status != MachineStatus::DispatchRequired(id)
+            && !matches!(
+                self.status,
+                MachineStatus::Paused | MachineStatus::WaitingForInput
+            )
+        {
+            return Err(MachineError::Runtime);
+        }
+        // A builtin may have changed the status while the host handler ran
+        // (for example, `break` sets Paused). Clear only the pending marker.
+        if self.status == MachineStatus::DispatchRequired(id) {
+            self.status = MachineStatus::Running;
+        }
+        let flow = result
+            .map_err(|error| match error {
+                mismatch @ MachineError::ExpectedTypeOnStack { .. } => mismatch,
+                _ => MachineError::Syscall { id },
+            })
+            .and_then(|flow| flow.ok_or(MachineError::UnknownSyscall { id }));
+        match flow {
+            Ok(SyscallFlow::Advance) => self.commit(),
+            Ok(SyscallFlow::Keep) => {
+                self.commit_pc(self.instruction_pointer);
+                self.status = MachineStatus::Paused;
+            }
+            Ok(SyscallFlow::WaitForInput) => {
+                self.commit_pc(self.instruction_pointer);
+                self.status = MachineStatus::WaitingForInput;
+            }
+            Ok(SyscallFlow::Transferred) => {}
+            Err(error) => {
+                self.status = MachineStatus::Error(error);
+                return Err(error);
+            }
+        }
+        Ok(())
     }
 
-    /// Dispatch a host syscall outside the instruction stream.
-    /// Used by the host frame driver for presentation and vblank after Update.
-    pub fn dispatch_host_syscall(&mut self, id: U14) -> Result<(), MachineError> {
-        let handler = self
-            .syscall_handler
-            .take()
-            .expect("syscall handler is available");
-        let result = handler.dispatch(id, self);
-        self.syscall_handler = Some(handler);
-        match result? {
-            Some(SyscallFlow::Advance) => Ok(()),
-            Some(_) => Err(MachineError::Runtime),
-            None => Err(MachineError::Runtime),
+    /// Finish a host task-root callback. If it did not transfer control, the
+    /// program attempted to return without a caller and fails with underflow.
+    pub fn complete_task_root_return(&mut self, handled: bool) -> Result<(), MachineError> {
+        if !self.pending_task_root_return {
+            return Err(MachineError::Runtime);
+        }
+        self.pending_task_root_return = false;
+        if handled {
+            if self.status == MachineStatus::TaskRootReturnRequired {
+                self.status = MachineStatus::Running;
+            }
+            Ok(())
+        } else {
+            if let Some(frame) = self.pop_return_frame() {
+                self.compare_value = frame.compare_value;
+                self.data_pointer = frame.data_pointer;
+                self.data_pointer_kind = frame.data_pointer_kind;
+                self.data_pointer_payload_starts_high = frame.data_pointer_payload_starts_high;
+                self.commit_pc(frame.instruction_pointer);
+                self.status = MachineStatus::Running;
+                Ok(())
+            } else {
+                self.status = MachineStatus::Error(MachineError::StackUnderflow);
+                Err(MachineError::StackUnderflow)
+            }
         }
     }
     pub fn resume(&mut self) {
@@ -550,6 +474,7 @@ impl<M: Memory, H: UnknownSyscallHandler, I: IoService, G: GpioService> Machine<
         }
         self.data_pointer = target.day;
         self.data_pointer_kind = target.label_kind;
+        self.data_pointer_payload_starts_high = target.payload_starts_high;
         Ok(())
     }
     fn resolve_target(&self, base: LabelBase) -> Result<Resolved, MachineError> {
@@ -558,26 +483,47 @@ impl<M: Memory, H: UnknownSyscallHandler, I: IoService, G: GpioService> Machine<
             .memory
             .get_label(index)
             .map_err(|_| MachineError::UnknownLabelIndex { index })?;
+        let is_code_label = label.kind == 0;
+        let address = if is_code_label {
+            label.day
+        } else {
+            label.day.checked_add(1).ok_or(MachineError::Runtime)?
+        };
         Ok(Resolved {
-            day: label.day,
+            day: address,
             label_kind: Some(ArenaIndex::from(label.kind)),
             reference: false,
             resolved_value: None,
+            payload_starts_high: false,
         })
     }
 
     fn read_kind_u32(&self, day: i32, kind: CalendarValueType) -> Result<u32, MachineError> {
+        self.read_kind_u32_at(
+            day,
+            kind,
+            self.data_pointer_payload_starts_high && day == i32::from(self.data_pointer),
+        )
+    }
+
+    fn read_kind_u32_at(
+        &self,
+        day: i32,
+        kind: CalendarValueType,
+        first_payload_high: bool,
+    ) -> Result<u32, MachineError> {
         let width = kind.width_bits().ok_or_else(|| MachineError::Runtime)?;
         let count = width_byte_count(width);
         let mut cells = [0u8; 4];
         let start = U14::try_from(day).map_err(|_| MachineError::Runtime)?;
+        let _ = first_payload_high;
         self.memory
-            .read_low_bytes(start, &mut cells[..count])
+            .read_ram_bytes(start, &mut cells[..count])
             .map_err(|_| MachineError::Runtime)?;
         Ok(unpack_u32_7(&cells[..count]) & mask_for_width(width))
     }
 
-    fn type_span(&self, type_index: ArenaIndex) -> Result<usize, MachineError> {
+    pub(crate) fn type_span(&self, type_index: ArenaIndex) -> Result<usize, MachineError> {
         self.memory
             .get_type_span(type_index)
             .map(|span| usize::from(span.max(1)))
@@ -603,8 +549,32 @@ impl<M: Memory, H: UnknownSyscallHandler, I: IoService, G: GpioService> Machine<
         if !valid_day_range(start, bytes.len()) {
             return Err(MemoryError::OutOfRange.into());
         }
-        self.memory.write_low_bytes(start, bytes)?;
+        self.memory.write_ram_bytes(start, bytes)?;
         Ok(())
+    }
+
+    fn read_typed_payload(
+        &self,
+        start: CalendarDay,
+        payload: &mut [U7],
+        first_payload_high: bool,
+    ) -> Result<(), MemoryOperationError> {
+        let _ = first_payload_high;
+        self.memory
+            .read_ram_bytes(start, payload)
+            .map_err(Into::into)
+    }
+
+    fn write_typed_payload(
+        &mut self,
+        start: CalendarDay,
+        payload: &[U7],
+        first_payload_high: bool,
+    ) -> Result<(), MemoryOperationError> {
+        let _ = first_payload_high;
+        self.memory
+            .write_ram_bytes(start, payload)
+            .map_err(Into::into)
     }
 
     fn clear_days(&mut self, start: CalendarDay, count: usize) -> Result<(), MemoryOperationError> {
@@ -612,13 +582,23 @@ impl<M: Memory, H: UnknownSyscallHandler, I: IoService, G: GpioService> Machine<
             return Err(MemoryError::OutOfRange.into());
         }
         let zeros = vec![0; count];
-        self.memory.write_low_bytes(start, &zeros)?;
+        self.memory.write_ram_bytes(start, &zeros)?;
         Ok(())
     }
 
+    fn clear_data_value(
+        &mut self,
+        start: CalendarDay,
+        count: usize,
+        payload_starts_high: bool,
+    ) -> Result<(), MemoryOperationError> {
+        let _ = payload_starts_high;
+        self.clear_days(start, count)
+    }
+
     fn set_bits(&mut self, day: CalendarDay, mask: U7) -> Result<(), MemoryOperationError> {
-        let value = self.memory.read_low_byte(day)? | (mask & 0x7f);
-        self.memory.write_low_byte(day, value)?;
+        let value = self.memory.read_ram_byte(day)? | (mask & 0x7f);
+        self.memory.write_ram_byte(day, value)?;
         Ok(())
     }
 
@@ -630,11 +610,11 @@ impl<M: Memory, H: UnknownSyscallHandler, I: IoService, G: GpioService> Machine<
             return Ok(());
         }
         let mut bytes = vec![0; masks.len()];
-        self.memory.read_low_bytes(start, &mut bytes)?;
+        self.memory.read_ram_bytes(start, &mut bytes)?;
         for (value, &mask) in bytes.iter_mut().zip(masks) {
             *value &= !mask;
         }
-        self.memory.write_low_bytes(start, &bytes)?;
+        self.memory.write_ram_bytes(start, &bytes)?;
         Ok(())
     }
 
@@ -643,52 +623,36 @@ impl<M: Memory, H: UnknownSyscallHandler, I: IoService, G: GpioService> Machine<
         source: CalendarDay,
         destination: CalendarDay,
         type_index: ArenaIndex,
+        source_payload_high: bool,
     ) -> Result<(), MemoryOperationError> {
         self.calendar_type(type_index)
             .ok_or(MemoryOperationError::InvalidTypeIndex(type_index))?;
         let payload_len = self.memory_type_span(type_index)?;
-        if !valid_day_range(source, payload_len) || !valid_day_range(destination, payload_len) {
+        if !valid_day_range(source, payload_len) || !valid_day_range(destination, payload_len + 1) {
             return Err(MemoryError::OutOfRange.into());
         }
-        check_day_range(destination, payload_len)?;
-        if let Some(kind) = self.calendar_type(type_index) {
-            if !kind.is_composite() {
-                if let Some(width) = kind.width_bits() {
-                    let count = width_byte_count(width);
-                    if count <= 4 && payload_len == count {
-                        let mut payload = [0; 4];
-                        self.memory.read_low_bytes(source, &mut payload[..count])?;
-                        return self
-                            .serialize_payload(destination, type_index, &payload[..count]);
-                    }
-                }
-            }
-        }
-        let mut words = Vec::with_capacity(payload_len);
-        words.resize(payload_len, 0);
-        self.memory.read_words(source, &mut words)?;
-        if let Some(first_word) = words.first_mut() {
-            *first_word = (U14::from(type_index & 0x7f) << 7) | (*first_word & 0x7f);
-        }
-        self.memory.write_words(destination, &words)?;
-        Ok(())
+        let _ = source_payload_high;
+        let mut payload = vec![0; payload_len];
+        self.read_typed_payload(source, &mut payload, false)?;
+        self.serialize_payload(destination, type_index, &payload)
     }
 
     fn read_serialized_value(
         &self,
         source: CalendarDay,
     ) -> Result<(ArenaIndex, Vec<U7>, usize), MemoryOperationError> {
-        let type_index = self.memory.read_high_byte(source)? as ArenaIndex;
+        let type_index = self.memory.read_ram_byte(source)? as ArenaIndex;
         self.calendar_type(type_index)
             .ok_or(MemoryOperationError::InvalidTypeIndex(type_index))?;
         let payload_len = self.memory_type_span(type_index)?;
-        if !valid_day_range(source, payload_len) {
+        if !valid_day_range(source, payload_len + 1) {
             return Err(MemoryError::OutOfRange.into());
         }
         let mut payload = Vec::with_capacity(payload_len);
         payload.resize(payload_len, 0);
-        self.memory.read_low_bytes(source, &mut payload)?;
-        Ok((type_index, payload, payload_len))
+        let payload_start = source.checked_add(1).ok_or(MemoryError::OutOfRange)?;
+        self.read_typed_payload(payload_start, &mut payload, false)?;
+        Ok((type_index, payload, payload_len + 1))
     }
 
     fn deserialize_value(
@@ -697,10 +661,11 @@ impl<M: Memory, H: UnknownSyscallHandler, I: IoService, G: GpioService> Machine<
         destination_type: ArenaIndex,
         source: CalendarDay,
         source_type_override: Option<ArenaIndex>,
+        destination_payload_high: bool,
     ) -> Result<usize, MemoryOperationError> {
         let source_type = match source_type_override {
             Some(source_type) => source_type,
-            None => self.memory.read_high_byte(source)? as ArenaIndex,
+            None => self.memory.read_ram_byte(source)? as ArenaIndex,
         };
         let source_kind = self
             .calendar_type(source_type)
@@ -724,8 +689,11 @@ impl<M: Memory, H: UnknownSyscallHandler, I: IoService, G: GpioService> Machine<
                     && self.memory_type_span(destination_type)? == destination_count
                 {
                     let mut source_payload = [0; 4];
-                    self.memory
-                        .read_low_bytes(source, &mut source_payload[..source_count])?;
+                    self.read_typed_payload(
+                        source.checked_add(1).ok_or(MemoryError::OutOfRange)?,
+                        &mut source_payload[..source_count],
+                        false,
+                    )?;
                     let raw = decode_scalar(&source_payload[..source_count], source_kind)?;
                     let converted = source_kind
                         .cast_to(destination_kind, raw)
@@ -735,15 +703,22 @@ impl<M: Memory, H: UnknownSyscallHandler, I: IoService, G: GpioService> Machine<
                         return Err(MemoryError::OutOfRange.into());
                     }
                     check_day_range(destination, destination_count)?;
-                    self.memory
-                        .write_low_bytes(destination, &destination_payload[..destination_count])?;
-                    return Ok(source_len);
+                    self.write_typed_payload(
+                        destination,
+                        &destination_payload[..destination_count],
+                        destination_payload_high,
+                    )?;
+                    return Ok(source_len + 1);
                 }
             }
         }
         let mut source_payload = Vec::with_capacity(source_len);
         source_payload.resize(source_len, 0);
-        self.memory.read_low_bytes(source, &mut source_payload)?;
+        self.read_typed_payload(
+            source.checked_add(1).ok_or(MemoryError::OutOfRange)?,
+            &mut source_payload,
+            false,
+        )?;
         let payload = if is_aggregate_type(destination_kind) {
             if !aggregate_types_compatible(destination_type, source_type) {
                 return Err(MemoryOperationError::InvalidValueSize);
@@ -765,12 +740,12 @@ impl<M: Memory, H: UnknownSyscallHandler, I: IoService, G: GpioService> Machine<
                 .ok_or(MemoryOperationError::InvalidValueSize)?;
             encode_scalar(converted, destination_kind)?
         };
-        if !valid_day_range(destination, payload.len()) {
+        if !valid_day_range(destination, payload.len() + 1) {
             return Err(MemoryError::OutOfRange.into());
         }
-        check_day_range(destination, payload.len())?;
-        self.memory.write_low_bytes(destination, &payload)?;
-        Ok(source_len)
+        check_day_range(destination, payload.len() + 1)?;
+        self.write_typed_payload(destination, &payload, false)?;
+        Ok(source_len + 1)
     }
 
     fn serialize_payload(
@@ -784,21 +759,20 @@ impl<M: Memory, H: UnknownSyscallHandler, I: IoService, G: GpioService> Machine<
         if payload.len() != self.memory_type_span(type_index)? {
             return Err(MemoryOperationError::InvalidValueSize);
         }
-        if !valid_day_range(destination, payload.len()) {
+        if !valid_day_range(destination, payload.len() + 1) {
             return Err(MemoryError::OutOfRange.into());
         }
-        check_day_range(destination, payload.len())?;
-        for (offset, &byte) in payload.iter().enumerate() {
-            let type_bits = if offset == 0 {
-                U14::from(type_index & 0x7f) << 7
-            } else {
-                0
-            };
-            self.memory.write_word(
-                (usize::from(destination) + offset) as U14,
-                type_bits | U14::from(byte & 0x7f),
-            )?;
-        }
+        check_day_range(destination, payload.len() + 1)?;
+        let Some((&first, rest)) = payload.split_first() else {
+            return Err(MemoryOperationError::InvalidValueSize);
+        };
+        let _ = (first, rest);
+        self.memory
+            .write_ram_byte(destination, (type_index & 0x7f) as U7)?;
+        self.memory.write_ram_bytes(
+            destination.checked_add(1).ok_or(MemoryError::OutOfRange)?,
+            payload,
+        )?;
         Ok(())
     }
 
@@ -812,12 +786,8 @@ impl<M: Memory, H: UnknownSyscallHandler, I: IoService, G: GpioService> Machine<
             return Err(MemoryError::OutOfRange.into());
         }
         check_day_range(destination, count)?;
-        let snapshot = (0..count)
-            .map(|offset| {
-                self.memory
-                    .read_low_byte((usize::from(source) + offset) as CalendarDay)
-            })
-            .collect::<Result<Vec<_>, _>>()?;
+        let mut snapshot = vec![0; count];
+        self.memory.read_ram_bytes(source, &mut snapshot)?;
         self.write_bytes(destination, &snapshot)
     }
 
@@ -869,6 +839,21 @@ impl<M: Memory, H: UnknownSyscallHandler, I: IoService, G: GpioService> Machine<
         kind: CalendarValueType,
         value: u32,
     ) -> Result<(), MachineError> {
+        self.write_kind_u32_at(
+            day,
+            kind,
+            value,
+            self.data_pointer_payload_starts_high && day == i32::from(self.data_pointer),
+        )
+    }
+
+    fn write_kind_u32_at(
+        &mut self,
+        day: i32,
+        kind: CalendarValueType,
+        value: u32,
+        first_payload_high: bool,
+    ) -> Result<(), MachineError> {
         let width = kind.width_bits().ok_or_else(|| MachineError::Runtime)?;
         let count = width_byte_count(width);
         let bytes = pack_u32_7(value & mask_for_width(width));
@@ -876,15 +861,22 @@ impl<M: Memory, H: UnknownSyscallHandler, I: IoService, G: GpioService> Machine<
             .ok()
             .filter(|&day| day <= U14_MAX)
             .ok_or_else(|| MachineError::Runtime)?;
-        self.write_bytes(start, &bytes[..count])
-            .map_err(memory_operation_error)
+        let _ = first_payload_high;
+        self.memory
+            .write_ram_bytes(start, &bytes[..count])
+            .map_err(memory_error)
     }
 
     fn read_width_u32(&self, day: i32) -> Result<u32, MachineError> {
-        self.read_kind_u32(day, self.data_kind())
+        self.read_kind_u32_at(day, self.data_kind(), self.data_pointer_payload_starts_high)
     }
     fn write_width_u32(&mut self, day: i32, value: u32) -> Result<(), MachineError> {
-        self.write_kind_u32(day, self.data_kind(), value)
+        self.write_kind_u32_at(
+            day,
+            self.data_kind(),
+            value,
+            self.data_pointer_payload_starts_high,
+        )
     }
     fn read_operand_u32(&self, source: &Resolved) -> Result<u32, MachineError> {
         if let Some(value) = source.resolved_value {
@@ -901,7 +893,7 @@ impl<M: Memory, H: UnknownSyscallHandler, I: IoService, G: GpioService> Machine<
             .memory
             .get_type(source.label_kind.unwrap_or_else(|| self.data_type_index()))
             .unwrap_or_else(|_| self.data_kind());
-        let raw = self.read_kind_u32(i32::from(source.day), kind)?;
+        let raw = self.read_kind_u32_at(i32::from(source.day), kind, source.payload_starts_high)?;
         cast_type(kind, self.data_kind(), raw)
     }
     fn read_dispatch_id(&self, source: &Resolved) -> Result<U14, MachineError> {
@@ -913,7 +905,7 @@ impl<M: Memory, H: UnknownSyscallHandler, I: IoService, G: GpioService> Machine<
         let kind = self.data_kind();
         let start = self.data_pointer;
         let span = self.type_span(self.data_type_index())?;
-        self.clear_days(start, span)
+        self.clear_data_value(start, span, self.data_pointer_payload_starts_high)
             .map_err(memory_operation_error)?;
         self.write_kind_u32(i32::from(start), kind, value)
     }
@@ -966,8 +958,12 @@ impl<M: Memory, H: UnknownSyscallHandler, I: IoService, G: GpioService> Machine<
         if source.reference {
             let value = u32::from(source.day);
             let span = self.type_span(self.data_type_index())?;
-            self.clear_days(self.data_pointer, span)
-                .map_err(memory_operation_error)?;
+            self.clear_data_value(
+                self.data_pointer,
+                span,
+                self.data_pointer_payload_starts_high,
+            )
+            .map_err(memory_operation_error)?;
             return self.write_kind_u32(
                 destination,
                 destination_kind,
@@ -993,11 +989,19 @@ impl<M: Memory, H: UnknownSyscallHandler, I: IoService, G: GpioService> Machine<
             return Err(MachineError::Runtime);
         }
 
-        let raw = self.read_kind_u32(i32::from(source.day), source_declared)?;
+        let raw = self.read_kind_u32_at(
+            i32::from(source.day),
+            source_declared,
+            source.payload_starts_high,
+        )?;
         let value = cast_type(source_declared, destination_kind, raw)?;
         let span = self.type_span(self.data_type_index())?;
-        self.clear_days(self.data_pointer, span)
-            .map_err(memory_operation_error)?;
+        self.clear_data_value(
+            self.data_pointer,
+            span,
+            self.data_pointer_payload_starts_high,
+        )
+        .map_err(memory_operation_error)?;
         self.write_kind_u32(destination, destination_kind, value)
     }
     fn combine(&mut self, op: CombineOp, address: LabelBase) -> Result<(), MachineError> {
@@ -1028,9 +1032,14 @@ impl<M: Memory, H: UnknownSyscallHandler, I: IoService, G: GpioService> Machine<
         let kind_b = self.data_kind();
         let a_day = i32::from(a.day);
         let b_day = i32::from(self.data_pointer);
-        let va = self.read_kind_u32(a_day, kind_a)?;
+        let va = self.read_kind_u32_at(a_day, kind_a, a.payload_starts_high)?;
         let vb = self.read_kind_u32(b_day, kind_b)?;
-        self.write_kind_u32(a_day, kind_a, cast_type(kind_b, kind_a, vb)?)?;
+        self.write_kind_u32_at(
+            a_day,
+            kind_a,
+            cast_type(kind_b, kind_a, vb)?,
+            a.payload_starts_high,
+        )?;
         self.write_kind_u32(b_day, kind_b, cast_type(kind_a, kind_b, va)?)
     }
     fn shift_events_hours(&mut self, shift: i32, roll: bool) -> Result<(), MachineError> {
@@ -1055,12 +1064,17 @@ impl<M: Memory, H: UnknownSyscallHandler, I: IoService, G: GpioService> Machine<
         };
         self.write_width_u32(day, result)
     }
-    fn shelve_range_typed(&mut self, day: i32, type_index: ArenaIndex) -> Result<(), MachineError> {
+    fn shelve_range_typed(
+        &mut self,
+        day: i32,
+        type_index: ArenaIndex,
+        source_payload_high: bool,
+    ) -> Result<(), MachineError> {
         let span = self.type_span(type_index)?;
         let source = U14::try_from(day).map_err(|_| MachineError::Runtime)?;
-        let encoded_len = span;
+        let encoded_len = span + 1;
         let destination = self.reserve_stack_range(encoded_len)?;
-        self.serialize_value(source, destination, type_index)
+        self.serialize_value(source, destination, type_index, source_payload_high)
             .map_err(memory_operation_error)?;
         self.stack_pointer = destination;
         Ok(())
@@ -1070,6 +1084,7 @@ impl<M: Memory, H: UnknownSyscallHandler, I: IoService, G: GpioService> Machine<
         day: i32,
         destination_type: ArenaIndex,
         source_type_override: Option<ArenaIndex>,
+        destination_payload_high: bool,
     ) -> Result<(), MachineError> {
         if self.stack_is_empty() {
             return Err(MachineError::StackUnderflow);
@@ -1085,6 +1100,7 @@ impl<M: Memory, H: UnknownSyscallHandler, I: IoService, G: GpioService> Machine<
                 destination_type,
                 source,
                 source_type_override,
+                destination_payload_high,
             )
             .map_err(memory_operation_error)?;
         self.clear_stack_top_word()?;
@@ -1095,7 +1111,7 @@ impl<M: Memory, H: UnknownSyscallHandler, I: IoService, G: GpioService> Machine<
         source: CalendarDay,
         source_type: ArenaIndex,
     ) -> Result<(), MachineError> {
-        let span = self.type_span(source_type)?;
+        let span = self.type_span(source_type)? + 1;
         let top = usize::from(source);
         let stack_end = usize::from(self.memory.stack_pointer_start());
         let available = stack_end.saturating_sub(top);
@@ -1103,22 +1119,6 @@ impl<M: Memory, H: UnknownSyscallHandler, I: IoService, G: GpioService> Machine<
             return Err(MachineError::UnshelveAsTypeTooLargeForStack {
                 type_index: source_type,
             });
-        }
-        if span < available {
-            let next =
-                top.checked_add(span)
-                    .ok_or(MachineError::UnshelveAsTypeTooLargeForStack {
-                        type_index: source_type,
-                    })?;
-            let next =
-                U14::try_from(next).map_err(|_| MachineError::UnshelveAsTypeTooLargeForStack {
-                    type_index: source_type,
-                })?;
-            if self.memory.read_high_byte(next).map_err(memory_error)? == 0 {
-                return Err(MachineError::UnshelveAsCutsStackValue {
-                    type_index: source_type,
-                });
-            }
         }
         Ok(())
     }
@@ -1152,7 +1152,7 @@ impl<M: Memory, H: UnknownSyscallHandler, I: IoService, G: GpioService> Machine<
         type_index: ArenaIndex,
         bytes: &[U7],
     ) -> Result<(), MachineError> {
-        let destination = self.reserve_stack_range(bytes.len())?;
+        let destination = self.reserve_stack_range(bytes.len() + 1)?;
         self.serialize_payload(destination, type_index, bytes)
             .map_err(memory_operation_error)?;
         self.stack_pointer = destination;
@@ -1180,11 +1180,11 @@ impl<M: Memory, H: UnknownSyscallHandler, I: IoService, G: GpioService> Machine<
 
     fn clear_stack_top_word(&mut self) -> Result<(), MachineError> {
         self.memory
-            .write_word(self.stack_pointer, 0)
+            .write_ram_byte(self.stack_pointer, 0)
             .map_err(memory_error)
     }
 
-    fn stack_is_empty(&self) -> bool {
+    pub(crate) fn stack_is_empty(&self) -> bool {
         self.stack_pointer == self.memory.stack_pointer_start()
     }
 
@@ -1218,7 +1218,10 @@ impl<M: Memory, H: UnknownSyscallHandler, I: IoService, G: GpioService> Machine<
             .memory
             .get_label(index)
             .map_err(|_| MachineError::UnknownLabelIndex { index })?;
-        let mut address = i32::from(label.day);
+        let is_code_label = label.kind == 0;
+        let mut address = i32::from(label.day)
+            .checked_add(i32::from(!is_code_label))
+            .ok_or(MachineError::RecordPathAddressOverflow)?;
         let mut referenced = false;
         let mut resolved_value = None;
         for item in path {
@@ -1252,7 +1255,10 @@ impl<M: Memory, H: UnknownSyscallHandler, I: IoService, G: GpioService> Machine<
                         return Err(MachineError::Runtime);
                     }
                     let width = index_kind.width_bits().unwrap_or(14);
-                    let raw = self.read_kind_u32(i32::from(target.day), index_kind)?;
+                    // Value labels point to the type-index prefix. Array
+                    // indexing must read the index payload after that prefix.
+                    let index_payload = target.day.checked_add(1).ok_or(MachineError::Runtime)?;
+                    let raw = self.read_kind_u32_at(i32::from(index_payload), index_kind, false)?;
                     let value = if index_kind.is_signed() {
                         signed_by_width(raw, width)
                     } else {
@@ -1269,7 +1275,11 @@ impl<M: Memory, H: UnknownSyscallHandler, I: IoService, G: GpioService> Machine<
                         .ok_or_else(|| MachineError::RecordPathAddressOverflow)?;
                 }
                 RecordPathStep::Dereference => {
-                    address = self.read_kind_u32(address, CalendarValueType::U14)? as i32;
+                    address = self.read_kind_u32_at(
+                        address,
+                        CalendarValueType::U14,
+                        address == i32::from(label.day),
+                    )? as i32;
                 }
                 RecordPathStep::Reference => referenced = true,
                 RecordPathStep::Length => {
@@ -1293,6 +1303,7 @@ impl<M: Memory, H: UnknownSyscallHandler, I: IoService, G: GpioService> Machine<
             label_kind: Some(final_type),
             reference: referenced,
             resolved_value,
+            payload_starts_high: false,
         })
     }
 
@@ -1327,6 +1338,7 @@ impl<M: Memory, H: UnknownSyscallHandler, I: IoService, G: GpioService> Machine<
                 compare_value: self.compare_value,
                 data_pointer: self.data_pointer,
                 data_pointer_kind: self.data_pointer_kind,
+                data_pointer_payload_starts_high: self.data_pointer_payload_starts_high,
             })?;
         }
         self.commit_pc(target_pc);
@@ -1347,14 +1359,11 @@ impl core::fmt::Display for MachineError {
 impl core::error::Error for MachineError {}
 
 fn read_arena_word<M: Memory>(memory: &M, cursor: &mut usize) -> Option<ArenaWord> {
-    if *cursor >= memory.rom_end() {
-        return None;
-    }
     let index = U14::try_from(*cursor).ok()?;
     if index > U14_MAX {
         return None;
     }
-    let word = memory.read_word(index).ok()?;
+    let word = memory.read_rom_word(index).ok()?;
     *cursor = cursor.checked_add(1)?;
     Some(word)
 }
@@ -1541,18 +1550,12 @@ fn encode_scalar(value: u32, kind: CalendarValueType) -> Result<Vec<U7>, MemoryO
     }
 }
 
-impl<M: Memory, H: UnknownSyscallHandler, I: IoService, G: GpioService> SyscallContext
-    for Machine<M, H, I, G>
-{
-    fn integer_width(&self) -> u8 {
-        self.int_width()
+impl<M: Memory> Machine<M> {
+    pub(crate) fn data_pointer_type_index(&self) -> ArenaIndex {
+        self.data_type_index()
     }
 
-    fn data_pointer(&self) -> DataPointer {
-        self.data_pointer
-    }
-
-    fn pop_integer_width(&mut self, width: u8) -> Result<u32, MachineError> {
+    pub(crate) fn pop_integer_width(&mut self, width: u8) -> Result<u32, MachineError> {
         let (kind, value) = self.pop_scalar_calendar_type()?;
         if kind == CalendarValueType::F14 {
             return Err(MachineError::Runtime);
@@ -1566,14 +1569,16 @@ impl<M: Memory, H: UnknownSyscallHandler, I: IoService, G: GpioService> SyscallC
             .ok_or_else(|| MachineError::Runtime)
     }
 
-    fn pop_scalar_calendar_type(&mut self) -> Result<(CalendarValueType, u32), MachineError> {
+    pub(crate) fn pop_scalar_calendar_type(
+        &mut self,
+    ) -> Result<(CalendarValueType, u32), MachineError> {
         if self.stack_is_empty() {
             return Err(MachineError::Runtime);
         }
         let source = self.stack_pointer;
         let type_index = ArenaIndex::from(
             self.memory
-                .read_high_byte(source)
+                .read_ram_byte(source)
                 .map_err(|_| MachineError::Runtime)?,
         );
         let kind = self
@@ -1593,14 +1598,17 @@ impl<M: Memory, H: UnknownSyscallHandler, I: IoService, G: GpioService> SyscallC
         }
         let mut bytes = [0; 4];
         self.memory
-            .read_low_bytes(source, &mut bytes[..count])
+            .read_ram_bytes(
+                source.checked_add(1).ok_or(MachineError::Runtime)?,
+                &mut bytes[..count],
+            )
             .map_err(|_| MachineError::Runtime)?;
         self.clear_stack_top_word()?;
-        self.advance_stack_pointer(span)?;
+        self.advance_stack_pointer(span + 1)?;
         Ok((kind, unpack_u32_7(&bytes[..count])))
     }
 
-    fn push_scalar_value(
+    pub(crate) fn push_scalar_value(
         &mut self,
         value: u32,
         kind: CalendarValueType,
@@ -1619,134 +1627,12 @@ impl<M: Memory, H: UnknownSyscallHandler, I: IoService, G: GpioService> SyscallC
             .map_err(|_| MachineError::Runtime)
     }
 
-    fn read_data_value(&self) -> Result<(CalendarValueType, u32), MachineError> {
-        let kind = self
-            .memory
-            .get_type(self.data_type_index())
-            .unwrap_or(CalendarValueType::U7);
-        let width = kind.width_bits().ok_or_else(|| MachineError::Runtime)?;
-        let count = width_byte_count(width);
-        let mut cells = [0; 4];
-        for (offset, cell) in cells.iter_mut().take(count).enumerate() {
-            *cell = self
-                .memory
-                .read_low_byte(self.data_pointer + offset as U14)
-                .map_err(|_| MachineError::Runtime)?;
-        }
-        let value = unpack_u32_7(&cells[..count]) & mask_for_width(width);
-        Ok((kind, value))
-    }
-
-    fn write_data_value(
-        &mut self,
-        value: u32,
-        kind: CalendarValueType,
-    ) -> Result<(), MachineError> {
-        let width = kind.width_bits().ok_or_else(|| MachineError::Runtime)?;
-        let count = width_byte_count(width);
-        let bytes = pack_u32_7(value & mask_for_width(width));
-        self.write_bytes(self.data_pointer, &bytes[..count])
-            .map_err(|_| MachineError::Runtime)
-    }
-
-    fn push_value(&mut self, type_index: ArenaIndex, bytes: &[U7]) -> Result<(), MachineError> {
-        self.push_stack_payload_index(type_index, bytes)
-            .map_err(|_| MachineError::Runtime)
-    }
-
-    fn read_cstring_bytes(&self, day: i32) -> Result<Vec<u8>, MachineError> {
-        if !(0..=i32::from(U14_MAX)).contains(&day) {
-            return Err(MachineError::Runtime);
-        }
-        let mut output = Vec::new();
-        let day_address = day as U14;
-        let type_index = self
-            .memory
-            .read_high_byte(day_address)
-            .map_err(|_| MachineError::Runtime)? as ArenaIndex;
-        let max_len = self
-            .memory
-            .get_type(type_index)
-            .ok()
-            .filter(|kind| *kind != CalendarValueType::Label)
-            .and_then(|_| self.memory.get_type_span(type_index).ok())
-            .map(usize::from)
-            .unwrap_or_else(|| usize::try_from(i32::from(U14_MAX) - day + 1).unwrap_or(0));
-        for offset in 0..max_len {
-            let address = day.saturating_add(offset as i32);
-            let byte = self.read_day(address)?;
-            if byte == 0 {
-                break;
-            }
-            output.push(byte);
-        }
-        Ok(output)
-    }
-
-    fn push_integer_width(&mut self, value: u32, width: u8) -> Result<(), MachineError> {
-        self.push_stack_integer(value, integer_label_kind(width, false))
-            .map_err(|_| MachineError::Runtime)
-    }
-
-    fn push_stack_raw_byte(&mut self, value: u8) -> Result<(), MachineError> {
-        if value > U7_MAX {
-            return Err(MachineError::Runtime);
-        }
-        self.push_stack_payload(CalendarValueType::U7, &[value])
-            .map_err(|_| MachineError::Runtime)
-    }
-
-    fn read_day(&self, day: i32) -> Result<u8, MachineError> {
-        let address = U14::try_from(day).map_err(|_| MachineError::Runtime)?;
-        self.memory
-            .read_low_byte(address)
-            .map_err(|_| MachineError::Runtime)
-    }
-
-    fn write_day(&mut self, day: i32, value: u8) -> Result<(), MachineError> {
-        if value > U7_MAX {
-            return Err(MachineError::Runtime);
-        }
-        let address = U14::try_from(day).map_err(|_| MachineError::Runtime)?;
-        self.memory
-            .write_low_byte(address, value)
-            .map_err(|_| MachineError::Runtime)
-    }
-
-    fn data_span_at(&self, day: i32) -> Option<U14> {
-        let address = U14::try_from(day).ok()?;
-        let type_index = self.memory.read_high_byte(address).ok()?.try_into().ok()?;
-        self.memory.get_type_span(type_index).ok()
-    }
-
-    fn get_label(&self, index: U14) -> Result<crate::Label, MemoryError> {
-        self.memory.get_label(index)
-    }
-
-    fn read_typed_value_at(
-        &self,
-        day: i32,
-        type_index: ArenaIndex,
-    ) -> Result<Vec<U7>, MachineError> {
-        let start = U14::try_from(day).map_err(|_| MachineError::Runtime)?;
-        let len = usize::from(
-            self.memory
-                .get_type_span(type_index)
-                .map_err(|_| MachineError::Runtime)?,
-        );
-        let mut bytes = vec![0; len];
-        self.memory
-            .read_low_bytes(start, &mut bytes)
-            .map_err(|_| MachineError::Runtime)?;
-        Ok(bytes)
-    }
-
-    fn pop_value(&mut self) -> Result<(ArenaIndex, Vec<U7>), MachineError> {
+    pub(crate) fn pop_value(&mut self) -> Result<(ArenaIndex, Vec<U7>), MachineError> {
         let value = self.pop_stack_record().map_err(|_| MachineError::Runtime)?;
         Ok((value.type_index, value.bytes))
     }
 
-    fn stack_value(&self) -> Result<(ArenaIndex, Vec<U7>), MachineError> {
+    pub(crate) fn stack_value(&self) -> Result<(ArenaIndex, Vec<U7>), MachineError> {
         if self.stack_is_empty() {
             return Err(MachineError::Runtime);
         }
@@ -1756,19 +1642,15 @@ impl<M: Memory, H: UnknownSyscallHandler, I: IoService, G: GpioService> SyscallC
         Ok((type_index, bytes))
     }
 
-    fn stack_is_empty(&self) -> bool {
-        Machine::stack_is_empty(self)
-    }
-
-    fn stack_value_address(&self) -> U14 {
+    pub(crate) fn stack_value_address(&self) -> U14 {
         self.stack_pointer
     }
 
-    fn memory(&self) -> &dyn Memory {
+    pub(crate) fn syscall_memory(&self) -> &dyn Memory {
         &self.memory
     }
 
-    fn stack_trace(&self) -> Vec<ArenaIndex> {
+    pub(crate) fn stack_trace(&self) -> Vec<ArenaIndex> {
         let mut trace = self
             .return_stack_frames()
             .iter()
@@ -1779,20 +1661,20 @@ impl<M: Memory, H: UnknownSyscallHandler, I: IoService, G: GpioService> SyscallC
         trace
     }
 
-    fn type_span(&self, index: ArenaIndex) -> Result<U14, MachineError> {
+    pub(crate) fn syscall_type_span(&self, index: ArenaIndex) -> Result<U14, MachineError> {
         self.memory
             .get_type_span(index)
             .map_err(|_| MachineError::Runtime)
     }
 
-    fn same_type(&self, left: ArenaIndex, right: ArenaIndex) -> bool {
+    pub(crate) fn same_type(&self, left: ArenaIndex, right: ArenaIndex) -> bool {
         self.same_calendar_type(left, right)
     }
 
-    fn get_type(&self, index: U14) -> Result<CalendarValueType, MemoryError> {
+    pub(crate) fn get_type(&self, index: U14) -> Result<CalendarValueType, MemoryError> {
         self.memory.get_type(index)
     }
-    fn set_status(&mut self, status: MachineStatus) {
+    pub(crate) fn set_status(&mut self, status: MachineStatus) {
         self.status = status;
     }
 }
@@ -1827,7 +1709,7 @@ fn cast_type(
         .ok_or_else(|| MachineError::Runtime)
 }
 
-impl<M: Memory, H: UnknownSyscallHandler, I: IoService, G: GpioService> Machine<M, H, I, G> {
+impl<M: Memory> Machine<M> {
     fn recur_u32(&mut self, value: u32) -> Result<(), MachineError> {
         let day = i32::from(self.data_pointer);
         let width = self.int_width();
@@ -1884,7 +1766,7 @@ impl<M: Memory, H: UnknownSyscallHandler, I: IoService, G: GpioService> Machine<
             .memory
             .get_type(type_index)
             .map_err(|_| MachineError::Runtime)?;
-        let raw = self.read_kind_u32(i32::from(src.day), kind)?;
+        let raw = self.read_kind_u32_at(i32::from(src.day), kind, src.payload_starts_high)?;
         let value = if kind.is_signed() {
             signed_by_width(raw, kind.width_bits().expect("scalar type"))
         } else {
@@ -2111,7 +1993,7 @@ impl<M: Memory, H: UnknownSyscallHandler, I: IoService, G: GpioService> Machine<
                 .unwrap_or(CalendarValueType::U14);
             return self.push_stack_integer(day as u32, kind);
         }
-        self.shelve_range_typed(day, type_index)
+        self.shelve_range_typed(day, type_index, target.payload_starts_high)
     }
     fn unshelve_from_addr(&mut self, address: LabelBase) -> Result<(), MachineError> {
         let target = self.resolve_target(address)?;
@@ -2119,20 +2001,28 @@ impl<M: Memory, H: UnknownSyscallHandler, I: IoService, G: GpioService> Machine<
         let destination_type = target
             .label_kind
             .unwrap_or_else(|| integer_label_type_index(self.int_width(), false));
-        self.unshelve_range_typed(day, destination_type, None)
+        self.unshelve_range_typed(day, destination_type, None, target.payload_starts_high)
     }
     fn unshelve_as_type_index(&mut self, source_type: ArenaIndex) -> Result<(), MachineError> {
         let day = i32::from(self.data_pointer);
         let destination_type = self.data_type_index();
-        self.unshelve_range_typed(day, destination_type, Some(source_type))
+        self.unshelve_range_typed(
+            day,
+            destination_type,
+            Some(source_type),
+            self.data_pointer_payload_starts_high,
+        )
     }
     fn unshelve_as_type_value(&mut self, source: &Resolved) -> Result<(), MachineError> {
         let type_kind = source.label_kind.ok_or(MachineError::Runtime)?;
         if self.memory.get_type(type_kind).ok() != Some(CalendarValueType::Type) {
             return Err(MachineError::Runtime);
         }
-        let source_type =
-            self.read_kind_u32(i32::from(source.day), CalendarValueType::Type)? as ArenaIndex;
+        let source_type = self.read_kind_u32_at(
+            i32::from(source.day),
+            CalendarValueType::Type,
+            source.payload_starts_high,
+        )? as ArenaIndex;
         self.unshelve_as_type_index(source_type)
     }
     fn shift_events_from_addr(
@@ -2210,8 +2100,12 @@ impl<M: Memory, H: UnknownSyscallHandler, I: IoService, G: GpioService> Machine<
                     let kind = self.data_kind();
                     let start = i32::from(self.data_pointer);
                     let span = self.type_span(self.data_type_index())?;
-                    self.clear_days(self.data_pointer, span)
-                        .map_err(memory_operation_error)?;
+                    self.clear_data_value(
+                        self.data_pointer,
+                        span,
+                        self.data_pointer_payload_starts_high,
+                    )
+                    .map_err(memory_operation_error)?;
                     self.write_kind_u32(
                         start,
                         kind,
@@ -2310,14 +2204,14 @@ impl<M: Memory, H: UnknownSyscallHandler, I: IoService, G: GpioService> Machine<
                         .unwrap_or(CalendarValueType::U14);
                     self.push_stack_integer(u32::from(source.day), kind)?;
                 } else {
-                    self.shelve_range_typed(day, type_index)?;
+                    self.shelve_range_typed(day, type_index, source.payload_starts_high)?;
                 }
             }
             B::UnshelveExtended(ExtendedArgKind::RecordField) => {
                 let type_index = source
                     .label_kind
                     .unwrap_or_else(|| integer_label_type_index(self.int_width(), false));
-                self.unshelve_range_typed(day, type_index, None)?;
+                self.unshelve_range_typed(day, type_index, None, source.payload_starts_high)?;
             }
             B::UnshelveAsExtended(ExtendedArgKind::RecordField) => {
                 self.unshelve_as_type_value(&source)?;
@@ -2336,30 +2230,7 @@ impl<M: Memory, H: UnknownSyscallHandler, I: IoService, G: GpioService> Machine<
     }
 
     fn dispatch_syscall(&mut self, id: U14) -> Result<(), MachineError> {
-        let handler = self
-            .syscall_handler
-            .take()
-            .expect("syscall handler is available");
-        let result = handler.dispatch(id, self);
-        self.syscall_handler = Some(handler);
-        let flow = result
-            .map_err(|error| match error {
-                mismatch @ MachineError::ExpectedTypeOnStack { .. } => mismatch,
-                _ => MachineError::Syscall { id },
-            })?
-            .ok_or(MachineError::UnknownSyscall { id })?;
-        match flow {
-            SyscallFlow::Advance => self.commit(),
-            SyscallFlow::Keep => {
-                self.commit_pc(self.instruction_pointer);
-                self.status = MachineStatus::Paused;
-            }
-            SyscallFlow::WaitForInput => {
-                self.commit_pc(self.instruction_pointer);
-                self.status = MachineStatus::WaitingForInput;
-            }
-            SyscallFlow::Transferred => {}
-        }
+        self.status = MachineStatus::DispatchRequired(id);
         Ok(())
     }
 
@@ -2491,15 +2362,9 @@ impl<M: Memory, H: UnknownSyscallHandler, I: IoService, G: GpioService> Machine<
                         self.halt();
                     } else {
                         if self.return_stack_len == 0 {
-                            let h = self
-                                .syscall_handler
-                                .take()
-                                .expect("syscall handler is available");
-                            let r = h.return_at_task_root(self);
-                            self.syscall_handler = Some(h);
-                            if r? {
-                                return Ok(());
-                            }
+                            self.pending_task_root_return = true;
+                            self.status = MachineStatus::TaskRootReturnRequired;
+                            return Ok(());
                         }
                         let frame = self
                             .pop_return_frame()
@@ -2507,6 +2372,8 @@ impl<M: Memory, H: UnknownSyscallHandler, I: IoService, G: GpioService> Machine<
                         self.compare_value = frame.compare_value;
                         self.data_pointer = frame.data_pointer;
                         self.data_pointer_kind = frame.data_pointer_kind;
+                        self.data_pointer_payload_starts_high =
+                            frame.data_pointer_payload_starts_high;
                         self.commit_pc(frame.instruction_pointer);
                     }
                 } else {
@@ -2536,7 +2403,7 @@ impl<M: Memory, H: UnknownSyscallHandler, I: IoService, G: GpioService> Machine<
                 let k = self
                     .data_pointer_kind
                     .unwrap_or_else(|| integer_label_type_index(self.int_width(), false));
-                self.shelve_range_typed(day, k)?;
+                self.shelve_range_typed(day, k, self.data_pointer_payload_starts_high)?;
                 self.commit();
             }
             B::UnshelveData(discard) => {
@@ -2545,14 +2412,19 @@ impl<M: Memory, H: UnknownSyscallHandler, I: IoService, G: GpioService> Machine<
                 } else {
                     let day = i32::from(self.data_pointer);
                     let k = self.data_type_index();
-                    self.unshelve_range_typed(day, k, None)?;
+                    self.unshelve_range_typed(day, k, None, self.data_pointer_payload_starts_high)?;
                 }
                 self.commit();
             }
             B::UnshelveAsData => {
                 let day = i32::from(self.data_pointer);
                 let kind = self.data_type_index();
-                self.unshelve_range_typed(day, kind, Some(kind))?;
+                self.unshelve_range_typed(
+                    day,
+                    kind,
+                    Some(kind),
+                    self.data_pointer_payload_starts_high,
+                )?;
                 self.commit();
             }
             B::DispatchSyscall(id) => return self.dispatch_syscall(id as U14),
@@ -2588,8 +2460,12 @@ impl<M: Memory, H: UnknownSyscallHandler, I: IoService, G: GpioService> Machine<
                         let dest = self.data_kind();
                         let start = i32::from(self.data_pointer);
                         let span = self.type_span(self.data_type_index())?;
-                        self.clear_days(self.data_pointer, span)
-                            .map_err(memory_operation_error)?;
+                        self.clear_data_value(
+                            self.data_pointer,
+                            span,
+                            self.data_pointer_payload_starts_high,
+                        )
+                        .map_err(memory_operation_error)?;
                         self.write_kind_u32(start, dest, cast_type(value_type, dest, raw)?)?;
                     }
                     B::BookNotChar(_)
@@ -2702,9 +2578,7 @@ impl<M: Memory, H: UnknownSyscallHandler, I: IoService, G: GpioService> Machine<
 }
 
 /// Execute one fetched instruction through the abstract machine interface.
-fn step_machine<M: Memory, H: UnknownSyscallHandler, I: IoService, G: GpioService>(
-    machine: &mut Machine<M, H, I, G>,
-) {
+fn step_machine<M: Memory>(machine: &mut Machine<M>) {
     if !machine.is_running() {
         return;
     }
@@ -2742,27 +2616,20 @@ fn signed_by_width(value: u32, width: u8) -> i32 {
 #[cfg(test)]
 mod calendar_clear_tests {
     use super::*;
-    use crate::Calendar16k;
+    use crate::{Calendar, Calendar32k, NullGpioService};
 
     #[test]
-    fn unshelve_as_requires_a_complete_stack_span() {
-        let mut machine = Machine::from_bytecode_calendar(Calendar16k::new(), MachineOptions);
+    fn unshelve_as_uses_the_requested_stack_span() {
+        let mut machine = Machine::from_bytecode_calendar(Calendar32k::new(), MachineOptions);
         machine.push_stack_width(0x1234, 14).unwrap();
         let top = machine.stack_pointer;
-        assert_eq!(
-            machine.unshelve_range_typed(0, 3, Some(3)),
-            Err(MachineError::UnshelveAsCutsStackValue { type_index: 3 })
-        );
-        assert_eq!(
-            MachineError::UnshelveAsCutsStackValue { type_index: 3 }.message(),
-            "unshelve as type index 3 would cut through a stack value"
-        );
-        assert_eq!(machine.stack_pointer, top);
+        machine.unshelve_range_typed(0, 3, Some(3), false).unwrap();
+        assert_eq!(machine.stack_pointer, top + 2);
 
-        let mut machine = Machine::from_bytecode_calendar(Calendar16k::new(), MachineOptions);
+        let mut machine = Machine::from_bytecode_calendar(Calendar32k::new(), MachineOptions);
         machine.push_stack_width(5, 7).unwrap();
         assert_eq!(
-            machine.unshelve_range_typed(0, 5, Some(5)),
+            machine.unshelve_range_typed(0, 5, Some(5), false),
             Err(MachineError::UnshelveAsTypeTooLargeForStack { type_index: 5 })
         );
         assert_eq!(
@@ -2770,42 +2637,48 @@ mod calendar_clear_tests {
             "type index 5 is too large for the available stack in unshelve as"
         );
 
-        let mut machine = Machine::from_bytecode_calendar(Calendar16k::new(), MachineOptions);
+        let mut machine = Machine::from_bytecode_calendar(Calendar32k::new(), MachineOptions);
         machine.push_stack_width(5, 7).unwrap();
         machine.push_stack_width(0x1234, 14).unwrap();
-        machine.unshelve_range_typed(0, 5, Some(5)).unwrap();
+        machine.unshelve_range_typed(0, 5, Some(5), false).unwrap();
         assert_eq!(
-            machine
-                .memory
-                .read_high_byte(machine.stack_pointer)
-                .unwrap(),
+            (machine.memory.read_rom_word(machine.stack_pointer).unwrap() & 0x7f) as U7,
             3
         );
     }
 
+    #[test]
+    fn datatype_shelves_the_data_pointer_type() {
+        let mut machine = Machine::from_bytecode_calendar(Calendar32k::new(), MachineOptions);
+        machine.data_pointer_kind = Some(5);
+        let handler = crate::SyscallHandlerBuilder::default()
+            .io_service(crate::NullIoService)
+            .gpio_service(NullGpioService)
+            .time_service(crate::StdTimeService)
+            .build()
+            .unwrap();
+
+        assert_eq!(
+            handler
+                .dispatch(crate::Syscall::DataType.id(), &mut machine)
+                .unwrap(),
+            Some(SyscallFlow::Advance)
+        );
+        assert_eq!(
+            machine.pop_scalar_calendar_type().unwrap(),
+            (CalendarValueType::Type, 5)
+        );
+    }
+
     struct FixedClock(Option<u32>);
-    impl UnknownSyscallHandler for FixedClock {
-        fn dispatch_unknown(
-            &self,
-            _: U14,
-            _: &mut dyn SyscallContext,
-        ) -> Result<Option<SyscallFlow>, MachineError> {
-            Ok(None)
-        }
+    impl crate::TimeService for FixedClock {
         fn utc_seconds_since_midnight(&self) -> Option<u32> {
             self.0
         }
     }
 
     struct FixedMillis(Option<u64>);
-    impl UnknownSyscallHandler for FixedMillis {
-        fn dispatch_unknown(
-            &self,
-            _: U14,
-            _: &mut dyn SyscallContext,
-        ) -> Result<Option<SyscallFlow>, MachineError> {
-            Ok(None)
-        }
+    impl crate::TimeService for FixedMillis {
         fn monotonic_millis(&self) -> Option<u64> {
             self.0
         }
@@ -2818,12 +2691,13 @@ mod calendar_clear_tests {
             (0x1234567, 0x48d, 0x567),
             ((1 << 28) + 0x4001, 1, 1),
         ] {
-            let mut machine = Machine::from_bytecode_calendar(Calendar16k::new(), MachineOptions);
-            let handler = SyscallHandler::new(
-                FixedMillis(Some(millis)),
-                crate::NullIoService,
-                NullGpioService,
-            );
+            let mut machine = Machine::from_bytecode_calendar(Calendar32k::new(), MachineOptions);
+            let handler = crate::SyscallHandlerBuilder::default()
+                .io_service(crate::NullIoService)
+                .gpio_service(NullGpioService)
+                .time_service(FixedMillis(Some(millis)))
+                .build()
+                .unwrap();
             assert_eq!(
                 handler
                     .dispatch(crate::Syscall::Millis.id(), &mut machine)
@@ -2839,8 +2713,13 @@ mod calendar_clear_tests {
                 (CalendarValueType::U14, high)
             );
         }
-        let mut machine = Machine::from_bytecode_calendar(Calendar16k::new(), MachineOptions);
-        let handler = SyscallHandler::new(FixedMillis(None), crate::NullIoService, NullGpioService);
+        let mut machine = Machine::from_bytecode_calendar(Calendar32k::new(), MachineOptions);
+        let handler = crate::SyscallHandlerBuilder::default()
+            .io_service(crate::NullIoService)
+            .gpio_service(NullGpioService)
+            .time_service(FixedMillis(None))
+            .build()
+            .unwrap();
         assert!(matches!(
             handler.dispatch(crate::Syscall::Millis.id(), &mut machine),
             Err(MachineError::Runtime)
@@ -2849,12 +2728,13 @@ mod calendar_clear_tests {
 
     #[test]
     fn time_unshelves_bcd_in_second_minute_hour_order() {
-        let mut machine = Machine::from_bytecode_calendar(Calendar16k::new(), MachineOptions);
-        let handler = SyscallHandler::new(
-            FixedClock(Some(23 * 3600 + 45 * 60 + 59)),
-            crate::NullIoService,
-            NullGpioService,
-        );
+        let mut machine = Machine::from_bytecode_calendar(Calendar32k::new(), MachineOptions);
+        let handler = crate::SyscallHandlerBuilder::default()
+            .io_service(crate::NullIoService)
+            .gpio_service(NullGpioService)
+            .time_service(FixedClock(Some(23 * 3600 + 45 * 60 + 59)))
+            .build()
+            .unwrap();
         assert_eq!(
             handler
                 .dispatch(crate::Syscall::Time.id(), &mut machine)
@@ -2867,20 +2747,24 @@ mod calendar_clear_tests {
                 (CalendarValueType::U7, expected)
             );
         }
-        let unavailable =
-            SyscallHandler::new(FixedClock(None), crate::NullIoService, NullGpioService);
+        let unavailable = crate::SyscallHandlerBuilder::default()
+            .io_service(crate::NullIoService)
+            .gpio_service(NullGpioService)
+            .time_service(FixedClock(None))
+            .build()
+            .unwrap();
         assert!(matches!(
             unavailable.dispatch(crate::Syscall::Time.id(), &mut machine),
             Err(MachineError::Runtime)
         ));
     }
 
-    fn set_byte(calendar: &mut Calendar16k, address: usize, value: u8) {
+    fn set_byte(calendar: &mut Calendar32k, address: usize, value: u8) {
         let word = &mut calendar.as_u14_words_mut()[address];
         *word = (*word & !nineto5_core::U14::from(0x7fu16)) | nineto5_core::U14::from(value & 0x7f);
     }
 
-    fn get_byte(calendar: &Calendar16k, address: usize) -> u8 {
+    fn get_byte(calendar: &Calendar32k, address: usize) -> u8 {
         (calendar.as_u14_words()[address] & nineto5_core::U14::from(0x7fu16)) as u8
     }
 
@@ -2888,9 +2772,9 @@ mod calendar_clear_tests {
     fn whole_day_clear_matches_slotwise_clear() {
         // Include busy no-ops, authored instructions/source metadata, and
         // dormant code on a zero-byte day, which must remain untouched.
-        let first = Calendar16k::ARENA_START + 10;
+        let first = Calendar32k::ARENA_START + 10;
         for bits in 0..=127 {
-            let mut original = Calendar16k::new();
+            let mut original = Calendar32k::new();
             set_byte(&mut original, first, bits);
             set_byte(&mut original, first + 1, 127);
             set_byte(&mut original, first + 2, 1);
@@ -2904,14 +2788,14 @@ mod calendar_clear_tests {
             for day in first..first + 3 {
                 assert_eq!(get_byte(&original, day), get_byte(&expected, day));
             }
-            assert_eq!(original.arena, expected.arena);
+            assert_eq!(original.rom.arena, expected.rom.arena);
         }
     }
 
     #[test]
     fn clear_days_clears_the_full_span() {
-        let mut calendar = Calendar16k::new();
-        let first = Calendar16k::ARENA_START + 10;
+        let mut calendar = Calendar32k::new();
+        let first = Calendar32k::ARENA_START + 10;
         set_byte(&mut calendar, first, 127);
         set_byte(&mut calendar, first + 1, 127);
         let mut machine = Machine::from_bytecode_calendar(calendar, MachineOptions);

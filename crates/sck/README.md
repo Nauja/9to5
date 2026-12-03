@@ -14,19 +14,24 @@ Compile a text schedule and its dependencies into a `.9t5c` calendar package:
 9to5-sck pack path/to/schedule.9t5
 ```
 
-The entry schedule can select its calendar address-space limit in the header:
-`calendar: 2k`, `4k`, `8k`, or `16k`. The default is
-`16k`. The package stores a versioned calendar image using the selected
-profile's fixed size. Type, label, and arena sections are initialized as
-needed; unused words are zero-filled.
+The entry schedule can select a memory profile in its `memory` header: `128`, `256`, `512`,
+`1k`, `2k`, `ram128`, `ram256`, `ram512`, `ram1k`, `ram2k`, `4k`, `8k`, `16k`, `32k`,
+`ram4k`, `ram8k`, `ram16k`, or `vec`. The default is `32k`. Base profiles allocate 80% of total storage to ROM and 20% to RAM;
+`ram` profiles split memory evenly.
+`ram32k` is unavailable because its 16 KiB RAM would use the full U14 RAM
+address space. Every fixed profile supports at least one custom type and two
+labels. Type, label, and arena sections are initialized as needed; unused
+words are zero-filled. `vec` grows
+its type, label, and arena sections to fit the compiled program, up to 128
+type entries and U14-bounded label, ROM, and RAM addresses.
 
 The `.9t5c` container starts with `9T5C`, a length-prefixed version string
 from `nineto5-lang`, and a calendar type ID. It then stores the complete
-fixed-size U14 calendar image in little-endian order, followed by an optional
-length-prefixed source map. The image begins with two metadata words
-(`start_address`, `rom_end`), then the type descriptors, type spans, label
-addresses, and the shared arena. The arena contains bytecode, the program map,
-and writable data.
+fixed-size U14 ROM image in little-endian order, followed by the profile-sized
+RAM byte array and an optional length-prefixed source map. The ROM image
+contains type descriptors, type spans, label addresses, the shared arena for
+bytecode and the program map, and metadata at the end. The selected profile
+determines the ROM and RAM capacities.
 
 Register custom syscall names with numeric IDs using repeated options:
 
@@ -53,14 +58,15 @@ To keep the input unchanged, write the formatted source to another path:
 ```
 
 Inspect source or package metadata. With the default `bf` feature, source input
-can be `.9t5`, `.b`, `.bf`, or `.ook`. Use `--rom` or `--ram` to list labels in
-either memory area; `--event` adds event times for code labels:
+can be `.9t5`, `.b`, `.bf`, or `.ook`. Use `--rom` to display the ROM
+subsection, or `--ram` to list labels in RAM:
 
 ```bash
-9to5-sck info path/to/calendar.9t5c --rom --ram --event
+9to5-sck info path/to/calendar.9t5c --rom --ram
 ```
 
-Use `--full` as shorthand for both memory areas and event details:
+Use `--full` to show the ROM and RAM details, event information, and
+schedule-grouped listings:
 
 ```bash
 9to5-sck info path/to/calendar.9t5c --full

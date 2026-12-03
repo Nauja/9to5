@@ -1,4 +1,4 @@
-//! Render a compiled [`Calendar16k`] as a PNG calendar image (header + month calendars).
+//! Render a compiled [`Calendar32k`] as a PNG calendar image (header + month calendars).
 //!
 //! Renders only the entry schedule body — dependency schedules are never walked
 //! or drawn. Does not embed payloads; callers use
@@ -81,19 +81,14 @@ fn package_data_address(package: &Package, logical_day: U14) -> Option<U14> {
     if logical_day < package.source_map.program_map_size {
         return None;
     }
-    let offset = logical_day - package.source_map.program_map_size;
-    package.metadata().rom_end.checked_add(offset)
+    Some(logical_day - package.source_map.program_map_size)
 }
 
 fn package_day_byte(package: &Package, day: i32) -> u8 {
     if day < 0 {
         return 0;
     }
-    package
-        .calendar
-        .get(day as usize)
-        .map(|word| (word & U14::from(0x7fu8)) as u8)
-        .unwrap_or(0)
+    package.ram.get(day as usize).map(|byte| *byte).unwrap_or(0)
 }
 
 fn package_display_day_byte(package: &Package, day: U14) -> u8 {
@@ -851,12 +846,12 @@ pub fn calendar_to_png_with_month_limit(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use nineto5_lang::{Calendar16k, Schedule, ScheduleHeader, SourceMap};
+    use nineto5_lang::{Calendar32k, Schedule, ScheduleHeader, SourceMap};
 
     #[test]
     fn calendar_to_png_produces_valid_png() {
         let day = day_from_ymd(1970, 3, 13).unwrap();
-        let calendar = Calendar16k::new();
+        let calendar = Calendar32k::new();
         let mut source_map = SourceMap::default();
         source_map.entry = 0;
         source_map.schedules.push(Schedule {
@@ -871,7 +866,7 @@ mod tests {
             source: Some("name: Demo".to_owned()),
         });
         let package = Package::new(
-            nineto5_lang::CalendarType::Calendar16k,
+            nineto5_lang::CalendarType::Calendar32k,
             calendar.as_u14_words().to_vec(),
             source_map,
         );

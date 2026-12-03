@@ -1,7 +1,7 @@
 name: MetadataExample
 author: Example
 blurb: Demonstrate schedule metadata
-calendar: 8k
+memory: 16k
 ---
 Mon 30 Nov 2026 Main:
   halt

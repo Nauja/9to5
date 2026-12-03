@@ -1,6 +1,6 @@
 name: BranchCallReturn
 blurb: Branch around a call and return from a routine
-calendar: 8k
+memory: 16k
 ---
 Mon 30 Nov 2026 Main:
   on Value

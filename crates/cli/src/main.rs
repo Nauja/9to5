@@ -1,7 +1,9 @@
 use anyhow::{bail, Context, Result};
 #[cfg(feature = "clap")]
 use clap::{Parser, Subcommand};
-use nineto5_cli::{format_slot, host_services::CliIoService, stack_trace, syscalls::CliSyscalls};
+use nineto5_cli::{
+    format_slot, host_services::CliIoService, stack_trace, syscalls::CliSyscallHandler,
+};
 use nineto5_lang::{
     Calendar, CalendarValueType, Machine, MachineError, MachineOptions, MachineStatus, Package,
 };
@@ -115,15 +117,23 @@ fn run(schedule: &Path, home: Option<&Path>, max_steps: u64) -> Result<()> {
     let package = load_calendar(schedule, home)?;
     let io = CliIoService::default();
     io.set_source_map(&package.source_map);
-    let mut machine = Machine::from_bytecode_calendar_with_services(
-        package.clone(),
-        MachineOptions,
-        CliSyscalls::default(),
-        io,
-    );
+    let mut machine = Machine::from_bytecode_calendar(package.clone(), MachineOptions);
+    let handler = CliSyscallHandler::new(io);
 
     let mut steps_left = (max_steps != 0).then_some(max_steps);
     loop {
+        if matches!(machine.status, MachineStatus::DispatchRequired(_)) {
+            let MachineStatus::DispatchRequired(id) = machine.status else {
+                unreachable!()
+            };
+            let result = handler.dispatch(id, &mut machine);
+            let _ = machine.complete_pending_syscall(id, result);
+            continue;
+        }
+        if machine.status == MachineStatus::TaskRootReturnRequired {
+            let _ = machine.complete_task_root_return(false);
+            continue;
+        }
         match steps_left {
             Some(0) => bail!("exceeded --max-steps={max_steps}"),
             Some(remaining) => {
@@ -134,6 +144,16 @@ fn run(schedule: &Path, home: Option<&Path>, max_steps: u64) -> Result<()> {
             None => machine.run(),
         }
         match machine.status {
+            MachineStatus::DispatchRequired(_) => {
+                let MachineStatus::DispatchRequired(id) = machine.status else {
+                    unreachable!()
+                };
+                let result = handler.dispatch(id, &mut machine);
+                let _ = machine.complete_pending_syscall(id, result);
+            }
+            MachineStatus::TaskRootReturnRequired => {
+                let _ = machine.complete_task_root_return(false);
+            }
             MachineStatus::Halted | MachineStatus::Paused | MachineStatus::WaitingForInput => {
                 return Ok(());
             }
@@ -161,10 +181,6 @@ fn runtime_error_message(error: MachineError, package: &Package) -> String {
     match error {
         MachineError::UnshelveAsTypeTooLargeForStack { type_index } => format!(
             "{} is too large for the available stack in unshelve as",
-            type_reference(type_index)
-        ),
-        MachineError::UnshelveAsCutsStackValue { type_index } => format!(
-            "unshelve as {} would cut through a stack value",
             type_reference(type_index)
         ),
         MachineError::ExpectedTypeOnStack {
@@ -298,16 +314,9 @@ mod tests {
     #[test]
     fn runtime_errors_include_readable_type_names() {
         let package = Package::default();
-        assert_eq!(
-            runtime_error_message(
-                MachineError::UnshelveAsCutsStackValue { type_index: 3 },
-                &package
-            ),
-            "unshelve as u7 would cut through a stack value"
-        );
-
         let mut package = package;
-        package.types_mut()[9] = CalendarValueType::Record(0);
+        let types_start = package.types_start();
+        package.as_u14_words_mut()[types_start + 9] = CalendarValueType::Record(0).to_word();
         package
             .source_map
             .record_types

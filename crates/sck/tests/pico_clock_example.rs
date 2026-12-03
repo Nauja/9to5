@@ -2,20 +2,11 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use nineto5_lang::{
-    GpioService, Machine, MachineError, MachineOptions, MachineStatus, NullIoService,
-    SyscallContext, SyscallFlow, UnknownSyscallHandler,
+    GpioService, Machine, MachineOptions, MachineStatus, NullIoService, TimeService,
 };
 
 struct Clock(u32);
-impl UnknownSyscallHandler for Clock {
-    fn dispatch_unknown(
-        &self,
-        _: u16,
-        _: &mut dyn SyscallContext,
-    ) -> Result<Option<SyscallFlow>, MachineError> {
-        Ok(None)
-    }
-    fn sleep_ms(&self, _: u16) {}
+impl TimeService for Clock {
     fn utc_seconds_since_midnight(&self) -> Option<u32> {
         Some(self.0)
     }
@@ -63,14 +54,27 @@ fn pico_clock_displays_bcd_hours_and_minutes_without_ghosting() {
         (23 * 3600 + 45 * 60 + 59, [91, 79, 102, 109]),
     ] {
         let display = Rc::new(RefCell::new(Display::default()));
-        let mut machine = Machine::from_bytecode_calendar_with_services_gpio(
-            package.clone(),
-            MachineOptions,
-            Clock(seconds),
-            NullIoService,
-            Gpio(display.clone()),
-        );
-        machine.run_bounded(3000);
+        let mut machine = Machine::from_bytecode_calendar(package.clone(), MachineOptions);
+        let handler = nineto5_lang::SyscallHandlerBuilder::default()
+            .io_service(NullIoService)
+            .gpio_service(Gpio(display.clone()))
+            .time_service(Clock(seconds))
+            .build()
+            .unwrap();
+        let target_steps = machine.steps + 3000;
+        while machine.steps < target_steps {
+            match machine.status {
+                MachineStatus::Running => machine.step(),
+                MachineStatus::DispatchRequired(id) => {
+                    let result = handler.dispatch(id, &mut machine);
+                    machine.complete_pending_syscall(id, result).unwrap();
+                }
+                MachineStatus::TaskRootReturnRequired => {
+                    machine.complete_task_root_return(false).unwrap();
+                }
+                _ => break,
+            }
+        }
         assert_eq!(machine.status, MachineStatus::Running);
         let display = display.borrow();
         assert!(

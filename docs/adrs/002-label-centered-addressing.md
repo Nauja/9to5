@@ -6,8 +6,8 @@
 ## Context
 
 Address operands must remain meaningful when calendar layout changes and must
-identify dates in dependency schedules. Labels also provide the type and span
-information needed to interpret stored values.
+identify code and data in dependency schedules. Labels also provide the type
+and span information needed to interpret stored values.
 
 ## Decision
 
@@ -15,10 +15,11 @@ information needed to interpret stored values.
 
 Use labels as the primary way to name addresses. Address operands do not
 support absolute calendar-date literals. Use a label when an instruction
-needs to refer to a date, including for control flow, memory access, indexing,
-and passing data between schedules. Resolve each label to its defining
-schedule as well as its date, so cross-schedule references remain direct and
-unambiguous.
+needs to refer to code or data, including for control flow, memory access,
+indexing, and passing data between schedules. Code labels resolve to U14
+calendar-word addresses; value labels resolve to U14 byte offsets in RAM.
+Resolve each label to its defining schedule so cross-schedule references
+remain direct and unambiguous.
 
 ### Label names
 
@@ -35,8 +36,8 @@ operations default to unsigned seven-bit values.
 
 ### Day references and typed pointers
 
-In value positions, write `&address` to obtain the day number resolved by the
-entire address path as a U14 value.
+In value positions, write `&address` to obtain the U14 address resolved by the
+entire path: a calendar-word address for code or a RAM byte offset for data.
 
 Pointer labels declare the type of the value they point to, such as
 `u7* Cursor` or `Point* Node`. The `->` operator follows that pointer to access

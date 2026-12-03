@@ -13,8 +13,18 @@ The toolchain recognizes these header fields:
 | `blurb` | Optional short description. |
 | `version` | Optional version string for this schedule. |
 | `schedules` | Dependency names to load recursively from the schedule home. |
-| `calendar` | Optional memory layout: `2k`, `4k`, `8k`, or `16k` (default). |
+| `memory` | Optional memory layout: `128`, `256`, `512`, `1k`, `2k`, `ram128`, `ram256`, `ram512`, `ram1k`, `ram2k`, `4k`, `8k`, `16k`, `32k`, `ram4k`, `ram8k`, `ram16k`, or `vec` (default `32k`). |
 
+Each profile name is the total ROM-plus-RAM capacity. Base profiles assign 80% to ROM and 20% to RAM; `ram` profiles split memory evenly. ROM byte allocations are rounded down to whole U14 words. For example, `16k` uses 13,106 bytes ROM and 3,278 bytes RAM, while `ram16k` uses 8 KiB of each. `ram32k` is unavailable because its 16 KiB RAM allocation would use the full U14 RAM address space.
+
+The compact sizes follow the same splits. Every fixed profile reserves at least one custom type and two labels; smaller ROM layouts limit the remaining table and arena capacities.
+
+`memory: vec` uses dynamically sized ROM and RAM sections. It allocates the
+type and label tables to the compiled program's needs, with at most 128 types
+because type indexes are U7. Label indexes and ROM/RAM addresses remain bounded
+by U14; the vector profile does not use a fixed calendar-size preset.
+
+The legacy `calendar` header remains accepted as an alias for `memory`.
 Other header entries are retained as metadata for embedding hosts. The base
 language and CLI do not assign them additional meaning.
 

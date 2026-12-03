@@ -13,7 +13,8 @@ pub fn format_value_at(
     let span = memory
         .get_type_span(type_index)
         .map_err(|_| MachineError::Runtime)?;
-    let bytes = read_bytes(day, span, memory)?;
+    let payload_start = day.checked_add(1).ok_or_else(|| MachineError::Runtime)?;
+    let bytes = read_bytes(payload_start, span, memory)?;
     Ok(format_value(type_index, &bytes, memory, records, 0))
 }
 
@@ -22,16 +23,10 @@ fn get_kind(index: ArenaIndex, memory: &dyn Memory) -> Option<CalendarValueType>
 }
 
 fn read_bytes(day: U14, span: U14, memory: &dyn Memory) -> Result<Vec<u8>, MachineError> {
-    let mut bytes = Vec::with_capacity(usize::from(span));
-    for offset in 0..usize::from(span) {
-        let address = usize::from(day) + offset;
-        let address = U14::try_from(address).map_err(|_| MachineError::Runtime)?;
-        bytes.push(
-            memory
-                .read_low_byte(address)
-                .map_err(|_| MachineError::Runtime)?,
-        );
-    }
+    let mut bytes = vec![0; usize::from(span)];
+    memory
+        .read_ram_bytes(day, &mut bytes)
+        .map_err(|_| MachineError::Runtime)?;
     Ok(bytes)
 }
 
@@ -50,19 +45,13 @@ fn format_value(
     };
     if let Some(target_type) = kind.pointer_target() {
         let day = decode_unsigned(bytes, 14) as U14;
-        let Ok(stored_type) = memory.read_high_byte(day) else {
-            return day_to_iso(i32::from(day));
-        };
-        let stored_type = stored_type as ArenaIndex;
-        let actual_type = memory
-            .get_type(stored_type)
-            .ok()
-            .filter(|kind| *kind != CalendarValueType::Label)
-            .map(|_| stored_type)
-            .unwrap_or_else(|| ArenaIndex::from(target_type));
+        let actual_type = ArenaIndex::from(target_type);
         let Some(target_kind) = get_kind(actual_type, memory) else {
             return day_to_iso(i32::from(day));
         };
+        if target_kind == CalendarValueType::Label {
+            return day_to_iso(i32::from(day));
+        }
         let Ok(target_span) = memory.get_type_span(actual_type) else {
             return day_to_iso(i32::from(day));
         };

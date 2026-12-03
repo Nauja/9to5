@@ -33,12 +33,12 @@ inspect the calendar and run the program.
 The machine keeps these positions independently:
 
 - **Program counter (PC):** the next compiled instruction to execute.
-- **Data pointer (DP):** the calendar address used by data instructions.
+- **Data pointer (DP):** a U14 byte offset into the RAM view used by data instructions.
 - **Stack pointer (SP):** the top of the normal data stack, held by the machine
   and bounded by the selected memory backend.
 
 `on <address>` moves DP without changing PC. Branch and call instructions move
-PC without changing DP. Linked schedules use one shared calendar address space.
+PC without changing DP. Linked schedules share one code-word address space and one RAM byte address space.
 
 See [addresses and labels](addresses.md) for addressing syntax and [execution
 and control flow](control-flow.md) for PC and call behavior.

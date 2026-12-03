@@ -1,4 +1,4 @@
-//! Shared `.9t5c` / PNG package → [`Calendar16k`] decode.
+//! Shared `.9t5c` / PNG package → [`Calendar32k`] decode.
 
 use nineto5_lang::Package;
 
@@ -47,11 +47,11 @@ pub(crate) fn calendar_from_bytes(
                 nineto5_png::load_calendar_buffer(bytes).map_err(|error| match error {
                     nineto5_png::error::LoadError::NoEmbeddedCalendar => {
                         UnpackError::NoEmbeddedPackage(format!(
-                            "{label}: PNG has no embedded .9t5c Calendar16k"
+                            "{label}: PNG has no embedded .9t5c Calendar32k"
                         ))
                     }
                     other => UnpackError::Deserialize(format!(
-                        "reading embedded .9t5c Calendar16k from {label}: {other}"
+                        "reading embedded .9t5c Calendar32k from {label}: {other}"
                     )),
                 })
             }

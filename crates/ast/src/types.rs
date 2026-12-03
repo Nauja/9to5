@@ -208,9 +208,9 @@ pub enum ValueExpr {
     Syscall(String),
     /// `typeof(record-field-type)` — the SCK resolves and interns this type.
     TypeOf(String),
-    /// `spanof(record-field-type | label)` — the SCK resolves its storage span.
+    /// `span(record-field-type | label)` — the SCK resolves its storage span.
     SpanOf(String),
-    /// `lengthof(record-field-type | label)` — the SCK resolves its array length.
+    /// `length(record-field-type | label)` — the SCK resolves its array length.
     LengthOf(String),
     /// The byte stored at a given address (`day's byte` = working-hour
     /// bitmask). Always a whole-day address — no `at time` specificity.

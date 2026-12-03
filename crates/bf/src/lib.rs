@@ -112,7 +112,9 @@ pub fn compile(source: &str, name: &str, start_day: i32) -> Result<String, Brain
             ',' => {
                 nodes.push(Node::Plain(format!("on {TAPE_LABEL}[{POINTER_LABEL}]")));
                 nodes.push(Node::Plain("brief".into()));
-                nodes.push(Node::Plain(format!("unshelve {TAPE_LABEL}[{POINTER_LABEL}]")));
+                nodes.push(Node::Plain(format!(
+                    "unshelve {TAPE_LABEL}[{POINTER_LABEL}]"
+                )));
             }
             '[' => {
                 let start = nodes.len();
@@ -176,7 +178,11 @@ fn render_schedule(name: &str, start_day: i32, nodes: &[Node]) -> Result<String,
     let mut group_starts = vec![false; nodes.len()];
     group_starts[0] = true;
     for node in nodes {
-        if let Node::Branch { target: Some(target), .. } = node {
+        if let Node::Branch {
+            target: Some(target),
+            ..
+        } = node
+        {
             if let Some(start) = group_starts.get_mut(*target) {
                 *start = true;
             }
@@ -198,8 +204,9 @@ fn render_schedule(name: &str, start_day: i32, nodes: &[Node]) -> Result<String,
     for index in 0..groups.len() {
         addresses.push(day);
         if index + 1 < groups.len() {
-            day = next_workday(day)
-                .ok_or_else(|| BrainfuckError("Brainfuck schedule exceeds the date range.".into()))?;
+            day = next_workday(day).ok_or_else(|| {
+                BrainfuckError("Brainfuck schedule exceeds the date range.".into())
+            })?;
         }
     }
 

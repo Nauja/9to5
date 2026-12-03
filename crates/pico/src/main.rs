@@ -20,16 +20,17 @@ use hal::clocks::Clock;
 use hal::fugit::RateExtU32;
 #[cfg(not(feature = "embedded-calendar"))]
 use hal::gpio::FunctionSpi;
+use hal::i2c::I2C;
 use hal::pac;
 #[cfg(not(feature = "embedded-calendar"))]
 use hal::spi::Spi;
-use hal::i2c::I2C;
 use hal::uart::{DataBits, StopBits, UartConfig, UartPeripheral};
 #[cfg(not(feature = "embedded-calendar"))]
 use nineto5_lang::SD_BLOCK_SIZE;
 use nineto5_lang::{
-    HalGpioService, Machine, MachineOptions, MachineStatus, MemoryError, SdBlockDevice, SdMemory,
-    UartIoService, UnknownSyscallHandler,
+    GpioService, HalGpioService, IoService, Machine, MachineOptions, MachineStatus, Memory,
+    MemoryError, SdBlockDevice, SdMemory, SyscallFlow, SyscallHandler, SyscallHandlerBuilder,
+    TimeService, UartIoService,
 };
 use panic_halt as _;
 use rp2040_hal as hal;
@@ -37,21 +38,58 @@ use rp2040_hal as hal;
 #[cfg(feature = "rtc-clock")]
 mod clock;
 
-#[cfg(pico_calendar_16k)]
-use nineto5_lang::Calendar16k as PicoCalendar;
-#[cfg(pico_calendar_2k)]
-use nineto5_lang::Calendar2k as PicoCalendar;
-#[cfg(pico_calendar_4k)]
-use nineto5_lang::Calendar4k as PicoCalendar;
 #[cfg(pico_calendar_8k)]
+use nineto5_lang::Calendar16k as PicoCalendar;
+#[cfg(pico_calendar_512)]
+use nineto5_lang::Calendar1k as PicoCalendar;
+#[cfg(pico_calendar_128)]
+use nineto5_lang::Calendar256 as PicoCalendar;
+#[cfg(pico_calendar_1k)]
+use nineto5_lang::Calendar2k as PicoCalendar;
+#[cfg(pico_calendar_16k)]
+use nineto5_lang::Calendar32k as PicoCalendar;
+#[cfg(pico_calendar_2k)]
+use nineto5_lang::Calendar4k as PicoCalendar;
+#[cfg(pico_calendar_256)]
+use nineto5_lang::Calendar512 as PicoCalendar;
+#[cfg(pico_calendar_4k)]
 use nineto5_lang::Calendar8k as PicoCalendar;
+#[cfg(pico_calendar_ram8k)]
+use nineto5_lang::CalendarRam16k as PicoCalendar;
+#[cfg(pico_calendar_ram512)]
+use nineto5_lang::CalendarRam1k as PicoCalendar;
+#[cfg(pico_calendar_ram128)]
+use nineto5_lang::CalendarRam256 as PicoCalendar;
+#[cfg(pico_calendar_ram1k)]
+use nineto5_lang::CalendarRam2k as PicoCalendar;
+#[cfg(pico_calendar_ram2k)]
+use nineto5_lang::CalendarRam4k as PicoCalendar;
+#[cfg(pico_calendar_ram256)]
+use nineto5_lang::CalendarRam512 as PicoCalendar;
+#[cfg(pico_calendar_ram4k)]
+use nineto5_lang::CalendarRam8k as PicoCalendar;
+#[cfg(pico_calendar_rom128)]
+use nineto5_lang::CalendarRom128 as PicoCalendar;
+#[cfg(pico_calendar_rom16k)]
+use nineto5_lang::CalendarRom16k as PicoCalendar;
+#[cfg(pico_calendar_rom1k)]
+use nineto5_lang::CalendarRom1k as PicoCalendar;
+#[cfg(pico_calendar_rom256)]
+use nineto5_lang::CalendarRom256 as PicoCalendar;
+#[cfg(pico_calendar_rom2k)]
+use nineto5_lang::CalendarRom2k as PicoCalendar;
+#[cfg(pico_calendar_rom4k)]
+use nineto5_lang::CalendarRom4k as PicoCalendar;
+#[cfg(pico_calendar_rom512)]
+use nineto5_lang::CalendarRom512 as PicoCalendar;
+#[cfg(pico_calendar_rom8k)]
+use nineto5_lang::CalendarRom8k as PicoCalendar;
 
 const XOSC_CRYSTAL_HZ: u32 = 12_000_000;
 const HEAP_SIZE: usize = 128 * 1024;
 #[cfg(not(feature = "embedded-calendar"))]
 const CALENDAR_FILENAME: &str = "CALENDAR.9T5C";
 #[cfg(not(feature = "embedded-calendar"))]
-const PACKAGE_HEADER_SIZE: usize = 6;
 #[cfg(not(feature = "embedded-calendar"))]
 const PACKAGE_MAGIC: &[u8; 4] = b"9T5C";
 
@@ -116,6 +154,7 @@ where
     file: RawFile,
     length: u32,
     calendar_words: usize,
+    image_start: usize,
 }
 
 #[cfg(not(feature = "embedded-calendar"))]
@@ -131,36 +170,54 @@ where
             file,
             length,
             calendar_words: PicoCalendar::MEMORY_WORDS,
+            image_start: 0,
         };
-        if length < PACKAGE_HEADER_SIZE as u32 {
+        if length < 6 {
             return None;
         }
-        let mut magic = [0; 4];
-        this.read_at(0, &mut magic).ok()?;
-        if &magic != PACKAGE_MAGIC {
+        let mut prefix = [0; 5];
+        this.read_at(0, &mut prefix).ok()?;
+        if &prefix[..4] != PACKAGE_MAGIC {
             return None;
         }
-        let mut header = [0; PACKAGE_HEADER_SIZE];
-        this.read_at(0, &mut header).ok()?;
-        if header[4] != 5 {
-            return None;
-        }
+        let mut legacy = [0; 6];
+        this.read_at(0, &mut legacy).ok()?;
+        let (calendar_type, image_start) = if matches!(prefix[4], 1 | 5) && legacy[5] <= 2 {
+            (legacy[5], 6usize)
+        } else {
+            let version_len = usize::from(prefix[4]);
+            if version_len == 0 {
+                return None;
+            }
+            let calendar_type_offset = 5usize.checked_add(version_len)?;
+            let mut kind = [0; 1];
+            this.read_at(calendar_type_offset as u32, &mut kind).ok()?;
+            (kind[0], calendar_type_offset + 1)
+        };
         // The SD startup path uses the configured Pico calendar layout;
         // smaller profiles have different type/label/arena boundaries.
-        if header[5] != 0 {
+        if calendar_type != 0 {
             return None;
         }
-        let image_end = PACKAGE_HEADER_SIZE.checked_add(this.calendar_words.checked_mul(2)?)?;
-        let package_end = if length as usize == image_end {
-            image_end
+        this.image_start = image_start;
+        let image_end = image_start.checked_add(this.calendar_words.checked_mul(2)?)?;
+        let mut ram_len_bytes = [0; 2];
+        this.read_at(image_end as u32, &mut ram_len_bytes).ok()?;
+        let ram_len = usize::from(u16::from_le_bytes(ram_len_bytes));
+        if ram_len != usize::from(nineto5_core::U14_MAX) + 1 {
+            return None;
+        }
+        let ram_end = image_end.checked_add(2)?.checked_add(ram_len)?;
+        let package_end = if length as usize == ram_end {
+            ram_end
         } else {
             let mut source_len = [0; 4];
-            this.read_at(image_end as u32, &mut source_len).ok()?;
+            this.read_at(ram_end as u32, &mut source_len).ok()?;
             let source_len = u32::from_le_bytes(source_len) as usize;
             if source_len == 0 {
                 return None;
             }
-            image_end.checked_add(4)?.checked_add(source_len)?
+            ram_end.checked_add(4)?.checked_add(source_len)?
         };
         if package_end != length as usize {
             return None;
@@ -218,7 +275,13 @@ where
 
     fn word_location(&self, index: usize) -> WordLocation {
         if index < self.calendar_words {
-            return WordLocation::File((PACKAGE_HEADER_SIZE + index * 2) as u32);
+            return WordLocation::File((self.image_start + index * 2) as u32);
+        }
+        let ram_word = index - self.calendar_words;
+        if ram_word < (usize::from(nineto5_core::U14_MAX) + 1) / 2 {
+            return WordLocation::File(
+                (self.image_start + self.calendar_words * 2 + 2 + ram_word * 2) as u32,
+            );
         }
         WordLocation::Inline(0)
     }
@@ -475,12 +538,44 @@ impl UnknownSyscallHandler for PicoUnknown {
     fn sleep_ms(&self, millis: nineto5_core::U14) {
         cortex_m::asm::delay(u32::from(millis).saturating_mul(125_000));
     }
+}
 
-    fn dispatch_unknown(
+struct PicoSyscallHandler<I: IoService, G: GpioService> {
+    language: SyscallHandler<I, G, PicoTimeService>,
+}
+
+impl<I: IoService, G: GpioService> PicoSyscallHandler<I, G> {
+    fn new(io: I, gpio: G, time: PicoTimeService) -> Self {
+        Self {
+            language: SyscallHandlerBuilder::default()
+                .io_service(io)
+                .gpio_service(gpio)
+                .time_service(time)
+                .build()
+                .expect("Pico syscall handler has all required services"),
+        }
+    }
+
+    fn dispatch<M: Memory>(
+        &self,
+        id: nineto5_core::U14,
+        machine: &mut Machine<M>,
+    ) -> Result<Option<SyscallFlow>, nineto5_lang::MachineError> {
+        if let Some(result) = self.dispatch_extra(id, machine)? {
+            return Ok(Some(result));
+        }
+        self.language.dispatch(id, machine)
+    }
+
+    fn language_handler(&self) -> &SyscallHandler<I, G, PicoTimeService> {
+        &self.language
+    }
+
+    fn dispatch_extra<M: Memory>(
         &self,
         _id: nineto5_core::U14,
-        _context: &mut dyn nineto5_lang::SyscallContext,
-    ) -> Result<Option<nineto5_lang::SyscallFlow>, nineto5_lang::MachineError> {
+        _machine: &mut Machine<M>,
+    ) -> Result<Option<SyscallFlow>, nineto5_lang::MachineError> {
         Ok(None)
     }
 }
@@ -565,16 +660,16 @@ fn main() -> ! {
         clock::Ds3231Clock::new(i2c)
     };
     let io = UartIoService::new(uart);
-    let mut machine = Machine::<PicoCalendar, _, _, _>::new_with_services_gpio(
-        MachineOptions,
-        PicoUnknown {
+    let handler = PicoSyscallHandler::new(
+        io,
+        gpio_service,
+        PicoTimeService {
             timer,
             #[cfg(feature = "rtc-clock")]
             clock,
         },
-        io,
-        gpio_service,
     );
+    let mut machine = Machine::<PicoCalendar>::new_empty(MachineOptions);
 
     #[cfg(feature = "embedded-calendar")]
     {
@@ -631,10 +726,17 @@ fn main() -> ! {
     loop {
         machine.run();
         match machine.status {
+            MachineStatus::DispatchRequired(id) => {
+                let result = handler.dispatch(id, &mut machine);
+                let _ = machine.complete_pending_syscall(id, result);
+            }
+            MachineStatus::TaskRootReturnRequired => {
+                let _ = machine.complete_task_root_return(false);
+            }
             MachineStatus::WaitingForInput => machine.resume(),
             MachineStatus::Running => {}
             MachineStatus::Error(_) => {
-                machine.report_error();
+                machine.report_error(handler.language_handler());
                 loop {
                     cortex_m::asm::wfi();
                 }

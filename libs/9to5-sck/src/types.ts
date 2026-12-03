@@ -8,7 +8,7 @@ export type RecordType = { name: string; fields: RecordField[]; span: number };
 /** Raw U14 word image stored by `nineto5_lang::Package`. */
 export type Calendar = number[];
 
-export type CalendarType = 'Calendar16k' | 'Calendar8k' | 'Calendar4k' | 'Calendar2k';
+export type CalendarType = 'Calendar32k' | 'Calendar16k' | 'Calendar8k' | 'Calendar4k';
 
 export type SourceMapInstruction = { raw: string; line_no: number; source_day: number };
 export type SourceMapSlot = { instruction: number; source: SourceMapInstruction };
@@ -59,7 +59,7 @@ export type CalendarPackage = {
   source_map: SourceMap;
 };
 
-export type VmStatus = 'running' | 'paused' | 'waiting-for-input' | 'halted' | 'error';
+export type VmStatus = 'running' | 'dispatch-required' | 'task-root-return-required' | 'paused' | 'waiting-for-input' | 'halted' | 'error';
 export type SnapshotLabelTarget = {
   index: number;
   name: string;

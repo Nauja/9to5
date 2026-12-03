@@ -690,8 +690,8 @@ where
             array_list,
             array_repeat,
             header_value_byte_parser_with_suffix(allow_suffix),
-            bare_type_value,
             value_parser().map(HeaderValue::Expression),
+            bare_type_value,
         ))
     })
 }
@@ -796,7 +796,7 @@ where
         .then_ignore(ws_opt())
         .then_ignore(just(b')'))
         .map(ValueExpr::TypeOf);
-    let spanof_value = keyword("spanof")
+    let span_value = keyword("span")
         .ignore_then(ws_opt())
         .ignore_then(just(b'('))
         .ignore_then(ws_opt())
@@ -804,7 +804,7 @@ where
         .then_ignore(ws_opt())
         .then_ignore(just(b')'))
         .map(ValueExpr::SpanOf);
-    let lengthof_value = keyword("lengthof")
+    let length_value = keyword("length")
         .ignore_then(ws_opt())
         .ignore_then(just(b'('))
         .ignore_then(ws_opt())
@@ -816,8 +816,8 @@ where
         address_length,
         label_reference,
         typeof_value,
-        spanof_value,
-        lengthof_value,
+        span_value,
+        length_value,
         byte_lit_parser(),
     ))
     .labelled("value")

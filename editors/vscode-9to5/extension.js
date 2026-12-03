@@ -3,7 +3,6 @@ const path = require('path');
 const fs = require('fs');
 const https = require('https');
 const { spawn } = require('child_process');
-const { LanguageClient } = require('vscode-languageclient/node');
 
 function quote(value) {
   if (process.platform === 'win32') {
@@ -194,7 +193,8 @@ async function formatSource(context, executable, source, sourceName) {
   }
 }
 
-function activate(context) {
+async function startLanguageServer(context) {
+  const { LanguageClient } = require('vscode-languageclient/node');
   const serverOptions = async () => ({
     command: await analyzerPath(context),
     args: [],
@@ -207,8 +207,10 @@ function activate(context) {
     { documentSelector: [{ scheme: 'file', language: '9to5' }] },
   );
   context.subscriptions.push(languageClient);
-  languageClient.start().catch(reportInstallError);
+  await languageClient.start();
+}
 
+function activate(context) {
   const run = vscode.commands.registerCommand('9to5.runSchedule', async () => {
     try {
       const file = await currentCalendar(['.9t5', '.b', '.bf', '.ook', '.9t5c', '.png'], 'Run Schedule');
@@ -410,7 +412,7 @@ function activate(context) {
       return;
     }
     try {
-      const binary = path.join(context.globalStorageUri.fsPath, 'bin', cliAsset());
+      const binary = path.join(context.globalStorageUri.fsPath, 'bin', binaryAsset('cli'));
       await fs.promises.rm(binary, { force: true });
       await cliPath(context);
       vscode.window.showInformationMessage('The 9to5 CLI is up to date.');
@@ -420,6 +422,7 @@ function activate(context) {
   });
 
   context.subscriptions.push(run, pack, packPng, convertBfTo9to5, info, infoFull, unpack, format, updateCli);
+  startLanguageServer(context).catch(reportInstallError);
 }
 
 function deactivate() {}

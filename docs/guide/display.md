@@ -13,14 +13,21 @@ The memory backend owns the calendar image; the machine reads and writes it
 through the `Memory` interface. A host can use one of the fixed-size calendar
 types or provide another backend with the same interface. The runtime advances
 one instruction at a time or runs until it reaches a waiting, paused, halted,
-or error state.
+error, or `DispatchRequired(id)` state. The host owns the `SyscallHandler` and
+dispatches the request with `handler.dispatch(id, &mut machine)`, then passes
+the ID and result to `machine.complete_pending_syscall(id, result)`. It can leave the
+request pending while waiting for a device or other asynchronous operation.
+Task-root returns use the same host boundary through
+`MachineStatus::TaskRootReturnRequired`.
 
 Built-in syscalls use `IoService` for typed printing, input, flushing, and
-stack traces. A host can implement `UnknownSyscallHandler` to define additional
-syscall IDs, and can provide `GpioService` for the GPIO instructions. For a
-custom display or other device API, the host defines the syscall numbers and
-stack argument layout, then implements those operations in its handler. The
-graphics buffer, presentation timing, and input polling belong to that host.
+stack traces. A host that adds syscall IDs can wrap the language
+`SyscallHandler`: try the host's IDs first, then delegate unrecognized IDs to
+the language handler. The host can provide `GpioService` for the GPIO
+instructions and `TimeService` for clock and delay behavior. For a custom
+display or other device API, the host defines the syscall numbers and stack
+argument layout, then implements those operations in its handler. The graphics
+buffer, presentation timing, and input polling belong to that host.
 
 ## Desktop PC
 
@@ -51,9 +58,11 @@ calendar, and runs the machine directly.
 
 The firmware can load a `.9t5c` package from an SD card at startup, or embed a
 `.9t5` source schedule or `.9t5c` package into flash at build time. The
-embedded build selects a fixed runtime calendar size from the package, copies
-the image into SRAM at startup, and executes there. Use `2k`, `4k`, `8k`, or
-`16k` in the schedule header to choose the available calendar size. See
+embedded build selects a fixed runtime calendar profile from the package,
+copies its ROM image and dedicated RAM into SRAM at startup, and executes
+there. The `4k`, `8k`, `16k`, and `32k` profiles
+give the profile name as total storage. Base profiles allocate 80% to ROM,
+and `ram` profiles split it evenly. See
 [Run on the Pico](run-on-the-pico.md) for build, flash, and serial-monitor
 instructions.
 

@@ -1,19 +1,19 @@
 # Addresses and labels
 
-Instructions read and write calendar addresses. Most data instructions use the
-data pointer as their destination and accept an optional value or source address.
-`on <address>` changes the data pointer itself.
+Code instructions use U14 calendar-word addresses. Data instructions use U14
+byte offsets into the zero-based RAM view; `on <address>` changes the data
+pointer to a typed value's payload.
 
 ## Address forms
 
 | Form | Example | Meaning |
 | --- | --- | --- |
-| Label | `Message`, `Math.Result` | A compiler-registered data or code address in the current or named schedule. |
+| Label | `Message`, `Math.Result` | A compiler-registered data or code address. Its type determines whether it is a RAM byte offset or a calendar-word address. |
 | Indexed label | `Message[2]`, `Message[Index]` | A numeric or label value scaled by the array element's span. |
 | Record path | `World.cells[Offset].color` | Follow record fields and array indices. |
 | Type override | `World.value as u14`, `(World.value as Point).x` | Interpret the reached address using another type, optionally continuing through that type. |
-| Pointer path | `Pointer->field`, `Pointer->` | Read the typed 14-bit day address stored at the pointer, then continue at that target. |
-| Day reference | `&Label`, `&World.point.x` | Produce the 14-bit day number reached by the complete address path. |
+| Pointer path | `Pointer->field`, `Pointer->` | Read the typed 14-bit RAM byte address stored at the pointer, then continue at that target. |
+| Address reference | `&Label`, `&World.point.x` | Produce a U14 address for the resolved path: RAM byte offset for values, calendar-word address for code labels. |
 
 Here, the `Index` label selects an element of `Values`; `on` moves the data
 pointer to that element, and `book` writes through the resulting address:
@@ -42,15 +42,14 @@ second record view, printing `300` and `2`.
 
 <!-- example: docs/addresses/type-override.9t5 -->
 
-`&` is a value form that returns the `u14` day number reached by an address
-path. The path can include record fields, dynamic index labels, and pointer
-dereferences; it is resolved before the day number is returned.
-Thus `book &Label.x` stores the day of field `x`, and `book &Pointer->x` stores
-the day reached after following `Pointer`. The marker is allowed only at the
-start of a path.
+`&` is a value form that returns the U14 address reached by an address path.
+For value labels and their fields, this is a RAM byte offset; for code labels,
+it is a calendar-word address. Record fields, dynamic indices, and pointer
+dereferences are resolved before returning the address. The marker is allowed
+only at the start of a path.
 
 A label declared with a pointer type, such as `u7* Cursor`, occupies two
-calendar cells and stores a 14-bit address. Pointer types retain their target
+payload bytes and stores a 14-bit RAM byte address. Pointer types retain their target
 kind (`char*`, `Point*`, and so on), so a dereference recovers the correct width
 and record layout. `->` follows that pointer; ordinary `.` continues through a
 record value. For example, `Root.node->position.x` follows a pointer in the

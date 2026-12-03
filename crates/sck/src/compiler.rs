@@ -438,7 +438,7 @@ impl Default for DraftDay {
 /// [`Self::packer`]. Finished calendars drop the session via
 /// [`Self::into_package`].
 ///
-/// The name→index maps live only on this session; the emitted [`Calendar16k`]
+/// The name→index maps live only on this session; the emitted [`Calendar32k`]
 /// addresses schedules and labels by dense index.
 pub struct Compiler {
     pub schedules: Vec<Schedule>,
@@ -488,7 +488,7 @@ pub struct Compiler {
     /// Source syscall name to numeric dispatch ID mapping used during lowering.
     pub syscall_mapping: Option<SyscallMapping>,
     /// Provisional next free schedule day; final positions are assigned when
-    /// the accumulated drafts are converted into a [`Calendar16k`].
+    /// the accumulated drafts are converted into a [`Calendar32k`].
     pub layout_cursor: i32,
     /// Next address while allocating value labels in RAM.
     pub data_cursor: i32,
@@ -660,24 +660,40 @@ impl Compiler {
                 span: record.span,
             });
         }
-        // Assemble the selected profile directly. The fixed Calendar16k type
-        // has different table boundaries from Calendar4k, so using it as an
+        // Assemble the selected profile directly. The fixed Calendar32k type
+        // has different table boundaries from Calendar8k, so using it as an
         // intermediate silently shifts the smaller profile's arena.
         let calendar_type = self.calendar_type;
-        let type_capacity = calendar_type.type_capacity();
-        let label_capacity = calendar_type.label_capacity();
-        let arena_start = calendar_type.arena_start();
-        let arena_capacity = calendar_type.arena_capacity();
-        let memory_words = calendar_type.memory_words();
+        let label_count = compiled_labels.len();
+        let dynamic = calendar_type == CalendarType::Vec;
+        let type_capacity = if dynamic {
+            self.types.len()
+        } else {
+            calendar_type.type_capacity()
+        };
+        let label_capacity = if dynamic {
+            label_count
+        } else {
+            calendar_type.label_capacity()
+        };
+        let arena_start = 2 * type_capacity + 2 * label_capacity;
+        let memory_words = if dynamic {
+            usize::from(U14_MAX) + 1
+        } else {
+            calendar_type.memory_words()
+        };
+        let arena_capacity = if dynamic {
+            memory_words.saturating_sub(arena_start)
+        } else {
+            calendar_type.arena_capacity()
+        };
         let mut type_table = vec![CalendarValueType::Label; type_capacity];
         type_table[..self.types.len()].copy_from_slice(&self.types);
         let mut type_spans = vec![0; type_capacity];
         type_spans[..self.type_spans.len()].copy_from_slice(&self.type_spans);
         let mut labels = vec![0; label_capacity];
-        let mut metadata = CalendarMetadata {
-            start_address: 0,
-            rom_end: arena_start as U14,
-        };
+        let mut label_kinds = vec![0; label_capacity];
+        let mut metadata = CalendarMetadata { start_address: 0 };
         let mut source_map = SourceMap {
             entry: self.entry,
             schedules: self.schedules,
@@ -691,7 +707,6 @@ impl Compiler {
                 .collect::<anyhow::Result<Vec<_>>>()?,
         );
         source_map.record_types = compiled_records;
-        let label_count = compiled_labels.len();
         anyhow::ensure!(
             label_count <= label_capacity,
             "calendar has more than {} labels",
@@ -805,8 +820,11 @@ impl Compiler {
             }
             let span = CalendarValueType::span_at(ArenaIndex::from(label.kind), &type_spans)
                 .context("label has an invalid data type")?;
-            data_end =
-                data_end.max(usize::from(label.day).saturating_add(usize::from(span.max(1))));
+            data_end = data_end.max(
+                usize::from(label.day)
+                    .saturating_add(1)
+                    .saturating_add(usize::from(span)),
+            );
         }
         for (&day, _) in &all_days {
             if (0..memory_words as i32).contains(&day) {
@@ -814,30 +832,39 @@ impl Compiler {
             }
         }
         anyhow::ensure!(
-            data_end <= memory_words,
-            "compiled data section exceeds the U14 day address space"
+            data_end <= usize::from(U14_MAX) + 1,
+            "compiled data section exceeds the U14 RAM byte address space"
         );
-        let ram_words_len = data_end.saturating_sub(program_days);
+        anyhow::ensure!(
+            data_end.saturating_sub(program_days) <= usize::from(U14_MAX) + 1,
+            "compiled RAM exceeds the U14 byte address space"
+        );
+        let ram_bytes_len = data_end.saturating_sub(program_days);
         let opcode_end = opcode_words.len();
         let program_map_start = opcode_end;
         let ram_data_start = program_map_start
             .checked_add(program_days)
             .context("program map end overflow")?;
-        let arena_end = ram_data_start
-            .checked_add(ram_words_len)
-            .context("RAM data end overflow")?;
+        let arena_end = ram_data_start;
         anyhow::ensure!(
             arena_end <= arena_capacity,
-            "compiled opcodes, ROM, and RAM exceed the selected calendar arena"
+            "compiled opcodes and ROM exceed the calendar arena"
+        );
+        anyhow::ensure!(
+            ram_bytes_len.saturating_add(3)
+                <= if dynamic {
+                    usize::from(U14_MAX) + 1
+                } else {
+                    calendar_type.ram_capacity()
+                },
+            "compiled data leaves no space for the runtime stack in the selected RAM profile"
         );
         anyhow::ensure!(
             arena_start + arena_end <= memory_words,
             "compiled image does not fit calendar type {} ({} U14 words)",
             self.calendar_type.name(),
-            self.calendar_type.memory_words()
+            memory_words
         );
-        metadata.rom_end =
-            U14::try_from(arena_start + ram_data_start).context("ROM end does not fit in U14")?;
         source_map.opcode_end =
             U14::try_from(opcode_end).context("opcode end does not fit in U14")?;
         source_map.arena_size =
@@ -852,10 +879,15 @@ impl Compiler {
                     .unwrap_or(empty_pc)
             })
             .collect::<Vec<_>>();
-        let mut ram_words = vec![0u16; ram_words_len];
-        let physical_data_address = |logical_day: usize| -> Option<usize> {
+        let ram_capacity = if dynamic {
+            usize::from(U14_MAX) + 1
+        } else {
+            ram_bytes_len
+        };
+        let mut ram = vec![0u8; ram_capacity];
+        let ram_byte_address = |logical_day: usize| -> Option<usize> {
             if (program_days..data_end).contains(&logical_day) {
-                ram_data_start.checked_add(logical_day - program_days)
+                Some(logical_day - program_days)
             } else {
                 None
             }
@@ -870,31 +902,23 @@ impl Compiler {
                     .event_bytes
                     .insert(logical_day as U14, draft.byte & nineto5_core::U7_MAX);
             }
-            let Some(physical_day) = physical_data_address(logical_day) else {
+            let Some(byte_address) = ram_byte_address(logical_day) else {
                 continue;
             };
-            let word = U14::from(draft.byte & nineto5_core::U7_MAX);
-            ram_words[physical_day - ram_data_start] = word;
+            ram[byte_address] = draft.byte & nineto5_core::U7_MAX;
             if let Some(source_day) = draft.source_day {
-                let compiled_day = U14::try_from(arena_start + physical_day)
-                    .context("compiled data day does not fit in U14")?;
-                source_map
-                    .compiled_to_source_day
-                    .insert(compiled_day, source_day);
+                source_map.compiled_to_source_day.insert(
+                    U14::try_from(byte_address).context("RAM byte address does not fit in U14")?,
+                    source_day,
+                );
             }
         }
-        for label in &path_labels {
-            if type_table[usize::from(label.kind)] == CalendarValueType::Label {
-                continue;
-            }
-            let logical_day = usize::from(label.day);
-            let day = physical_data_address(logical_day)
-                .context("label address falls outside RAM allocation")?;
-            let word = &mut ram_words[day - ram_data_start];
-            *word = (U14::from(label.kind) << 7) | (*word & U14::from(nineto5_core::U7_MAX));
-        }
-
-        for (destination, label) in labels.iter_mut().zip(path_labels.iter()) {
+        for ((destination, kind_destination), label) in labels
+            .iter_mut()
+            .zip(label_kinds.iter_mut())
+            .zip(path_labels.iter())
+        {
+            *kind_destination = U14::from(label.kind);
             let day = if type_table[usize::from(label.kind)] == CalendarValueType::Label {
                 let logical_day = usize::from(label.day);
                 let pc = code_day_to_pc
@@ -907,27 +931,41 @@ impl Compiler {
                     .checked_add(usize::from(pc))
                     .context("instruction label address overflow")?
             } else {
-                physical_data_address(usize::from(label.day))
+                ram_byte_address(usize::from(label.day))
                     .context("label address falls outside RAM allocation")?
-                    .checked_add(arena_start)
-                    .context("label address overflow")?
             };
-            anyhow::ensure!(
-                day < arena_start + arena_capacity,
-                "label address exceeds calendar image"
-            );
+            if type_table[usize::from(label.kind)] == CalendarValueType::Label {
+                anyhow::ensure!(
+                    day < arena_start + arena_capacity,
+                    "code label address exceeds calendar arena"
+                );
+            } else {
+                anyhow::ensure!(day < ram.len(), "value label address exceeds RAM");
+            }
             *destination = U14::try_from(day).context("label address does not fit in U14")?;
         }
         let mut arena_words = opcode_words;
         arena_words.append(&mut program_map);
-        arena_words.append(&mut ram_words);
-        let mut image = vec![0; memory_words];
+        let metadata_start = if dynamic {
+            arena_start + arena_end
+        } else {
+            calendar_type.metadata_start()
+        };
+        let image_words = if dynamic {
+            metadata_start + CalendarMetadata::WORD_COUNT
+        } else {
+            memory_words
+        };
+        let mut image = vec![0; image_words];
         for (index, kind) in type_table.iter().enumerate() {
-            image[2 + index] = kind.to_word();
+            image[index] = kind.to_word();
         }
-        image[2 + type_capacity..2 + type_capacity * 2].copy_from_slice(&type_spans);
-        image[2 + type_capacity * 2..2 + type_capacity * 2 + label_capacity]
-            .copy_from_slice(&labels);
+        let type_spans_start = type_capacity;
+        image[type_spans_start..type_spans_start + type_capacity].copy_from_slice(&type_spans);
+        let labels_start = 2 * type_capacity;
+        image[labels_start..labels_start + label_capacity].copy_from_slice(&labels);
+        let label_kinds_start = labels_start + label_capacity;
+        image[label_kinds_start..label_kinds_start + label_capacity].copy_from_slice(&label_kinds);
         image[arena_start..arena_start + arena_words.len()].copy_from_slice(&arena_words);
         let entry_name = self
             .schedule_names
@@ -968,9 +1006,19 @@ impl Compiler {
             })
             .unwrap_or(empty_pc);
         metadata.start_address = explicit_main.unwrap_or(first_instruction);
-        image[0] = metadata.start_address;
-        image[1] = metadata.rom_end;
-        Ok(Package::new(calendar_type, image, source_map))
+        image[metadata_start] = metadata.start_address;
+        if dynamic {
+            Ok(Package::new_vec_with_ram(
+                type_capacity,
+                label_capacity,
+                arena_end,
+                image,
+                ram,
+                source_map,
+            ))
+        } else {
+            Ok(Package::new_with_ram(calendar_type, image, ram, source_map))
+        }
     }
 
     fn intern_calendar_types(&mut self) -> anyhow::Result<()> {

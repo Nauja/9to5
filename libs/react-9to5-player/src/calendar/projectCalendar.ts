@@ -12,7 +12,7 @@ export type ProjectedCalendar = {
 };
 
 function typeCapacity(calendar: CalendarPackage): number {
-  return calendar.calendar_type === 'Calendar2k' ? 64 : 128;
+  return calendar.calendar_type === 'Calendar4k' ? 64 : 128;
 }
 
 function labelTargets(calendar: CalendarPackage) {

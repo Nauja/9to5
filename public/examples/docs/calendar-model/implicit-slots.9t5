@@ -1,6 +1,6 @@
 name: ImplicitSlots
 blurb: Continue untimed instructions onto the next workday
-calendar: 8k
+memory: 16k
 ---
 Mon 30 Nov 2026 Main:
   on Ready

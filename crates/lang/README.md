@@ -6,38 +6,38 @@ in [`nineto5-sck`](../sck/README.md).
 
 ## Calendar memory
 
-The machine reads a U14-word memory image through the `Memory` trait. A
-calendar starts with entry and ROM-boundary metadata, followed by type
-descriptors, type spans, label addresses, and the arena. The arena contains
-bytecode, the program map, and writable data. `rom_end` marks the boundary
-between read-only program data and writable memory. Data bytes use the low
-seven bits of their U14 words; typed data also uses the upper seven bits to
-store a type index, resolved through the type table.
+The machine reads a U14-word ROM image and a separate byte-addressed RAM
+through the `Memory` trait. The ROM image contains type descriptors, type
+spans, label addresses, an arena for bytecode and the program map, and metadata
+after the arena. Typed values and the stack live in dedicated RAM; their
+addresses are independent of ROM word addresses.
 
 Choose a fixed calendar profile to match the available memory:
 
-| Profile | Total U14 words | Type slots | Label slots |
-| --- | ---: | ---: | ---: |
-| `Calendar2k` | 2,048 | 64 | 256 |
-| `Calendar4k` | 4,096 | 128 | 512 |
-| `Calendar8k` | 8,192 | 128 | 1,024 |
-| `Calendar16k` | 16,384 | 128 | 1,024 |
+Profile names give total ROM-plus-RAM capacity. Base profiles allocate 80% to ROM and 20% to RAM, `Ram` profiles split memory evenly. Every fixed profile supports at least one custom type and two labels. See the [memory model guide](../../docs/guide/memory-model.md) for per-profile capacities.
+
+`CalendarVec` uses dynamically sized ROM and RAM sections. Its type table is
+limited to 128 entries by the U7 type index; label indexes and ROM/RAM
+addresses are bounded by U14.
 
 ```rust
-use nineto5_lang::{Calendar, Calendar4k};
+use nineto5_lang::{Calendar, Calendar8k};
 
-let calendar = Calendar4k::new();
-assert_eq!(calendar.as_u14_words().len(), Calendar4k::MEMORY_WORDS);
+let calendar = Calendar8k::new();
+assert_eq!(calendar.as_u14_words().len(), Calendar8k::MEMORY_WORDS);
 ```
 
 ## Runtime and host integration
 
-`Machine` executes a compiled memory image and delegates I/O, GPIO, and
-unrecognized syscall IDs to host services. The crate includes default/null
-services, optional standard I/O and UART adapters, and an RP2040 HAL GPIO
-adapter behind the corresponding features. A `Package` carries the selected
-calendar image together with source-map metadata for tools that need source
-locations.
+`Machine` executes a compiled memory image and reports `DispatchRequired(id)`
+when it reaches a syscall. The host owns a `SyscallHandler`, dispatches the ID
+with mutable access to the machine, then returns the result to
+`complete_pending_syscall`. This leaves the host free to wait for asynchronous
+work before dispatching. The crate includes standard and null time services,
+default I/O, and UART
+adapters, plus an RP2040 HAL GPIO adapter behind the
+corresponding features. A `Package` carries the selected calendar image
+together with source-map metadata for tools that need source locations.
 
 The runtime is `no_std` capable. Enable `alloc` for the machine and calendar
 types; enable `std` for standard-library host services. The `source-map`,

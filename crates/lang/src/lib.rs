@@ -53,8 +53,12 @@ pub use bytecode::{
 };
 #[cfg(feature = "alloc")]
 pub use calendar::{
-    Calendar, Calendar16k, Calendar2k, Calendar4k, Calendar8k, CalendarMetadata, CalendarN,
-    CalendarTypeIndex, CalendarValueType, Label,
+    Calendar, Calendar128, Calendar16k, Calendar1k, Calendar256, Calendar2k, Calendar32k,
+    Calendar4k, Calendar512, Calendar64, Calendar8k, CalendarFixedRam, CalendarFixedRom,
+    CalendarMetadata, CalendarRam, CalendarRam128, CalendarRam16k, CalendarRam1k, CalendarRam256,
+    CalendarRam2k, CalendarRam4k, CalendarRam512, CalendarRam8k, CalendarRom, CalendarRom128,
+    CalendarRom16k, CalendarRom1k, CalendarRom256, CalendarRom2k, CalendarRom4k, CalendarRom512,
+    CalendarRom8k, CalendarRomRam, CalendarTypeIndex, CalendarValueType, CalendarVec, Label,
 };
 #[cfg(feature = "alloc")]
 pub use memory::{Memory, MemoryError};
@@ -74,8 +78,7 @@ pub use spi::{SdBlockDevice, SdMemory, SpiMemory, SpiZeroMemory, SD_BLOCK_SIZE};
 #[cfg(feature = "alloc")]
 pub use machine::{
     BranchCond, CombineOp, ExecutionContextState, Machine, MachineError, MachineOptions,
-    MachineStatus, NoUnknownSyscalls, ReturnFrame, SyscallContext, SyscallFlow,
-    RETURN_STACK_CAPACITY,
+    MachineStatus, ReturnFrame, SyscallFlow, RETURN_STACK_CAPACITY,
 };
 #[cfg(all(feature = "alloc", feature = "gpio"))]
 pub use syscall::HalGpioService;
@@ -86,14 +89,7 @@ pub use syscall::UartIoService;
 #[cfg(feature = "alloc")]
 pub use syscall::{DefaultIoService, IoReadError, IoService, NullIoService};
 #[cfg(feature = "alloc")]
-pub use syscall::{GpioService, NullGpioService, Syscall, SyscallHandler, UnknownSyscallHandler};
-
-/// Read a day's event byte from the shared calendar byte array.
-#[cfg(feature = "alloc")]
-pub fn byte_of_day(memory: &impl Memory, day: i32) -> u8 {
-    if !(0..=i32::from(U14_MAX)).contains(&day) {
-        return 0;
-    }
-
-    memory.read_low_byte(day as U14).unwrap_or(0)
-}
+pub use syscall::{
+    DefaultTimeService, GpioService, NullGpioService, NullTimeService, StdTimeService, Syscall,
+    SyscallHandler, SyscallHandlerBuilder, TimeService,
+};

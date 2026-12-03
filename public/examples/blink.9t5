@@ -1,6 +1,6 @@
 name: Blink
 blurb: Blink the Raspberry Pi Pico LED with GPIO
-calendar: 2k
+memory: "256"
 ---
 Mon 30 Nov 2026 Loop:
   on State

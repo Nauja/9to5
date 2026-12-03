@@ -1,7 +1,7 @@
 //! Memory backend for an SPI RAM device using the common `0x03` read and
 //! `0x02` write commands and a 16-bit byte address.
 
-use crate::calendar::{Calendar16k, CalendarValueType, Label};
+use crate::calendar::{Calendar32k, CalendarValueType, Label};
 use crate::memory::{Memory, MemoryError};
 use alloc::vec;
 use alloc::vec::Vec;
@@ -11,7 +11,6 @@ use embedded_hal::spi::{Operation, SpiDevice};
 use nineto5_core::{U14, U14_MAX, U7, U7_MAX};
 
 const READ_COMMAND: u8 = 0x03;
-const WRITE_COMMAND: u8 = 0x02;
 const WORD_BYTES: usize = 2;
 
 /// `Memory` backed by an SPI RAM chip with the standard read/write command
@@ -23,16 +22,17 @@ const WORD_BYTES: usize = 2;
 /// `&self` while `SpiDevice` transactions are mutable.
 pub struct SpiMemory<
     SPI,
-    const TYPE_CAPACITY: usize = { Calendar16k::TYPE_CAPACITY },
-    const LABEL_CAPACITY: usize = { Calendar16k::LABEL_CAPACITY },
-    const ARENA_CAPACITY: usize = { Calendar16k::ARENA_CAPACITY },
+    const TYPE_CAPACITY: usize = { Calendar32k::TYPE_CAPACITY },
+    const LABEL_CAPACITY: usize = { Calendar32k::LABEL_CAPACITY },
+    const ARENA_CAPACITY: usize = { Calendar32k::ARENA_CAPACITY },
 > {
     spi: RefCell<SPI>,
     start_address: U14,
-    rom_end: U14,
     types: [CalendarValueType; TYPE_CAPACITY],
     type_spans: [U14; TYPE_CAPACITY],
     labels: [U14; LABEL_CAPACITY],
+    label_kinds: [U14; LABEL_CAPACITY],
+    ram: Vec<U7>,
 }
 
 /// SPI-backed [`Memory`] implementation that keeps no calendar tables in RAM.
@@ -43,11 +43,12 @@ pub struct SpiMemory<
 /// as [`SpiMemory`].
 pub struct SpiZeroMemory<
     SPI,
-    const TYPE_CAPACITY: usize = { Calendar16k::TYPE_CAPACITY },
-    const LABEL_CAPACITY: usize = { Calendar16k::LABEL_CAPACITY },
-    const ARENA_CAPACITY: usize = { Calendar16k::ARENA_CAPACITY },
+    const TYPE_CAPACITY: usize = { Calendar32k::TYPE_CAPACITY },
+    const LABEL_CAPACITY: usize = { Calendar32k::LABEL_CAPACITY },
+    const ARENA_CAPACITY: usize = { Calendar32k::ARENA_CAPACITY },
 > {
     spi: RefCell<SPI>,
+    ram: Vec<U7>,
     capacities: PhantomData<
         fn() -> (
             [(); TYPE_CAPACITY],
@@ -62,16 +63,19 @@ impl<SPI, const TYPE_CAPACITY: usize, const LABEL_CAPACITY: usize, const ARENA_C
 where
     SPI: SpiDevice<u8>,
 {
-    const TYPES_START: usize = 2;
-    const TYPE_SPANS_START: usize = 2 + TYPE_CAPACITY;
-    const LABELS_START: usize = 2 + 2 * TYPE_CAPACITY;
-    const ARENA_START: usize = 2 + 2 * TYPE_CAPACITY + LABEL_CAPACITY;
+    const TYPES_START: usize = 0;
+    const TYPE_SPANS_START: usize = TYPE_CAPACITY;
+    const LABELS_START: usize = 2 * TYPE_CAPACITY;
+    const LABEL_KINDS_START: usize = Self::LABELS_START + LABEL_CAPACITY;
+    const ARENA_START: usize = 2 * TYPE_CAPACITY + 2 * LABEL_CAPACITY;
+    const METADATA_START: usize = Self::ARENA_START + ARENA_CAPACITY;
 
     /// Create a runtime view over an already populated SPI calendar image.
     /// This does not read or cache any part of the image.
     pub fn new(spi: SPI) -> Self {
         Self {
             spi: RefCell::new(spi),
+            ram: vec![0; usize::from(U14_MAX) + 1],
             capacities: PhantomData,
         }
     }
@@ -100,28 +104,12 @@ where
             .map_err(|_| MemoryError::Unavailable)
     }
 
-    fn write_bytes(&mut self, address: u16, bytes: &[u8]) -> Result<(), MemoryError> {
-        let header = [WRITE_COMMAND, (address >> 8) as u8, address as u8];
-        self.spi
-            .get_mut()
-            .transaction(&mut [Operation::Write(&header), Operation::Write(bytes)])
-            .map_err(|_| MemoryError::Unavailable)
-    }
-
     fn read_image_word(&self, index: usize) -> Result<U14, MemoryError> {
         let index = U14::try_from(index).map_err(|_| MemoryError::OutOfRange)?;
         let address = Self::byte_address(index)?;
         let mut bytes = [0; WORD_BYTES];
         self.read_bytes(address, &mut bytes)?;
         Ok(U14::from(u16::from_le_bytes(bytes)) & U14_MAX)
-    }
-
-    fn write_word_at(&mut self, index: U14, value: U14) -> Result<(), MemoryError> {
-        if !(Self::ARENA_START..Self::arena_end()).contains(&usize::from(index)) {
-            return Err(MemoryError::OutOfRange);
-        }
-        let address = Self::byte_address(index)?;
-        self.write_bytes(address, &(value & U14_MAX).to_le_bytes())
     }
 }
 
@@ -130,18 +118,50 @@ impl<SPI, const TYPE_CAPACITY: usize, const LABEL_CAPACITY: usize, const ARENA_C
 where
     SPI: SpiDevice<u8>,
 {
-    fn size(&self) -> usize {
-        Self::arena_end()
+    fn read_ram_byte(&self, address: U14) -> Result<U7, MemoryError> {
+        self.ram
+            .get(usize::from(address))
+            .copied()
+            .ok_or(MemoryError::OutOfRange)
     }
-
+    fn write_ram_byte(&mut self, address: U14, value: U7) -> Result<(), MemoryError> {
+        *self
+            .ram
+            .get_mut(usize::from(address))
+            .ok_or(MemoryError::OutOfRange)? = value & U7_MAX;
+        Ok(())
+    }
+    fn read_ram_bytes(&self, start: U14, output: &mut [U7]) -> Result<(), MemoryError> {
+        let start = usize::from(start);
+        let end = start
+            .checked_add(output.len())
+            .ok_or(MemoryError::OutOfRange)?;
+        let source = self.ram.get(start..end).ok_or(MemoryError::OutOfRange)?;
+        output.copy_from_slice(source);
+        Ok(())
+    }
+    fn write_ram_bytes(&mut self, start: U14, values: &[U7]) -> Result<(), MemoryError> {
+        let start = usize::from(start);
+        let end = start
+            .checked_add(values.len())
+            .ok_or(MemoryError::OutOfRange)?;
+        let target = self
+            .ram
+            .get_mut(start..end)
+            .ok_or(MemoryError::OutOfRange)?;
+        for (target, value) in target.iter_mut().zip(values) {
+            *target = value & U7_MAX;
+        }
+        Ok(())
+    }
     fn start_address(&self) -> U14 {
         // The Memory API currently cannot return an error for this accessor.
         // A failed read therefore falls back to address zero.
-        self.read_image_word(0).unwrap_or(0)
+        self.read_image_word(Self::METADATA_START).unwrap_or(0)
     }
 
     fn stack_pointer_start(&self) -> U14 {
-        self.size().saturating_sub(3).min(usize::from(U14_MAX)) as U14
+        self.ram.len().min(usize::from(U14_MAX)) as U14
     }
 
     fn get_type(&self, index: U14) -> Result<CalendarValueType, MemoryError> {
@@ -167,100 +187,22 @@ where
             return Err(MemoryError::OutOfRange);
         }
         let day = self.read_image_word(Self::LABELS_START + index)?;
-        if usize::from(day) >= Self::arena_end() {
+        let kind = self.read_image_word(Self::LABEL_KINDS_START + index)? as u8;
+        if kind == 0 && usize::from(day) >= Self::arena_end() {
             return Err(MemoryError::OutOfRange);
         }
-        let rom_end = self.read_image_word(1)?;
-        let kind = if usize::from(day) < usize::from(rom_end) {
-            0
-        } else {
-            self.read_high_byte(day)?
-        };
+        if kind != 0 && self.read_ram_byte(day)? != kind {
+            return Err(MemoryError::OutOfRange);
+        }
         Ok(Label { day, kind })
     }
 
-    fn read_word(&self, index: U14) -> Result<U14, MemoryError> {
-        if !(Self::ARENA_START..Self::arena_end()).contains(&usize::from(index)) {
+    fn read_rom_word(&self, index: U14) -> Result<U14, MemoryError> {
+        let address = usize::from(index);
+        if !(Self::ARENA_START..Self::arena_end()).contains(&address) {
             return Err(MemoryError::OutOfRange);
         }
         self.read_image_word(usize::from(index))
-    }
-
-    fn write_word(&mut self, index: U14, value: U14) -> Result<(), MemoryError> {
-        self.write_word_at(index, value)
-    }
-
-    fn read_low_byte(&self, index: U14) -> Result<U7, MemoryError> {
-        Ok((self.read_word(index)? & U14::from(U7_MAX)) as U7)
-    }
-
-    fn write_low_byte(&mut self, index: U14, value: U7) -> Result<(), MemoryError> {
-        let old = self.read_word(index)?;
-        self.write_word_at(
-            index,
-            (old & (U14::from(U7_MAX) << 7)) | U14::from(value & U7_MAX),
-        )
-    }
-
-    fn read_high_byte(&self, index: U14) -> Result<U7, MemoryError> {
-        Ok(((self.read_word(index)? >> 7) & U14::from(U7_MAX)) as U7)
-    }
-
-    fn write_high_byte(&mut self, index: U14, value: U7) -> Result<(), MemoryError> {
-        let old = self.read_word(index)?;
-        self.write_word_at(
-            index,
-            (old & U14::from(U7_MAX)) | (U14::from(value & U7_MAX) << 7),
-        )
-    }
-
-    fn read_words(&self, start: U14, output: &mut [U14]) -> Result<(), MemoryError> {
-        let first = usize::from(start);
-        let end = first
-            .checked_add(output.len())
-            .ok_or(MemoryError::OutOfRange)?;
-        if first < Self::ARENA_START || end > Self::arena_end() {
-            return Err(MemoryError::OutOfRange);
-        }
-        let mut bytes = vec![0; output.len() * WORD_BYTES];
-        self.read_bytes(Self::byte_address(start)?, &mut bytes)?;
-        for (word, pair) in output.iter_mut().zip(bytes.chunks_exact(WORD_BYTES)) {
-            *word = U14::from(u16::from_le_bytes([pair[0], pair[1]])) & U14_MAX;
-        }
-        Ok(())
-    }
-
-    fn write_words(&mut self, start: U14, values: &[U14]) -> Result<(), MemoryError> {
-        let first = usize::from(start);
-        let end = first
-            .checked_add(values.len())
-            .ok_or(MemoryError::OutOfRange)?;
-        if first < Self::ARENA_START || end > Self::arena_end() {
-            return Err(MemoryError::OutOfRange);
-        }
-        let mut bytes = Vec::with_capacity(values.len() * WORD_BYTES);
-        for &word in values {
-            bytes.extend_from_slice(&(word & U14_MAX).to_le_bytes());
-        }
-        self.write_bytes(Self::byte_address(start)?, &bytes)
-    }
-
-    fn read_low_bytes(&self, start: U14, output: &mut [U7]) -> Result<(), MemoryError> {
-        let mut words = vec![0; output.len()];
-        self.read_words(start, &mut words)?;
-        for (byte, word) in output.iter_mut().zip(words) {
-            *byte = (word & U14::from(U7_MAX)) as U7;
-        }
-        Ok(())
-    }
-
-    fn write_low_bytes(&mut self, start: U14, values: &[U7]) -> Result<(), MemoryError> {
-        let mut words = vec![0; values.len()];
-        self.read_words(start, &mut words)?;
-        for (word, &byte) in words.iter_mut().zip(values) {
-            *word = (*word & (U14::from(U7_MAX) << 7)) | U14::from(byte & U7_MAX);
-        }
-        self.write_words(start, &words)
     }
 }
 
@@ -269,10 +211,12 @@ impl<SPI, const TYPE_CAPACITY: usize, const LABEL_CAPACITY: usize, const ARENA_C
 where
     SPI: SpiDevice<u8>,
 {
-    const TYPES_START: usize = 2;
-    const TYPE_SPANS_START: usize = 2 + TYPE_CAPACITY;
-    const LABELS_START: usize = 2 + 2 * TYPE_CAPACITY;
-    const ARENA_START: usize = 2 + 2 * TYPE_CAPACITY + LABEL_CAPACITY;
+    const TYPES_START: usize = 0;
+    const TYPE_SPANS_START: usize = TYPE_CAPACITY;
+    const LABELS_START: usize = 2 * TYPE_CAPACITY;
+    const LABEL_KINDS_START: usize = Self::LABELS_START + LABEL_CAPACITY;
+    const ARENA_START: usize = 2 * TYPE_CAPACITY + 2 * LABEL_CAPACITY;
+    const METADATA_START: usize = Self::ARENA_START + ARENA_CAPACITY;
 
     /// Read calendar metadata from an SPI RAM image and prepare a runtime view.
     ///
@@ -283,10 +227,11 @@ where
         let mut memory = Self {
             spi: RefCell::new(spi),
             start_address: 0,
-            rom_end: 0,
             types: [CalendarValueType::Label; TYPE_CAPACITY],
             type_spans: [0; TYPE_CAPACITY],
             labels: [0; LABEL_CAPACITY],
+            label_kinds: [0; LABEL_CAPACITY],
+            ram: vec![0; usize::from(U14_MAX) + 1],
         };
 
         for offset in 0..TYPE_CAPACITY {
@@ -300,9 +245,10 @@ where
         }
         for offset in 0..LABEL_CAPACITY {
             memory.labels[offset] = memory.read_image_word((Self::LABELS_START + offset) as U14)?;
+            memory.label_kinds[offset] =
+                memory.read_image_word((Self::LABEL_KINDS_START + offset) as U14)?;
         }
-        memory.start_address = memory.read_image_word(0)?;
-        memory.rom_end = memory.read_image_word(1)?;
+        memory.start_address = memory.read_image_word(Self::METADATA_START as U14)?;
         Ok(memory)
     }
 
@@ -337,24 +283,6 @@ where
         spi.transaction(&mut [Operation::Write(&header), Operation::Read(bytes)])
             .map_err(|_| MemoryError::Unavailable)
     }
-
-    fn write_bytes(&mut self, address: u16, bytes: &[u8]) -> Result<(), MemoryError> {
-        let header = [WRITE_COMMAND, (address >> 8) as u8, address as u8];
-        self.spi
-            .get_mut()
-            .transaction(&mut [Operation::Write(&header), Operation::Write(bytes)])
-            .map_err(|_| MemoryError::Unavailable)
-    }
-
-    fn write_word_at(&mut self, index: U14, value: U14) -> Result<(), MemoryError> {
-        if !(Self::ARENA_START..Self::arena_end()).contains(&usize::from(index)) {
-            return Err(MemoryError::OutOfRange);
-        }
-        let address =
-            SpiMemory::<SPI, TYPE_CAPACITY, LABEL_CAPACITY, ARENA_CAPACITY>::byte_address(index)?;
-        let bytes = (value & U14_MAX).to_le_bytes();
-        self.write_bytes(address, &bytes)
-    }
 }
 
 impl<SPI, const TYPE_CAPACITY: usize, const LABEL_CAPACITY: usize, const ARENA_CAPACITY: usize>
@@ -362,16 +290,48 @@ impl<SPI, const TYPE_CAPACITY: usize, const LABEL_CAPACITY: usize, const ARENA_C
 where
     SPI: SpiDevice<u8>,
 {
-    fn size(&self) -> usize {
-        Self::arena_end()
+    fn read_ram_byte(&self, address: U14) -> Result<U7, MemoryError> {
+        self.ram
+            .get(usize::from(address))
+            .copied()
+            .ok_or(MemoryError::OutOfRange)
     }
-
+    fn write_ram_byte(&mut self, address: U14, value: U7) -> Result<(), MemoryError> {
+        *self
+            .ram
+            .get_mut(usize::from(address))
+            .ok_or(MemoryError::OutOfRange)? = value & U7_MAX;
+        Ok(())
+    }
+    fn read_ram_bytes(&self, start: U14, output: &mut [U7]) -> Result<(), MemoryError> {
+        let start = usize::from(start);
+        let end = start
+            .checked_add(output.len())
+            .ok_or(MemoryError::OutOfRange)?;
+        let source = self.ram.get(start..end).ok_or(MemoryError::OutOfRange)?;
+        output.copy_from_slice(source);
+        Ok(())
+    }
+    fn write_ram_bytes(&mut self, start: U14, values: &[U7]) -> Result<(), MemoryError> {
+        let start = usize::from(start);
+        let end = start
+            .checked_add(values.len())
+            .ok_or(MemoryError::OutOfRange)?;
+        let target = self
+            .ram
+            .get_mut(start..end)
+            .ok_or(MemoryError::OutOfRange)?;
+        for (target, value) in target.iter_mut().zip(values) {
+            *target = value & U7_MAX;
+        }
+        Ok(())
+    }
     fn start_address(&self) -> U14 {
         self.start_address
     }
 
     fn stack_pointer_start(&self) -> U14 {
-        self.size().saturating_sub(3).min(usize::from(U14_MAX)) as U14
+        self.ram.len().min(usize::from(U14_MAX)) as U14
     }
 
     fn get_type(&self, index: U14) -> Result<CalendarValueType, MemoryError> {
@@ -393,98 +353,21 @@ where
             .labels
             .get(usize::from(index))
             .ok_or(MemoryError::OutOfRange)?;
-        if usize::from(day) >= Self::arena_end() {
+        let kind = self.label_kinds[usize::from(index)] as u8;
+        if kind == 0 && usize::from(day) >= Self::arena_end() {
             return Err(MemoryError::OutOfRange);
         }
-        let kind = if usize::from(day) < usize::from(self.rom_end) {
-            0
-        } else {
-            self.read_high_byte(day)?
-        };
+        if kind != 0 && self.read_ram_byte(day)? != kind {
+            return Err(MemoryError::OutOfRange);
+        }
         Ok(Label { day, kind })
     }
 
-    fn read_word(&self, index: U14) -> Result<U14, MemoryError> {
-        if !(Self::ARENA_START..Self::arena_end()).contains(&usize::from(index)) {
+    fn read_rom_word(&self, index: U14) -> Result<U14, MemoryError> {
+        let address = usize::from(index);
+        if !(Self::ARENA_START..Self::arena_end()).contains(&address) {
             return Err(MemoryError::OutOfRange);
         }
         self.read_image_word(index)
-    }
-
-    fn write_word(&mut self, index: U14, value: U14) -> Result<(), MemoryError> {
-        self.write_word_at(index, value)
-    }
-
-    fn read_low_byte(&self, index: U14) -> Result<U7, MemoryError> {
-        Ok((self.read_word(index)? & U14::from(U7_MAX)) as U7)
-    }
-
-    fn write_low_byte(&mut self, index: U14, value: U7) -> Result<(), MemoryError> {
-        let old = self.read_word(index)?;
-        self.write_word_at(
-            index,
-            (old & (U14::from(U7_MAX) << 7)) | U14::from(value & U7_MAX),
-        )
-    }
-
-    fn read_high_byte(&self, index: U14) -> Result<U7, MemoryError> {
-        Ok(((self.read_word(index)? >> 7) & U14::from(U7_MAX)) as U7)
-    }
-
-    fn write_high_byte(&mut self, index: U14, value: U7) -> Result<(), MemoryError> {
-        let old = self.read_word(index)?;
-        self.write_word_at(
-            index,
-            (old & U14::from(U7_MAX)) | (U14::from(value & U7_MAX) << 7),
-        )
-    }
-
-    fn read_words(&self, start: U14, output: &mut [U14]) -> Result<(), MemoryError> {
-        let first = usize::from(start);
-        let end = first
-            .checked_add(output.len())
-            .ok_or(MemoryError::OutOfRange)?;
-        if first < Self::ARENA_START || end > Self::arena_end() {
-            return Err(MemoryError::OutOfRange);
-        }
-        let mut bytes = vec![0; output.len() * WORD_BYTES];
-        self.read_bytes(Self::byte_address(start)?, &mut bytes)?;
-        for (word, pair) in output.iter_mut().zip(bytes.chunks_exact(WORD_BYTES)) {
-            *word = U14::from(u16::from_le_bytes([pair[0], pair[1]])) & U14_MAX;
-        }
-        Ok(())
-    }
-
-    fn write_words(&mut self, start: U14, values: &[U14]) -> Result<(), MemoryError> {
-        let first = usize::from(start);
-        let end = first
-            .checked_add(values.len())
-            .ok_or(MemoryError::OutOfRange)?;
-        if first < Self::ARENA_START || end > Self::arena_end() {
-            return Err(MemoryError::OutOfRange);
-        }
-        let mut bytes = Vec::with_capacity(values.len() * WORD_BYTES);
-        for &word in values {
-            bytes.extend_from_slice(&(word & U14_MAX).to_le_bytes());
-        }
-        self.write_bytes(Self::byte_address(start)?, &bytes)
-    }
-
-    fn read_low_bytes(&self, start: U14, output: &mut [U7]) -> Result<(), MemoryError> {
-        let mut words = vec![0; output.len()];
-        self.read_words(start, &mut words)?;
-        for (byte, word) in output.iter_mut().zip(words) {
-            *byte = (word & U14::from(U7_MAX)) as U7;
-        }
-        Ok(())
-    }
-
-    fn write_low_bytes(&mut self, start: U14, values: &[U7]) -> Result<(), MemoryError> {
-        let mut words = vec![0; values.len()];
-        self.read_words(start, &mut words)?;
-        for (word, &byte) in words.iter_mut().zip(values) {
-            *word = (*word & (U14::from(U7_MAX) << 7)) | U14::from(byte & U7_MAX);
-        }
-        self.write_words(start, &words)
     }
 }
