@@ -1,6 +1,6 @@
-name: PicoSevenSegmentClock
-blurb: Display UTC hours and minutes on a multiplexed four-digit display
-calendar: 8k
+name: "PicoSevenSegmentClock"
+blurb: "Display UTC hours and minutes on a multiplexed four-digit display"
+"calendar": "8k"
 ---
 # Directly driven, common-cathode display: segments A-G on GP2-GP8,
 # each through its own current-limiting resistor. Digit commons 1-4 use
@@ -16,6 +16,7 @@ calendar: 8k
 record ClockState:
   u7 hour
   u7 minute
+
 record DisplayState:
   u7 digit_pin
   u7 segment_pin
@@ -23,10 +24,12 @@ record DisplayState:
   u7 bit
   bool lit
 
-Mon 30 Nov 2026 Start:
+Mon 30 Nov 2026
+Start:
   # Turn all digit drivers off before setting segment pins.
   on Display.digit_pin
   book 9
+
 ClearDigits:
   shelve Display.digit_pin
   shelve Off
@@ -81,7 +84,6 @@ NextSegment:
   inc Display.segment_pin
   on Display.segment_pin
   handoff NextSegment if < 9
-
   # Enable exactly one digit, then blank it before changing segments.
   on Display.digit_pin
   book Digit

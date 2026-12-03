@@ -64,7 +64,8 @@ pub fn write_9to5_with_home(
 }
 
 /// Compile sources and write a `.9t5c` calendar, or a PNG containing the
-/// calendar embedded when `as_png` is true (`png` feature).
+/// calendar embedded when `as_png` is true (`png` feature). In PNG mode, an
+/// existing `.9t5c` package is rendered directly without recompiling sources.
 #[cfg(feature = "packer")]
 pub fn write_pack(
     input_path: impl AsRef<Path>,
@@ -196,15 +197,27 @@ pub fn write_pack_with_source_options_and_png_month_limit_and_setup(
         {
             use nineto5_png::{calendar_to_png_with_month_limit, embed_calendar_buffer};
 
-            let loader = loader::from_path_with_home(input_path, home)
-                .with_context(|| format!("opening {}", input_path.display()))?;
-            let calendar = compile_packer_with_setup(
-                loader,
-                include_source_map,
-                include_source,
-                syscalls.clone(),
-                setup,
-            )?;
+            let calendar = if input_path
+                .extension()
+                .and_then(|extension| extension.to_str())
+                .is_some_and(|extension| extension.eq_ignore_ascii_case("9t5c"))
+            {
+                let path = input_path.to_str().with_context(|| {
+                    format!("path is not valid UTF-8: {}", input_path.display())
+                })?;
+                crate::unpack_path(path)
+                    .with_context(|| format!("loading {}", input_path.display()))?
+            } else {
+                let loader = loader::from_path_with_home(input_path, home)
+                    .with_context(|| format!("opening {}", input_path.display()))?;
+                compile_packer_with_setup(
+                    loader,
+                    include_source_map,
+                    include_source,
+                    syscalls.clone(),
+                    setup,
+                )?
+            };
             let png_bytes = calendar_to_png_with_month_limit(&calendar, png_single_month)
                 .with_context(|| format!("rendering calendar for {}", input_path.display()))?;
             let embedded = embed_calendar_buffer(&png_bytes, &calendar)

@@ -26,7 +26,7 @@ use crate::{Compiler, SyscallMapping};
 #[cfg(feature = "packer")]
 #[derive(Debug, Args)]
 pub struct PackArgs {
-    /// Path to a `.9t5` schedule, `.b` / `.bf` Brainfuck source, or `.ook` Ook! source to pack.
+    /// Path to source to pack, or a `.9t5c` package when `--png` is used.
     pub schedule: PathBuf,
 
     /// Home directory for schedule lookup (`{home}/schedules`).

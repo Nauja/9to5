@@ -1,0 +1,43 @@
+name: Publish VS Code extension
+
+on:
+  release:
+    types: [published]
+
+permissions:
+  contents: read
+
+jobs:
+  publish:
+    name: Publish to Visual Studio Marketplace
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.release.tag_name }}
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Verify release tag matches extension version
+        working-directory: editors/vscode-9to5
+        env:
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
+        run: |
+          VERSION="$(node -p "require('./package.json').version")"
+          if [[ "${RELEASE_TAG}" != "v${VERSION}" ]]; then
+            echo "Release tag ${RELEASE_TAG} must match extension version v${VERSION}." >&2
+            exit 1
+          fi
+
+      - name: Publish extension
+        working-directory: editors/vscode-9to5
+        env:
+          VSCE_PAT: ${{ secrets.VSCE_PAT }}
+        run: |
+          if [[ -z "${VSCE_PAT}" ]]; then
+            echo "Set the VSCE_PAT repository secret to publish the extension." >&2
+            exit 1
+          fi
+          npx --yes @vscode/vsce publish

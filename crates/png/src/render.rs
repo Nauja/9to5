@@ -878,5 +878,12 @@ mod tests {
         let png = calendar_to_png(&package).unwrap();
         assert!(png.len() > 100);
         assert_eq!(&png[..8], b"\x89PNG\r\n\x1a\n");
+
+        // The metadata chunk added by the packer must not make the rendered
+        // image unreadable to ordinary PNG viewers.
+        let embedded = crate::embed_calendar_buffer(&png, &package).unwrap();
+        let decoded = image::load_from_memory(&embedded).unwrap();
+        assert!(decoded.width() > 0);
+        assert!(decoded.height() > 0);
     }
 }

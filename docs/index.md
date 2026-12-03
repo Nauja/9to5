@@ -11,6 +11,7 @@ This site is the practical guide and reference for writing, compiling, and runni
 
 - [Downloads](guide/downloads.md) compares the available CLI and compiler builds.
 - [Usage](guide/usage.md) gives quick examples for the CLI and SCK.
+- [VS Code extension](guide/vscode.md) explains editor setup, commands, formatting, and CLI downloads.
 
 ## Read the guides
 

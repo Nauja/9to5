@@ -848,6 +848,10 @@ where
                     .is_some_and(|byte| byte == b'\n' || byte == b'\r')
                 {
                     parse_rewind(inp, line_end())?;
+                    // A dated header may put its declaration on a later line
+                    // with blank lines for visual separation. These are part
+                    // of the header and are discarded by the formatter.
+                    parse_rewind(inp, blank_line().repeated().ignored())?;
                     let suffix_start = I::cursor_location(inp.cursor().inner());
                     parse_rewind(inp, spaces_ht())?;
                     parse_rewind(inp, label_only_header_suffix(suffix_start))?
@@ -1112,9 +1116,12 @@ where
         loop {
             let field_start = inp.save();
             let Some(raw) = line(inp) else { break };
-            if raw.iter().all(u8::is_ascii_whitespace)
-                || raw.iter().skip_while(|b| b.is_ascii_whitespace()).next() == Some(&b'#')
-            {
+            if raw.iter().all(u8::is_ascii_whitespace) {
+                // Blank lines are allowed between fields and are normalized
+                // away by the source formatter.
+                continue;
+            }
+            if raw.iter().skip_while(|b| b.is_ascii_whitespace()).next() == Some(&b'#') {
                 inp.rewind(field_start);
                 break;
             }
@@ -1235,6 +1242,22 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn blank_lines_between_record_fields_parse() {
+        let source =
+            "name: Records\n---\nrecord Point:\n  u7 x\n\n  \n  u7 y\n\nMon 13 Apr 1970 Start:\n  halt\n";
+        let body = parse_schedule_body(source.split_once("---\n").unwrap().1.as_bytes()).unwrap();
+        assert_eq!(body.records.len(), 1);
+        assert_eq!(body.records[0].fields.len(), 2);
+        assert_eq!(body.records[0].fields[0].name, "x");
+        assert_eq!(body.records[0].fields[1].name, "y");
+        assert_eq!(body.entries.len(), 1);
+
+        let formatted = crate::dump::format_schedule(source).unwrap();
+        assert!(formatted.contains("record Point:\n  u7 x\n  u7 y\n"));
+        assert!(!formatted.contains("u7 x\n\n"));
+    }
 
     #[test]
     fn parses_tiny_body() {
@@ -1564,6 +1587,16 @@ mod tests {
             parse_schedule_body("Mon 13 Apr 1970:\n  09:00 halt\nNext:\n  11:00 halt\n".as_bytes())
                 .unwrap();
         assert!(matches!(body.entries[1].day, DayRef::Next));
+    }
+
+    #[test]
+    fn blank_lines_between_date_and_header_label_parse() {
+        let body =
+            parse_schedule_body("Mon 13 Apr 1970\n\n  \nStart:\n  halt\n".as_bytes()).unwrap();
+        assert_eq!(body.entries.len(), 1);
+        assert_eq!(body.entries[0].label.as_deref(), Some("Start"));
+        assert!(matches!(body.entries[0].day, DayRef::Absolute(_)));
+        assert_eq!(body.entries[0].slots.len(), 1);
     }
 
     #[test]

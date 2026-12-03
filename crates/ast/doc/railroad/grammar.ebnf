@@ -26,13 +26,15 @@ schedule-body = ( blank-line | comment-line )* record-declaration*
 # be label-only and are resolved relative to the source schedule's dates. This
 # is a semantic constraint on the first day-block, enforced by parse_schedule.
 
-day-block = ( absolute-header header-declaration? | header-declaration )
+day-block = ( absolute-header header-declaration?
+            | absolute-header line-end blank-line* header-declaration
+            | header-declaration )
             ( "=" header-value line-end
             | ":" line-end day-content*
             | line-end ) ;
 day-content = blank-line | comment-line | event-line ;
 record-declaration = "record" record-name ":" line-end
-                     ( record-field-type field-name line-end )+ ;
+                     ( blank-line* record-field-type field-name line-end )+ ;
 scalar-type = "bool" | "char"
             | "label" | "type"
             | "u7" | "i7" | "u14" | "i14"

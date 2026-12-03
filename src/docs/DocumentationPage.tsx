@@ -70,6 +70,7 @@ function documentGroups(documents: MarkdownDocument[]) {
     'guide/source-format',
     'guide/first-schedule',
     'guide/running-and-packaging',
+    'guide/vscode',
     'guide/embed-on-the-web',
     'guide/run-on-the-pico',
     'guide/instructions',

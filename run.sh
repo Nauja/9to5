@@ -5,4 +5,7 @@ repo_root=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 cd "$repo_root"
 export NINETO5_HOME="$repo_root/public"
 
-cargo run -p nineto5-cli -- "$@"
+CARGO_BUILD_JOBS=1 \
+CARGO_PROFILE_DEV_DEBUG=0 \
+CARGO_PROFILE_DEV_INCREMENTAL=false \
+cargo run -p nineto5-cli --jobs=1 -- "$@"
