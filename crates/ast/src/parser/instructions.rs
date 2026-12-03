@@ -36,7 +36,7 @@ pub(crate) fn instruction_expected_args(keyword: &str) -> Option<&'static str> {
         }
         "swap" => "an address",
         "shelve" => "nothing, a value, or an address",
-        "unshelve" => "nothing, discard, or an address",
+        "unshelve" => "nothing, discard, an address, or as <value|address|record-field-type>",
         _ => return None,
     })
 }
@@ -701,6 +701,64 @@ fn unshelve_parser<'src, I>() -> impl Parser<'src, I, Instruction, PErr<'src, I>
 where
     I: ValueInput<'src, Token = u8, Span = SimpleSpan>,
 {
+    let type_name = any()
+        .filter(|c: &u8| c.is_ascii_alphanumeric() || *c == b'_')
+        .repeated()
+        .at_least(1)
+        .collect::<Vec<u8>>()
+        .map(|bytes| String::from_utf8(bytes).expect("type names are ASCII"));
+    let array_suffix = just(b'[')
+        .ignore_then(
+            any()
+                .filter(|c: &u8| c.is_ascii_digit())
+                .repeated()
+                .collect::<Vec<u8>>(),
+        )
+        .then_ignore(just(b']'))
+        .map(|digits| format!("[{}]", String::from_utf8(digits).expect("digits are ASCII")))
+        .or_not();
+    let pointer_suffix = just(b'*')
+        .repeated()
+        .collect::<Vec<u8>>()
+        .map(|bytes| String::from_utf8(bytes).expect("pointer suffix is ASCII"));
+    let record_field_type = type_name
+        .then(array_suffix)
+        .then(pointer_suffix)
+        .try_map(|((name, array), pointers), span| {
+            let base = name.as_str();
+            if !matches!(
+                base,
+                "bool" | "char" | "label" | "type" | "u7" | "i7" | "u14" | "i14" | "f14"
+            ) && !super::util::is_label_name(base)
+            {
+                return Err(Rich::custom(span, "expected a record-field-type"));
+            }
+            let mut kind = name;
+            if let Some(array) = array {
+                kind.push_str(&array);
+            }
+            kind.push_str(&pointers);
+            Ok(kind)
+        })
+        .map(UnshelveAsOperand::Type)
+        .then_ignore(at_eol_or_eof());
+    let value = value_parser()
+        .map(UnshelveAsOperand::Value)
+        .then_ignore(at_eol_or_eof());
+    let address = address_parser()
+        .map(UnshelveAsOperand::Address)
+        .then_ignore(at_eol_or_eof());
+    let as_type = keyword_ws("unshelve")
+        .ignore_then(keyword("as"))
+        .then_ignore(spaces_ht_local())
+        .ignore_then(choice((
+            at_eol_or_eof().to(UnshelveAsOperand::StackTag),
+            record_field_type,
+            value,
+            address,
+        )))
+        .map(|operand| Instruction::UnshelveAs { operand });
+
     let discard = keyword_ws("unshelve")
         .ignore_then(keyword("discard"))
         .then_ignore(at_eol_or_eof())
@@ -715,5 +773,5 @@ where
         .then_ignore(at_eol_or_eof())
         .to(Instruction::UnshelveData);
 
-    choice((discard, address, bare)).labelled("unshelve")
+    choice((discard, as_type, address, bare)).labelled("unshelve")
 }

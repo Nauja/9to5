@@ -546,6 +546,34 @@ fn instr_unshelve_data_cursor_and_discard() {
 }
 
 #[test]
+fn instr_unshelve_as_type_value_and_address() {
+    assert_eq!(
+        ins("unshelve as u14"),
+        Instruction::UnshelveAs {
+            operand: UnshelveAsOperand::Type("u14".into())
+        }
+    );
+    assert_eq!(
+        ins("unshelve as typeof(Point)"),
+        Instruction::UnshelveAs {
+            operand: UnshelveAsOperand::Value(ValueExpr::TypeOf("Point".into()))
+        }
+    );
+    assert!(matches!(
+        ins("unshelve as Settings.kind"),
+        Instruction::UnshelveAs {
+            operand: UnshelveAsOperand::Address(_)
+        }
+    ));
+    assert_eq!(
+        ins("unshelve as"),
+        Instruction::UnshelveAs {
+            operand: UnshelveAsOperand::StackTag
+        }
+    );
+}
+
+#[test]
 fn instr_dispatch() {
     assert!(fail("dispatch"));
     assert!(matches!(

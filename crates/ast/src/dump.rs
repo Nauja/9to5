@@ -15,7 +15,7 @@ use nineto5_core::{F14, MONTHS_SHORT_TITLE};
 use crate::{
     AddressExpr, BranchCondition, CombineMode, DayRef, HeaderRecordField, HeaderValue, Instruction,
     LabelExpr, MergeSource, RecordPathStep, Relation, RelativeOffset, ShiftOperand, SourceSchedule,
-    SourceScheduleEntry, SourceScheduleHeader, ValueExpr,
+    SourceScheduleEntry, SourceScheduleHeader, UnshelveAsOperand, ValueExpr,
 };
 
 /// An AST construct that cannot be represented as valid 9to5 source.
@@ -426,6 +426,15 @@ pub fn dump_instruction(instruction: &Instruction) -> Result<String, DumpError> 
         }
         Instruction::UnshelveData => output.push_str("unshelve"),
         Instruction::UnshelveAt { at } => write!(output, "unshelve {}", dump_address(at)?).unwrap(),
+        Instruction::UnshelveAs { operand } => {
+            output.push_str("unshelve as ");
+            match operand {
+                UnshelveAsOperand::StackTag => {}
+                UnshelveAsOperand::Type(kind) => output.push_str(kind),
+                UnshelveAsOperand::Value(value) => output.push_str(&dump_value(value)?),
+                UnshelveAsOperand::Address(address) => output.push_str(&dump_address(address)?),
+            }
+        }
         Instruction::UnshelveDiscard => output.push_str("unshelve discard"),
     }
     Ok(output)

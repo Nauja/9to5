@@ -2,7 +2,9 @@ use anyhow::{bail, Context, Result};
 #[cfg(feature = "clap")]
 use clap::{Parser, Subcommand};
 use nineto5_cli::{format_slot, host_services::CliIoService, stack_trace, syscalls::CliSyscalls};
-use nineto5_lang::{Machine, MachineOptions, MachineStatus, Package};
+use nineto5_lang::{
+    Calendar, CalendarValueType, Machine, MachineError, MachineOptions, MachineStatus, Package,
+};
 #[cfg(feature = "sck")]
 use nineto5_sck::cli::{ConvertArgs, FormatArgs, InfoArgs, PackArgs, UnpackArgs};
 use nineto5_sck::unpack_path;
@@ -136,7 +138,7 @@ fn run(schedule: &Path, home: Option<&Path>, max_steps: u64) -> Result<()> {
                 return Ok(());
             }
             MachineStatus::Error(error) => {
-                let message = error.message();
+                let message = runtime_error_message(error, &package);
                 let mut report = String::from("Traceback (most recent call last):");
                 for (slot, instruction) in stack_trace(&machine, &package.source_map) {
                     let location = format_slot(slot.0, slot.1);
@@ -151,6 +153,85 @@ fn run(schedule: &Path, home: Option<&Path>, max_steps: u64) -> Result<()> {
             MachineStatus::Running if machine.blocked => machine.blocked = false,
             MachineStatus::Running => {}
         }
+    }
+}
+
+fn runtime_error_message(error: MachineError, package: &Package) -> String {
+    let type_reference = |index| calendar_type_name(package, index, 0);
+    match error {
+        MachineError::UnshelveAsTypeTooLargeForStack { type_index } => format!(
+            "{} is too large for the available stack in unshelve as",
+            type_reference(type_index)
+        ),
+        MachineError::UnshelveAsCutsStackValue { type_index } => format!(
+            "unshelve as {} would cut through a stack value",
+            type_reference(type_index)
+        ),
+        MachineError::ExpectedTypeOnStack {
+            syscall_id,
+            expected_type_index,
+            actual_type_index,
+        } => format!(
+            "syscall {syscall_id} expects {} on the stack, got {}",
+            type_reference(expected_type_index),
+            type_reference(actual_type_index)
+        ),
+        _ => error.message(),
+    }
+}
+
+fn calendar_type_name(package: &Package, index: u16, depth: u8) -> String {
+    if depth >= 8 {
+        return format!("type#{index}");
+    }
+    let types = package.types();
+    match CalendarValueType::from_slice(index, types) {
+        Some(CalendarValueType::Label) => "label".into(),
+        Some(CalendarValueType::Bool) => "bool".into(),
+        Some(CalendarValueType::Char) => "char".into(),
+        Some(CalendarValueType::U7) => "u7".into(),
+        Some(CalendarValueType::I7) => "i7".into(),
+        Some(CalendarValueType::U14) => "u14".into(),
+        Some(CalendarValueType::I14) => "i14".into(),
+        Some(CalendarValueType::F14) => "f14".into(),
+        Some(CalendarValueType::Type) => "type".into(),
+        Some(kind) if kind.is_pointer() => format!(
+            "{}*",
+            calendar_type_name(
+                package,
+                u16::from(kind.pointer_target().unwrap_or_default()),
+                depth + 1
+            )
+        ),
+        Some(kind) if kind.is_array() => {
+            let element = u16::from(kind.array_element().unwrap_or_default());
+            let span = package
+                .type_spans()
+                .get(usize::from(index))
+                .copied()
+                .unwrap_or(0);
+            let stride = package
+                .type_spans()
+                .get(usize::from(element))
+                .copied()
+                .unwrap_or(0)
+                .max(1);
+            format!(
+                "{}[{}]",
+                calendar_type_name(package, element, depth + 1),
+                span / stride
+            )
+        }
+        Some(kind) if kind.is_record() => {
+            let record_index = usize::from(kind.record_index().unwrap_or_default());
+            package
+                .source_map
+                .record_types
+                .get(record_index)
+                .map(|record| record.name.clone())
+                .unwrap_or_else(|| format!("record#{record_index}"))
+        }
+        _ => format!("type#{index}"),
     }
 }
 
@@ -208,4 +289,40 @@ fn main() -> ExitCode {
         return ExitCode::FAILURE;
     }
     ExitCode::SUCCESS
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn runtime_errors_include_readable_type_names() {
+        let package = Package::default();
+        assert_eq!(
+            runtime_error_message(
+                MachineError::UnshelveAsCutsStackValue { type_index: 3 },
+                &package
+            ),
+            "unshelve as u7 would cut through a stack value"
+        );
+
+        let mut package = package;
+        package.types_mut()[9] = CalendarValueType::Record(0);
+        package
+            .source_map
+            .record_types
+            .push(nineto5_lang::RecordType {
+                name: "Point".into(),
+                schedule: "main".into(),
+                fields: Vec::new(),
+                span: 2,
+            });
+        assert_eq!(
+            runtime_error_message(
+                MachineError::UnshelveAsTypeTooLargeForStack { type_index: 9 },
+                &package
+            ),
+            "Point is too large for the available stack in unshelve as"
+        );
+    }
 }

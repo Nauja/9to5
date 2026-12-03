@@ -133,20 +133,14 @@ fn compact_slot_paths(
             .context("record path base label is missing")?
             .kind;
         let root = ArenaIndex::from(root);
-        let (path, type_index) = compact_record_path(
-            &slot.extra_args,
-            root,
-            labels,
-            types,
-            type_spans,
-            records,
-        )
-        .with_context(|| {
-            format!(
+        let (path, type_index) =
+            compact_record_path(&slot.extra_args, root, labels, types, type_spans, records)
+                .with_context(|| {
+                    format!(
                 "compacting record path from label index {} (type {}) with pending steps {:?}",
                 base.index(), root, slot.extra_args
             )
-        })?;
+                })?;
         compiled.extra_args = path.into();
         compiled.extra_args_type = Some(type_index);
     }

@@ -61,6 +61,12 @@ pub enum MachineError {
     InstructionAddressOverflow,
     StackOverflow,
     StackUnderflow,
+    UnshelveAsTypeTooLargeForStack {
+        type_index: ArenaIndex,
+    },
+    UnshelveAsCutsStackValue {
+        type_index: ArenaIndex,
+    },
     Syscall {
         id: U14,
     },
@@ -94,6 +100,14 @@ impl MachineError {
             MachineError::InstructionAddressOverflow => "instruction address overflow".into(),
             MachineError::StackOverflow => "stack overflow".into(),
             MachineError::StackUnderflow => "stack underflow".into(),
+            MachineError::UnshelveAsTypeTooLargeForStack { type_index } => {
+                alloc::format!(
+                    "type index {type_index} is too large for the available stack in unshelve as"
+                )
+            }
+            MachineError::UnshelveAsCutsStackValue { type_index } => {
+                alloc::format!("unshelve as type index {type_index} would cut through a stack value")
+            }
             MachineError::Syscall { id } => alloc::format!("syscall {id} failed"),
             MachineError::UnknownSyscall { id } => alloc::format!("unknown syscall {id}"),
             MachineError::ExpectedTypeOnStack { syscall_id, expected_type_index, actual_type_index } => alloc::format!("syscall {syscall_id} expects type index {expected_type_index} on the stack, got type index {actual_type_index}"),
@@ -682,8 +696,12 @@ impl<M: Memory, H: UnknownSyscallHandler, I: IoService, G: GpioService> Machine<
         destination: CalendarDay,
         destination_type: ArenaIndex,
         source: CalendarDay,
+        source_type_override: Option<ArenaIndex>,
     ) -> Result<usize, MemoryOperationError> {
-        let source_type = self.memory.read_high_byte(source)? as ArenaIndex;
+        let source_type = match source_type_override {
+            Some(source_type) => source_type,
+            None => self.memory.read_high_byte(source)? as ArenaIndex,
+        };
         let source_kind = self
             .calendar_type(source_type)
             .ok_or(MemoryOperationError::InvalidTypeIndex(source_type))?;
@@ -1051,21 +1069,58 @@ impl<M: Memory, H: UnknownSyscallHandler, I: IoService, G: GpioService> Machine<
         &mut self,
         day: i32,
         destination_type: ArenaIndex,
+        source_type_override: Option<ArenaIndex>,
     ) -> Result<(), MachineError> {
         if self.stack_is_empty() {
             return Err(MachineError::StackUnderflow);
         }
         let start = usize::try_from(day).map_err(|_| MachineError::Runtime)?;
         let source = self.stack_pointer;
+        if let Some(source_type) = source_type_override {
+            self.check_unshelve_as_span(source, source_type)?;
+        }
         let encoded_len = self
             .deserialize_value(
                 U14::try_from(start).map_err(|_| MachineError::Runtime)?,
                 destination_type,
                 source,
+                source_type_override,
             )
             .map_err(memory_operation_error)?;
         self.clear_stack_top_word()?;
         self.advance_stack_pointer(encoded_len)
+    }
+    fn check_unshelve_as_span(
+        &self,
+        source: CalendarDay,
+        source_type: ArenaIndex,
+    ) -> Result<(), MachineError> {
+        let span = self.type_span(source_type)?;
+        let top = usize::from(source);
+        let stack_end = usize::from(self.memory.stack_pointer_start());
+        let available = stack_end.saturating_sub(top);
+        if span > available {
+            return Err(MachineError::UnshelveAsTypeTooLargeForStack {
+                type_index: source_type,
+            });
+        }
+        if span < available {
+            let next =
+                top.checked_add(span)
+                    .ok_or(MachineError::UnshelveAsTypeTooLargeForStack {
+                        type_index: source_type,
+                    })?;
+            let next =
+                U14::try_from(next).map_err(|_| MachineError::UnshelveAsTypeTooLargeForStack {
+                    type_index: source_type,
+                })?;
+            if self.memory.read_high_byte(next).map_err(memory_error)? == 0 {
+                return Err(MachineError::UnshelveAsCutsStackValue {
+                    type_index: source_type,
+                });
+            }
+        }
+        Ok(())
     }
     fn push_stack_integer(
         &mut self,
@@ -2064,7 +2119,21 @@ impl<M: Memory, H: UnknownSyscallHandler, I: IoService, G: GpioService> Machine<
         let destination_type = target
             .label_kind
             .unwrap_or_else(|| integer_label_type_index(self.int_width(), false));
-        self.unshelve_range_typed(day, destination_type)
+        self.unshelve_range_typed(day, destination_type, None)
+    }
+    fn unshelve_as_type_index(&mut self, source_type: ArenaIndex) -> Result<(), MachineError> {
+        let day = i32::from(self.data_pointer);
+        let destination_type = self.data_type_index();
+        self.unshelve_range_typed(day, destination_type, Some(source_type))
+    }
+    fn unshelve_as_type_value(&mut self, source: &Resolved) -> Result<(), MachineError> {
+        let type_kind = source.label_kind.ok_or(MachineError::Runtime)?;
+        if self.memory.get_type(type_kind).ok() != Some(CalendarValueType::Type) {
+            return Err(MachineError::Runtime);
+        }
+        let source_type =
+            self.read_kind_u32(i32::from(source.day), CalendarValueType::Type)? as ArenaIndex;
+        self.unshelve_as_type_index(source_type)
     }
     fn shift_events_from_addr(
         &mut self,
@@ -2248,7 +2317,10 @@ impl<M: Memory, H: UnknownSyscallHandler, I: IoService, G: GpioService> Machine<
                 let type_index = source
                     .label_kind
                     .unwrap_or_else(|| integer_label_type_index(self.int_width(), false));
-                self.unshelve_range_typed(day, type_index)?;
+                self.unshelve_range_typed(day, type_index, None)?;
+            }
+            B::UnshelveAsExtended(ExtendedArgKind::RecordField) => {
+                self.unshelve_as_type_value(&source)?;
             }
             B::DispatchExtended(ExtendedArgKind::RecordField) => {
                 let id = self.read_dispatch_id(&source)?;
@@ -2361,6 +2433,10 @@ impl<M: Memory, H: UnknownSyscallHandler, I: IoService, G: GpioService> Machine<
                 }
                 B::ShelveImmediate(ImmediateArgKind::Label) => self.shelve_from_addr(base)?,
                 B::UnshelveImmediate(ImmediateArgKind::Label) => self.unshelve_from_addr(base)?,
+                B::UnshelveAsImmediate(ImmediateArgKind::Label) => {
+                    let target = self.resolve_target(base)?;
+                    self.unshelve_as_type_value(&target)?;
+                }
                 B::BookImmediate(ImmediateArgKind::Label) => self.transfer(base, false)?,
                 B::BookNotImmediate(ImmediateArgKind::Label)
                 | B::BookFlipImmediate(ImmediateArgKind::Label) => {
@@ -2469,8 +2545,14 @@ impl<M: Memory, H: UnknownSyscallHandler, I: IoService, G: GpioService> Machine<
                 } else {
                     let day = i32::from(self.data_pointer);
                     let k = self.data_type_index();
-                    self.unshelve_range_typed(day, k)?;
+                    self.unshelve_range_typed(day, k, None)?;
                 }
+                self.commit();
+            }
+            B::UnshelveAsData => {
+                let day = i32::from(self.data_pointer);
+                let kind = self.data_type_index();
+                self.unshelve_range_typed(day, kind, Some(kind))?;
                 self.commit();
             }
             B::DispatchSyscall(id) => return self.dispatch_syscall(id as U14),
@@ -2492,6 +2574,10 @@ impl<M: Memory, H: UnknownSyscallHandler, I: IoService, G: GpioService> Machine<
                     })
                     .unwrap_or(CalendarValueType::U7);
                 match opcode {
+                    B::UnshelveImmediate(ImmediateArgKind::Type)
+                    | B::UnshelveAsImmediate(ImmediateArgKind::Type) => {
+                        self.unshelve_as_type_index(raw as ArenaIndex)?;
+                    }
                     B::BookChar(_)
                     | B::BookImmediate(
                         ImmediateArgKind::U14
@@ -2657,6 +2743,45 @@ fn signed_by_width(value: u32, width: u8) -> i32 {
 mod calendar_clear_tests {
     use super::*;
     use crate::Calendar16k;
+
+    #[test]
+    fn unshelve_as_requires_a_complete_stack_span() {
+        let mut machine = Machine::from_bytecode_calendar(Calendar16k::new(), MachineOptions);
+        machine.push_stack_width(0x1234, 14).unwrap();
+        let top = machine.stack_pointer;
+        assert_eq!(
+            machine.unshelve_range_typed(0, 3, Some(3)),
+            Err(MachineError::UnshelveAsCutsStackValue { type_index: 3 })
+        );
+        assert_eq!(
+            MachineError::UnshelveAsCutsStackValue { type_index: 3 }.message(),
+            "unshelve as type index 3 would cut through a stack value"
+        );
+        assert_eq!(machine.stack_pointer, top);
+
+        let mut machine = Machine::from_bytecode_calendar(Calendar16k::new(), MachineOptions);
+        machine.push_stack_width(5, 7).unwrap();
+        assert_eq!(
+            machine.unshelve_range_typed(0, 5, Some(5)),
+            Err(MachineError::UnshelveAsTypeTooLargeForStack { type_index: 5 })
+        );
+        assert_eq!(
+            MachineError::UnshelveAsTypeTooLargeForStack { type_index: 5 }.message(),
+            "type index 5 is too large for the available stack in unshelve as"
+        );
+
+        let mut machine = Machine::from_bytecode_calendar(Calendar16k::new(), MachineOptions);
+        machine.push_stack_width(5, 7).unwrap();
+        machine.push_stack_width(0x1234, 14).unwrap();
+        machine.unshelve_range_typed(0, 5, Some(5)).unwrap();
+        assert_eq!(
+            machine
+                .memory
+                .read_high_byte(machine.stack_pointer)
+                .unwrap(),
+            3
+        );
+    }
 
     struct FixedClock(Option<u32>);
     impl UnknownSyscallHandler for FixedClock {

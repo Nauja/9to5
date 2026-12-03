@@ -52,7 +52,8 @@ absolute-header = ( weekday-name day-number )? month-name year-number ;
 header-declaration = label-name | record-field-type label-name ;
 
 header-value = boolean | header-string | time-list | character
-             | integer-literal | value | header-array | record-initializer ;
+             | integer-literal | record-field-type | value
+             | header-array | record-initializer ;
 header-string = triple-quoted-string | quoted-string ;
 triple-quoted-string = "\"\"\"" triple-string-char* "\"\"\"" ;
 quoted-string = "\"" quoted-string-char* "\"" ;
@@ -187,7 +188,7 @@ handoff = "handoff" address handoff-condition? ;
 consult = "consult" address handoff-condition? ;
 swap = "swap" address ;
 shelve = "shelve" ( ( value | address ) )? ;
-unshelve = "unshelve" ( ( "discard" | address ) )? ;
+unshelve = "unshelve" ( "discard" | "as" ( value | address | record-field-type )? | address )? ;
 
 handoff-condition = "if" ( relation ( value | address )? | "true" | "false" ) ;
 relation = "==" | "!=" | "<" | ">" | "<=" | ">=" ;

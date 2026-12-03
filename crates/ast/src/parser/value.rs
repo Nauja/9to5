@@ -662,6 +662,26 @@ where
             .then_ignore(just(b']'))
             .map(|(name, len)| HeaderValue::ArrayRecord { name, len });
 
+        // A bare type name initializes a `type` label directly, e.g.
+        // `type MyLabel = u14`. Other instruction values still use the
+        // `typeof(...)` expression form.
+        let bare_type_value = any()
+            .filter(|c: &u8| c.is_ascii_alphanumeric() || *c == b'_')
+            .repeated()
+            .at_least(1)
+            .collect::<Vec<u8>>()
+            .try_map(|bytes, span| {
+                let name = String::from_utf8(bytes).expect("type names are ASCII");
+                if !matches!(
+                    name.as_str(),
+                    "bool" | "char" | "label" | "type" | "u7" | "i7" | "u14" | "i14" | "f14"
+                ) && !super::util::is_label_name(&name)
+                {
+                    return Err(Rich::custom(span, "expected a record-field-type"));
+                }
+                Ok(HeaderValue::Expression(ValueExpr::TypeOf(name)))
+            });
+
         choice((
             bool_lit,
             quoted_string_parser().map(HeaderValue::String),
@@ -670,6 +690,7 @@ where
             array_list,
             array_repeat,
             header_value_byte_parser_with_suffix(allow_suffix),
+            bare_type_value,
             value_parser().map(HeaderValue::Expression),
         ))
     })

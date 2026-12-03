@@ -31,6 +31,7 @@ const actionSummaries = {
   "Shift roll": "Rotates the data pointer integer within its type's width.",
   "Shelve": "Pushes data onto the machine stack.",
   "Unshelve": "Pops stack data into calendar memory.",
+  "Unshelve as": "Pops stack data using a selected source type.",
   "Handoff": "Transfers execution to an address.",
   "Consult": "Calls an address and saves the caller's return context.",
   "Return": "Returns to the caller when its condition passes.",
@@ -60,7 +61,8 @@ const cards = [
   card("Shift", "shift [by <value|address>]", "Shift{address forms}", "The operand is truncated to the data-pointer integer width and interpreted as signed two's complement. Positive counts shift toward higher bit positions (ASL); negative counts shift toward lower positions (LSR). Bits shifted out are discarded; omitted `by` means +1.", [["DP", "A-B---C"]], [["DP", "-A-B---"]], "A +1 shift moves set bits toward later hours and drops the 16:00 bit. A negative count moves toward earlier bit positions."),
   card("Shift roll", "shift roll [by <value|address>]", "ShiftRoll{address forms}", "The signed count, truncated to the data-pointer integer width, selects direction. Positive counts rotate toward higher bit positions; negative counts rotate toward lower positions. Omitted `by` means +1.", [["DP", "A-B---C"]], [["DP", "C-A-B--"]], "A +1 shift roll moves each bit one position higher and wraps the highest bit to the lowest."),
   card("Shelve", "shelve | shelve <value> | shelve <address>", "ShelveData / Shelve{typed immediates and addresses}", "Each stack record starts with a one-cell LabelKind tag. Strings and arrays then store their U14 payload length; record aggregates store their U14 type index and ArrayRecord element count before the value bytes.", [["DP", "A-B----"]], [["DP", "A-B----"]], "Shelving a U7 value stores its type tag and payload on the stack.", "The stack top is the LabelKind tag. Strings and arrays follow it with a U14 payload length; records follow it with a U14 type index, and ArrayRecord also has a U14 element count. In a value position, &address yields the resolved day number as U14. Boolean and character literals use U7; syscall literals use U14 IDs."),
-  card("Unshelve", "unshelve | unshelve discard | unshelve <address>", "UnshelveData(bool) / Unshelve{addresses}", "Reads the LabelKind tag first to determine the payload type and size. Strings and arrays also read their U14 payload length; records read their U14 type index and ArrayRecord element count. Address form converts the popped value to the destination type and writes its calendar data.", [["DP", "-------"]], [["DP", "A-B----"]], "A U7 value of 0x05 unshelved to a U7 destination sets 09:00 and 11:00."),
+  card("Unshelve", "unshelve | unshelve discard | unshelve <address>", "UnshelveData(bool) / Unshelve{addresses}", "Reads the stack LabelKind tag to determine the payload type and span. Strings and arrays also read their U14 payload length; records read their U14 type index and ArrayRecord element count. Address form converts the popped value to the destination type.", [["DP", "-------"]], [["DP", "A-B----"]], "A shelved value is read using its stored type tag and written at DP."),
+  card("Unshelve as", "unshelve as | unshelve as <value | address | record-field-type>", "UnshelveAsData / UnshelveAsImmediate / UnshelveAsExtended", "Bare `unshelve as` uses the type at the data pointer to interpret the stack payload. An explicit type overrides the stack tag when determining the source type and payload span, then converts the value to the data-pointer type. The runtime rejects a span larger than the available stack and rejects a shorter span unless the following cell has a nonzero high-byte type tag. A value or address operand must yield a `type` value; a record-field type is resolved statically.", [["DP", "-------"]], [["DP", "A-B----"]], "A U14 stack payload unshelved as U7 reads one cell and writes 0x05 at DP."),
   card("Handoff", "handoff <address> [if <relation> [value|address] | true | false]", "Handoff{address forms}", "A relation alone compares the current data pointer value with the saved `compare` value. Add a value or address after the relation, for example `if == 3` or `if != Limit`, to compare directly with it and save its resolved value and type in the compare register. A following relational handoff or consult can reuse it. The expression is evaluated before resolving a record path. `if true` and `if false` test nonzero and zero directly.", [["PC", "A------"], ["TARGET", "---B---"]], [["PC", "A------"], ["TARGET", "---B---"]], "A passing condition jumps PC to TARGET; otherwise execution advances normally."),
   card("Consult", "consult <address> [if <relation> [value|address] | true | false]", "Consult{address forms}", "A relation alone compares the current data pointer value with the saved `compare` value. Add a value or address after the relation, for example `if == 3` or `if != Limit`, to compare directly with it and save its resolved value and type in the compare register. A following relational handoff or consult can reuse it. The expression is evaluated before resolving a record path. `if true` and `if false` test nonzero and zero directly. A false condition advances without creating a return frame.", [["PC", "A------"], ["TARGET", "---B---"]], [["PC", "A------"], ["TARGET", "---B---"]], "A passing condition calls TARGET and preserves the caller's compare value."),
   card("Return", "return [if <relation> [value|address] | true | false]", "Return(BranchCondition)", "A condition can compare the data pointer value with the saved `compare` value or an inline value/address. A taken return restores the caller instruction pointer, data pointer, and compare value; a false condition continues at the next instruction and leaves the frame on the stack.", [["CALL", "A------"], ["TARGET", "---B---"]], [["CALL", "A------"], ["TARGET", "---B---"]], "A taken return restores the caller context; otherwise it advances normally."),
@@ -76,7 +78,7 @@ const opcodeFamilies = [
   ["Arithmetic", ["Overbook", "Underbook", "Recur", "Settle", "Allot", "Inc", "Dec", "Shift", "Shift roll"]],
   ["Compare", ["Compare"]],
   ["Control", ["Handoff", "Consult", "Return"]],
-  ["Stack", ["Shelve", "Unshelve"]],
+  ["Stack", ["Shelve", "Unshelve", "Unshelve as"]],
   ["Host", ["Dispatch"]],
 ];
 const bytecodeSource = readFileSync(join(root, "crates/lang/src/bytecode.rs"), "utf8");
@@ -100,7 +102,7 @@ const icons = {
   "Halt": "halt", "On": "on", "Book": "book", "Book not": "book", "Book flip": "book",
   "Merge": "copy", "Merge only-or": "merge-only-or", "Merge only-and": "merge-only-and", "Free": "free", "Swap": "swap", "Overbook": "overbook", "Underbook": "underbook", "Recur": "recur", "Settle": "settle", "Allot": "allot", "Compare": "compare",
   "Shift": "shift", "Shift roll": "shift-roll", "Dispatch": "dispatch",
-  "Shelve": "shelve", "Unshelve": "unshelve", "Handoff": "handoff",
+  "Shelve": "shelve", "Unshelve": "unshelve", "Unshelve as": "unshelve", "Handoff": "handoff",
   "Consult": "consult", "Return": "return", "Inc": "inc", "Dec": "dec",
 };
 const instructionIcon = (entry) => `icons/actions/${icons[entry.name]}.svg`;
@@ -124,6 +126,8 @@ const sectionForVariant = (name) => name.startsWith("BookNot")
     ? cards.find((entry) => entry.name === "Merge only-or")
     : name.startsWith("MergeOnlyAnd")
       ? cards.find((entry) => entry.name === "Merge only-and")
+      : name.startsWith("UnshelveAs")
+      ? cards.find((entry) => entry.name === "Unshelve as")
       : cards.filter((entry) => name.toLowerCase().startsWith(entry.name.replace(/\s/g, "").toLowerCase()))
     .sort((a, b) => b.name.replace(/\s/g, "").length - a.name.replace(/\s/g, "").length)[0];
 
@@ -180,11 +184,13 @@ function variantMode(variant) {
   if (variant.name.endsWith("Char")) return "char";
   if (variant.name.endsWith("RecordField")) return "record-field";
   if (variant.name.endsWith("Label")) return "label";
-  if (["BookData", "BookNotData", "BookFlipData", "Settle", "ShelveData", "UnshelveData", "UnshelveDiscard"].includes(variant.name)) return "implied";
+  if (["BookData", "BookNotData", "BookFlipData", "Settle", "ShelveData", "UnshelveData", "UnshelveDiscard", "UnshelveAsData"].includes(variant.name)) return "implied";
   return "immediate";
 }
 
 function assemblerFor(entry, variant, mode) {
+  if (entry.name === "Unshelve as" && variant.name === "UnshelveAsImmediate") return "unshelve as <value | record-field-type>";
+  if (variant.name === "UnshelveAsExtended") return "unshelve as <address>";
   if (mode === "char") {
     const valueBranch = entry.syntax.split(" | ").find((branch) => branch.includes("<value>"));
     return (valueBranch ?? `${entry.name.toLowerCase()} <value>`)
@@ -362,6 +368,9 @@ function opcodeMapLabel(variant, section) {
   if (variant.name === "Return") return "return";
   if (variant.name === "UnshelveData") return "unshelve/unshelve discard";
   if (variant.name === "UnshelveDiscard") return "unshelve discard";
+  if (variant.name === "UnshelveAsImmediate") return "unshelve as imm";
+  if (variant.name === "UnshelveAsExtended") return "unshelve as ext";
+  if (variant.name === "UnshelveAsData") return "unshelve as DP type";
   const base = ({
     "Merge only-or": "merge only-or",
     "Merge only-and": "merge only-and",

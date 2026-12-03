@@ -11,6 +11,8 @@
 
 `shelve` copies the value's U14 day words to the stack and stores the resolved type-table index in the high seven bits of the first stack word. No separate type prefix is needed. `unshelve` reads that index from the first word, determines the value span, and converts the value to the destination type. Stack entries therefore retain the type of the variable-like value they represent.
 
+`unshelve as <type>` explicitly overrides that stack tag when determining the serialized source type and payload span. This supports externally produced or deliberately reinterpreted stack data; conversion to the current data-pointer type still applies. A type value supplied by an immediate expression or address must have type `type`.
+
 When a stack value is consumed, the machine clears the complete first U14 word before advancing the stack pointer. This discards the type index together with the first payload cell.
 
 Each bracket represents one complete U14 word. The stack grows toward lower

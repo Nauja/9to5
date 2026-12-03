@@ -8,4 +8,4 @@ export NINETO5_HOME="$repo_root/public"
 CARGO_BUILD_JOBS=1 \
 CARGO_PROFILE_DEV_DEBUG=0 \
 CARGO_PROFILE_DEV_INCREMENTAL=false \
-cargo run -p nineto5-cli --jobs=1 -- "$@"
+cargo run -p nineto5-cli --bin 9to5 --jobs=1 -- "$@"

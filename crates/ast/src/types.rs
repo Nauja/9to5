@@ -455,7 +455,25 @@ pub enum Instruction {
     UnshelveAt {
         at: AddressExpr,
     },
+    /// Pop a stack value while interpreting its serialized payload as a
+    /// specified type. A named type may also refer to a type-valued label.
+    UnshelveAs {
+        operand: UnshelveAsOperand,
+    },
     UnshelveDiscard,
+}
+
+/// Type source for `unshelve as ...`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub enum UnshelveAsOperand {
+    /// Use the type tag stored at the data pointer to interpret the stack payload.
+    StackTag,
+    /// A built-in or record-field type, resolved by the compiler.
+    Type(String),
+    /// An immediate type value such as `typeof(u14)`.
+    Value(ValueExpr),
+    /// An address whose stored value must have type `type`.
+    Address(AddressExpr),
 }
 
 impl Instruction {
@@ -508,6 +526,7 @@ impl Instruction {
             | Instruction::ShelveAddress { .. } => "shelve",
             Instruction::UnshelveData
             | Instruction::UnshelveAt { .. }
+            | Instruction::UnshelveAs { .. }
             | Instruction::UnshelveDiscard => "unshelve",
         }
     }

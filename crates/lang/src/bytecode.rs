@@ -456,6 +456,10 @@ pub enum Bytecode {
     DispatchSyscall(U7) = 85,
     DispatchImmediate(ImmediateArgKind) = 86,
     DispatchExtended(ExtendedArgKind) = 87,
+    UnshelveAsImmediate(ImmediateArgKind) = 88,
+    UnshelveAsExtended(ExtendedArgKind) = 89,
+    /// Unshelve by interpreting the stack payload as the data-pointer type.
+    UnshelveAsData = 90,
 }
 
 /// Kind of payload stored in the arena word following an `Extended` opcode.
@@ -488,7 +492,7 @@ pub enum BranchArgKind {
 }
 
 /// Number of assigned opcodes.
-pub const BYTECODE_OPCODE_COUNT: usize = 88;
+pub const BYTECODE_OPCODE_COUNT: usize = 91;
 const _: () = assert!(BYTECODE_OPCODE_COUNT <= 1 << 14);
 const _: [(); 2] = [(); core::mem::size_of::<Bytecode>()];
 
@@ -518,7 +522,7 @@ impl Bytecode {
                 | 13..=15
                 | 17..=42
                 | 44..=77
-                | 79..=87
+                | 79..=89
         )
     }
 
@@ -537,15 +541,15 @@ impl Bytecode {
         let valid_payload = match tag {
             0 | 1 => value <= 9, // BranchCondition
             2 | 4 | 6 | 10 | 14 | 18 | 21 | 24 | 27 | 30 | 35 | 38 | 41 | 44 | 47 | 50 | 53
-            | 56 | 80 | 83 | 86 => value <= 4, // ImmediateArgKind
+            | 56 | 80 | 83 | 86 | 88 => value <= 4, // ImmediateArgKind
             3 | 5 | 7 | 11 | 15 | 19 | 22 | 25 | 28 | 31 | 33 | 36 | 39 | 42 | 45 | 48 | 51
-            | 54 | 57 | 81 | 84 | 87 => value == 0, // ExtendedArgKind
+            | 54 | 57 | 81 | 84 | 87 | 89 => value == 0, // ExtendedArgKind
             9 | 13 | 17 | 20 | 23 | 26 | 29 | 34 | 37 | 40 | 46 | 49 | 52 | 55 | 79 | 85 => {
                 value <= 0x7f
             } // Char / syscall ID
             58..=77 => value <= 4, // BranchArgKind
             82 => value <= 1,    // bool
-            8 | 12 | 16 | 43 | 78 => true,
+            8 | 12 | 16 | 43 | 78 | 90 => true,
             _ => return None,
         };
         if !valid_payload {
@@ -582,6 +586,7 @@ impl Bytecode {
             | CompareExtended(k)
             | ShelveExtended(k)
             | UnshelveExtended(k)
+            | UnshelveAsExtended(k)
             | DispatchExtended(k) => Some(k),
             Handoff(BranchArgKind::ExtendedRecordField)
             | HandoffEq(BranchArgKind::ExtendedRecordField)
@@ -644,6 +649,7 @@ impl Bytecode {
             }
             ShelveImmediate(kind) => Some(kind),
             UnshelveImmediate(kind) => Some(kind),
+            UnshelveAsImmediate(kind) => Some(kind),
             DispatchImmediate(kind) => Some(kind),
             _ => None,
         }

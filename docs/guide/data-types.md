@@ -18,6 +18,17 @@ The built-in scalar types are:
 | `f14` | 14-bit floating-point value. |
 | `type` | A type index, used by type-inspection operations such as `typeof` and `spanof`. |
 
+A `type` label can name a type value for later use. For example, declare
+`type MyLabel = u14`, then `unshelve as MyLabel` interprets the next stack
+payload as a U14 value. `unshelve as u14` names the type directly. Both forms
+choose the serialized payload span from that type instead of the stack tag;
+the popped value is still converted to the current data-pointer type. A value
+or address operand after `as` must evaluate to a value of type `type`. Before
+consuming an overridden span, the runtime checks that it fits on the stack and
+that it ends at the stack boundary or before a nonzero high-byte type tag. A
+span past the available stack raises stack underflow; a span that ends inside a
+value raises an invalid-size error.
+
 Multi-cell values use consecutive U14 words. Arrays repeat an element type;
 for example, `char[32] Text` reserves 32 characters. A string initializer
 includes a zero terminator, so its array must have room for that terminator.

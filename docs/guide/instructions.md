@@ -39,7 +39,7 @@ Conditional `handoff`, `consult`, `return`, and `halt` can compare the current d
 
 | Instruction | Purpose |
 | --- | --- |
-| `shelve [value or address]` / `unshelve [address or discard]` | Push or pop typed values on the normal stack. |
+| `shelve [value or address]` / `unshelve [address or discard]` | Push or pop typed values on the normal stack. `unshelve as` uses the type tag at the data pointer to interpret the stack payload; `unshelve as <type>` uses the supplied type instead. A value or address operand must yield a `type` value. |
 | `handoff <address> [if condition]` | Branch to a whole-day label address when its condition passes. |
 | `consult <address> [if condition]` | Call a whole-day label address, saving return context and the compare value. |
 | `return [if condition]` | Return from a consult when its condition passes. |

@@ -379,6 +379,27 @@ impl Compiler {
         owner: &str,
         instruction: nineto5_ast::Instruction,
     ) -> Result<nineto5_lang::BytecodeSlot<PendingRecordPathItem>> {
+        if let nineto5_ast::Instruction::UnshelveAs {
+            operand: nineto5_ast::UnshelveAsOperand::Value(value),
+        } = &instruction
+        {
+            anyhow::ensure!(
+                matches!(value, ValueExpr::TypeOf(_)),
+                "the value in `unshelve as` must have type `type` (use typeof(...))"
+            );
+        }
+        if let nineto5_ast::Instruction::UnshelveAs {
+            operand: nineto5_ast::UnshelveAsOperand::Address(address),
+        } = &instruction
+        {
+            let kind = self
+                .header_address_kind(owner, address)
+                .context("resolving the `unshelve as` address")?;
+            anyhow::ensure!(
+                kind == TypeExpr::Type,
+                "the address in `unshelve as` must have type `type`"
+            );
+        }
         let syscall_mapping = self.syscall_mapping.clone().unwrap_or_default();
         let compiler = std::cell::RefCell::new(self);
         let mut too_many_labels = None;
@@ -388,6 +409,7 @@ impl Compiler {
         let mut invalid_reference_type = None;
         let mut unknown_syscall = None;
         let mut unknown_type = None;
+        let mut unshelve_type_label = None;
         let mut unknown_spanof = None;
         let mut unknown_lengthof = None;
         let mut lookup = |lib: Option<&str>, name: &str| {
@@ -407,6 +429,34 @@ impl Compiler {
             index
         };
         let mut resolve_syscall = |name: &str| {
+            if let Some(kind_name) = name.strip_prefix("\0unshelve_as_type:") {
+                let resolved = {
+                    let mut compiler = compiler.borrow_mut();
+                    if let Some(kind) = record_field_kind(kind_name, &compiler.record_names) {
+                        compiler.intern_kind(kind).ok()
+                    } else {
+                        let label_index = compiler.label_index_for_expression(owner, kind_name);
+                        if let Some(index) = label_index.filter(|index| {
+                            compiler.label_kinds.get(*index as usize).copied().flatten()
+                                == Some(TypeExpr::Type)
+                        }) {
+                            unshelve_type_label = Some(index);
+                            Some(0)
+                        } else {
+                            None
+                        }
+                    }
+                };
+                return match resolved {
+                    Some(index) => index,
+                    None => {
+                        if unknown_type.is_none() {
+                            unknown_type = Some(kind_name.to_string());
+                        }
+                        0
+                    }
+                };
+            }
             if let Some(kind_name) = name.strip_prefix("\0as_type:") {
                 let resolved = {
                     let mut compiler = compiler.borrow_mut();
@@ -674,6 +724,11 @@ impl Compiler {
         // slot. Appending it here duplicates every field/index step and makes
         // paths such as `Ball.radius` attempt to select a field from `i14`.
         let mut slot = bytecode;
+        if let Some(index) = unshelve_type_label {
+            slot.bytecode =
+                nineto5_lang::Bytecode::UnshelveAsImmediate(nineto5_lang::ImmediateArgKind::Label);
+            slot.operand = Some(index);
+        }
         if !extra_args.is_empty() {
             slot.extra_args = extra_args.into();
         }
@@ -1334,8 +1389,7 @@ impl Compiler {
                 .load_schedule(dep)
                 .with_context(|| format!("schedule \"{dep}\""))?;
             if loaded.schedule.header.name.is_empty() {
-                loaded.schedule.header.name =
-                    crate::loader::schedule_name_from_slug(dep);
+                loaded.schedule.header.name = crate::loader::schedule_name_from_slug(dep);
             }
             validate_schedule_name(&loaded.schedule.header.name)
                 .with_context(|| format!("schedule {dep:?}"))?;
@@ -2762,6 +2816,51 @@ mod tests {
         let formatted = nineto5_ast::dump::format_schedule(source).unwrap();
         assert!(formatted.contains("(Data.x as View).y as u14"));
         compile_packer(MemPacker::new(formatted, BTreeMap::new())).unwrap();
+    }
+
+    #[test]
+    fn unshelve_as_overrides_stack_tag_and_resolves_type_labels() {
+        use nineto5_lang::{Machine, MachineOptions, MachineStatus};
+
+        let source = "name: UnshelveAs\n---\nrecord Pair:\n  u7 low\n  u7 high\nMon 30 Nov 2026 Start:\n  on Source\n  shelve\n  on Output\n  unshelve as u7\n  halt\nTue 1 Dec 2026 type MyLabel = typeof(u14)\nPair Source = Pair(low=5, high=2)\nu7 Output\n";
+        let package = compile_packer(MemPacker::new(source, BTreeMap::new())).unwrap();
+        let output = package.label_named("UnshelveAs.Output").unwrap().day;
+        let mut machine = Machine::from_bytecode_calendar(package, MachineOptions);
+        machine.run_bounded(100);
+        assert_eq!(machine.status, MachineStatus::Halted);
+        assert_eq!(machine.memory.read_low_byte(output).unwrap(), 5);
+
+        let source = "name: UnshelveAsTag\n---\nrecord Pair:\n  u7 low\n  u7 high\nMon 30 Nov 2026 Start:\n  on Source\n  shelve\n  on Output\n  unshelve as\n  halt\nTue 1 Dec 2026 u7 Output\nPair Source = Pair(low=5, high=2)\n";
+        let package = compile_packer(MemPacker::new(source, BTreeMap::new())).unwrap();
+        let output = package.label_named("UnshelveAsTag.Output").unwrap().day;
+        let mut machine = Machine::from_bytecode_calendar(package, MachineOptions);
+        machine.run_bounded(100);
+        assert_eq!(machine.status, MachineStatus::Halted);
+        assert_eq!(machine.memory.read_low_byte(output).unwrap(), 5);
+
+        let source = "name: UnshelveAsAlias\n---\nMon 30 Nov 2026 Start:\n  shelve 300\n  on Output\n  unshelve as MyLabel\n  halt\nTue 1 Dec 2026 type MyLabel = u14\nu14 Output\n";
+        let package = compile_packer(MemPacker::new(source, BTreeMap::new())).unwrap();
+        let output = package.label_named("UnshelveAsAlias.Output").unwrap().day;
+        let mut machine = Machine::from_bytecode_calendar(package, MachineOptions);
+        machine.run_bounded(100);
+        assert_eq!(machine.status, MachineStatus::Halted);
+        assert_eq!(
+            u16::from(machine.memory.read_low_byte(output).unwrap())
+                | (u16::from(machine.memory.read_low_byte(output + 1).unwrap()) << 7),
+            300
+        );
+
+        let source = "name: UnshelveAsField\n---\nrecord TypeBox:\n  type kind\nMon 30 Nov 2026 Start:\n  shelve 300\n  on Output\n  unshelve as Types.kind\n  halt\nTue 1 Dec 2026 TypeBox Types = TypeBox(kind=u14)\nu14 Output\n";
+        let package = compile_packer(MemPacker::new(source, BTreeMap::new())).unwrap();
+        let output = package.label_named("UnshelveAsField.Output").unwrap().day;
+        let mut machine = Machine::from_bytecode_calendar(package, MachineOptions);
+        machine.run_bounded(100);
+        assert_eq!(machine.status, MachineStatus::Halted);
+        assert_eq!(
+            u16::from(machine.memory.read_low_byte(output).unwrap())
+                | (u16::from(machine.memory.read_low_byte(output + 1).unwrap()) << 7),
+            300
+        );
     }
 
     #[test]

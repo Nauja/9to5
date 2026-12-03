@@ -1,7 +1,7 @@
 //! Lower parsed AST instructions directly into bytecode slots.
 use nineto5_ast::{
     AddressExpr, BranchCondition as AstBranchCondition, CombineMode as AstCombineMode, Instruction,
-    MergeSource, RecordPathStep as AstRecordPathStep, Relation, ValueExpr,
+    MergeSource, RecordPathStep as AstRecordPathStep, Relation, UnshelveAsOperand, ValueExpr,
 };
 use nineto5_core::{Char, U14, U7, U7_MAX};
 use nineto5_lang::bytecode::{
@@ -190,7 +190,9 @@ fn path_steps(
                 parent.push(format!("\0as:{kind}"));
             }
             AstRecordPathStep::Dereference => {
-                out.push(PendingRecordPathItem::new(PendingRecordPathStep::Dereference));
+                out.push(PendingRecordPathItem::new(
+                    PendingRecordPathStep::Dereference,
+                ));
                 parent.push(String::new());
             }
             AstRecordPathStep::Field(f) => {
@@ -706,6 +708,25 @@ pub fn lower_instruction_with_record_fields_and_extra_and_syscalls_and_reference
         Instruction::ShelveAddress { at } => addr!(at, ShelveImmediate, ShelveExtended),
         Instruction::UnshelveData => BytecodeSlot::new(B::UnshelveData(false)),
         Instruction::UnshelveAt { at } => addr!(at, UnshelveImmediate, UnshelveExtended),
+        Instruction::UnshelveAs { operand } => match operand {
+            UnshelveAsOperand::StackTag => BytecodeSlot::new(B::UnshelveAsData),
+            UnshelveAsOperand::Type(kind) => immediate(
+                ImmediateValue::Type(syscall(&format!("\0unshelve_as_type:{kind}"))),
+                B::ShelveChar,
+                B::UnshelveImmediate,
+            ),
+            UnshelveAsOperand::Value(value) => {
+                immediate(val(&value, syscall), B::ShelveChar, B::UnshelveAsImmediate)
+            }
+            UnshelveAsOperand::Address(at) => address(
+                &at,
+                label,
+                syscall,
+                field,
+                B::UnshelveAsImmediate,
+                B::UnshelveAsExtended,
+            ),
+        },
         Instruction::UnshelveDiscard => BytecodeSlot::new(B::UnshelveData(true)),
     };
     if slot.extra_args.is_empty() && !extra.is_empty() {
