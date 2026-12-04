@@ -6,8 +6,6 @@
 
 use crate::calendar::{Calendar, Calendar32k, CalendarValueType, Label};
 use crate::memory::{Memory, MemoryError};
-use alloc::vec;
-use alloc::vec::Vec;
 use core::cell::RefCell;
 use core::marker::PhantomData;
 use embedded_hal::{delay::DelayNs, spi::SpiDevice};
@@ -88,18 +86,19 @@ pub struct SdMemory<
     const TYPE_CAPACITY: usize = { Calendar32k::TYPE_CAPACITY },
     const LABEL_CAPACITY: usize = { Calendar32k::LABEL_CAPACITY },
     const PROGRAM_CAPACITY: usize = { Calendar32k::PROGRAM_CAPACITY },
+    const RAM_CAPACITY: usize = { Calendar32k::RAM_CAPACITY },
 > {
     device: RefCell<DEVICE>,
     cache: RefCell<BlockCache>,
     base_block: u32,
     /// Exclusive end of addressable memory.
     memory_end: usize,
-    ram: Vec<U7>,
     capacities: PhantomData<
         fn() -> (
             [(); TYPE_CAPACITY],
             [(); LABEL_CAPACITY],
             [(); PROGRAM_CAPACITY],
+            [(); RAM_CAPACITY],
         ),
     >,
 }
@@ -109,7 +108,8 @@ impl<
         const TYPE_CAPACITY: usize,
         const LABEL_CAPACITY: usize,
         const PROGRAM_CAPACITY: usize,
-    > SdMemory<DEVICE, TYPE_CAPACITY, LABEL_CAPACITY, PROGRAM_CAPACITY>
+        const RAM_CAPACITY: usize,
+    > SdMemory<DEVICE, TYPE_CAPACITY, LABEL_CAPACITY, PROGRAM_CAPACITY, RAM_CAPACITY>
 where
     DEVICE: SdBlockDevice,
 {
@@ -130,7 +130,6 @@ where
             cache: RefCell::new(BlockCache::new()),
             base_block,
             memory_end: Self::IMAGE_WORDS,
-            ram: vec![0; usize::from(U14_MAX) + 1],
             capacities: PhantomData,
         }
     }
@@ -146,7 +145,7 @@ where
         spi: SPI,
         delay: DELAYER,
         base_block: u32,
-    ) -> SdMemory<SdCard<SPI, DELAYER>, TYPE_CAPACITY, LABEL_CAPACITY, PROGRAM_CAPACITY>
+    ) -> SdMemory<SdCard<SPI, DELAYER>, TYPE_CAPACITY, LABEL_CAPACITY, PROGRAM_CAPACITY, RAM_CAPACITY>
     where
         SPI: SpiDevice<u8>,
         DELAYER: DelayNs,
@@ -224,6 +223,53 @@ where
         Ok(f(&cache.bytes))
     }
 
+    fn update_block<R>(
+        &self,
+        block: u32,
+        f: impl FnOnce(&mut [u8; SD_BLOCK_SIZE]) -> R,
+    ) -> Result<R, MemoryError> {
+        let mut cache = self.cache.borrow_mut();
+        if cache.block != Some(block) {
+            self.device
+                .borrow_mut()
+                .read_block(block, &mut cache.bytes)?;
+            cache.block = Some(block);
+        }
+        let result = f(&mut cache.bytes);
+        self.device.borrow_mut().write_block(block, &cache.bytes)?;
+        Ok(result)
+    }
+
+    fn ram_range(&self, start: U14, len: usize) -> Result<Option<usize>, MemoryError> {
+        let start = usize::from(start);
+        let end = start.checked_add(len).ok_or(MemoryError::OutOfRange)?;
+        if end > RAM_CAPACITY {
+            return Err(MemoryError::OutOfRange);
+        }
+        if len == 0 {
+            return Ok(None);
+        }
+        let byte_start = self
+            .memory_end
+            .checked_mul(WORD_BYTES)
+            .and_then(|offset| offset.checked_add(start))
+            .ok_or(MemoryError::OutOfRange)?;
+        byte_start
+            .checked_add(len - 1)
+            .ok_or(MemoryError::OutOfRange)?;
+        Ok(Some(byte_start))
+    }
+
+    fn block_address(&self, byte_offset: usize) -> Result<(u32, usize), MemoryError> {
+        let block = self
+            .base_block
+            .checked_add(
+                u32::try_from(byte_offset / SD_BLOCK_SIZE).map_err(|_| MemoryError::OutOfRange)?,
+            )
+            .ok_or(MemoryError::OutOfRange)?;
+        Ok((block, byte_offset % SD_BLOCK_SIZE))
+    }
+
     fn read_image_word(&self, word_index: usize) -> Result<U14, MemoryError> {
         Ok(self.read_image_raw_word(word_index)? & U14_MAX)
     }
@@ -244,43 +290,59 @@ impl<
         const TYPE_CAPACITY: usize,
         const LABEL_CAPACITY: usize,
         const PROGRAM_CAPACITY: usize,
-    > Memory for SdMemory<DEVICE, TYPE_CAPACITY, LABEL_CAPACITY, PROGRAM_CAPACITY>
+        const RAM_CAPACITY: usize,
+    > Memory for SdMemory<DEVICE, TYPE_CAPACITY, LABEL_CAPACITY, PROGRAM_CAPACITY, RAM_CAPACITY>
 where
     DEVICE: SdBlockDevice,
 {
     fn read_ram_byte(&self, address: U14) -> Result<U7, MemoryError> {
-        self.ram
-            .get(usize::from(address))
-            .copied()
-            .ok_or(MemoryError::OutOfRange)
+        let byte_offset = self.ram_range(address, 1)?.ok_or(MemoryError::OutOfRange)?;
+        let (block, offset) = self.block_address(byte_offset)?;
+        self.with_block(block, |bytes| bytes[offset] & U7_MAX)
     }
     fn write_ram_byte(&mut self, address: U14, value: U7) -> Result<(), MemoryError> {
-        *self
-            .ram
-            .get_mut(usize::from(address))
-            .ok_or(MemoryError::OutOfRange)? = value & U7_MAX;
-        Ok(())
+        let byte_offset = self.ram_range(address, 1)?.ok_or(MemoryError::OutOfRange)?;
+        let (block, offset) = self.block_address(byte_offset)?;
+        self.update_block(block, |bytes| bytes[offset] = value & U7_MAX)
     }
     fn read_ram_bytes(&self, start: U14, output: &mut [U7]) -> Result<(), MemoryError> {
-        let start = usize::from(start);
-        let end = start
-            .checked_add(output.len())
-            .ok_or(MemoryError::OutOfRange)?;
-        let source = self.ram.get(start..end).ok_or(MemoryError::OutOfRange)?;
-        output.copy_from_slice(source);
+        let Some(mut byte_offset) = self.ram_range(start, output.len())? else {
+            return Ok(());
+        };
+        let mut copied = 0;
+        while copied < output.len() {
+            let (block, block_offset) = self.block_address(byte_offset)?;
+            let count = (SD_BLOCK_SIZE - block_offset).min(output.len() - copied);
+            self.with_block(block, |bytes| {
+                output[copied..copied + count]
+                    .copy_from_slice(&bytes[block_offset..block_offset + count]);
+            })?;
+            byte_offset += count;
+            copied += count;
+        }
+        for value in output {
+            *value &= U7_MAX;
+        }
         Ok(())
     }
     fn write_ram_bytes(&mut self, start: U14, values: &[U7]) -> Result<(), MemoryError> {
-        let start = usize::from(start);
-        let end = start
-            .checked_add(values.len())
-            .ok_or(MemoryError::OutOfRange)?;
-        let target = self
-            .ram
-            .get_mut(start..end)
-            .ok_or(MemoryError::OutOfRange)?;
-        for (target, value) in target.iter_mut().zip(values) {
-            *target = value & U7_MAX;
+        let Some(mut byte_offset) = self.ram_range(start, values.len())? else {
+            return Ok(());
+        };
+        let mut copied = 0;
+        while copied < values.len() {
+            let (block, block_offset) = self.block_address(byte_offset)?;
+            let count = (SD_BLOCK_SIZE - block_offset).min(values.len() - copied);
+            self.update_block(block, |bytes| {
+                for (target, value) in bytes[block_offset..block_offset + count]
+                    .iter_mut()
+                    .zip(&values[copied..copied + count])
+                {
+                    *target = *value & U7_MAX;
+                }
+            })?;
+            byte_offset += count;
+            copied += count;
         }
         Ok(())
     }
@@ -291,7 +353,7 @@ where
     }
 
     fn stack_pointer_start(&self) -> U14 {
-        self.ram.len().min(usize::from(U14_MAX)) as U14
+        RAM_CAPACITY.min(usize::from(U14_MAX)) as U14
     }
 
     fn get_type(&self, index: U14) -> Result<CalendarValueType, MemoryError> {

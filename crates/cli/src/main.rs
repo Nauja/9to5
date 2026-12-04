@@ -14,6 +14,7 @@ use nineto5_sck::unpack_path;
 use nineto5_sck::{compile_packer, packer_from_path_with_home};
 use std::error::Error;
 use std::fmt;
+use std::fmt::Write as _;
 use std::io::{self, Write};
 use std::path::Path;
 #[cfg(feature = "clap")]
@@ -180,23 +181,11 @@ fn run(schedule: &Path, home: Option<&Path>, max_steps: u64) -> Result<()> {
 }
 
 fn runtime_error_message(error: MachineError, package: &Package) -> String {
-    let type_reference = |index| calendar_type_name(package, index, 0);
-    match error {
-        MachineError::UnshelveAsTypeTooLargeForStack { type_index } => format!(
-            "{} is too large for the available stack in unshelve as",
-            type_reference(type_index)
-        ),
-        MachineError::ExpectedTypeOnStack {
-            syscall_id,
-            expected_type_index,
-            actual_type_index,
-        } => format!(
-            "syscall {syscall_id} expects {} on the stack, got {}",
-            type_reference(expected_type_index),
-            type_reference(actual_type_index)
-        ),
-        _ => error.message(),
-    }
+    let mut message = String::new();
+    let _ = nineto5_lang::write_machine_error_with(&mut message, error, |output, index| {
+        output.write_str(&calendar_type_name(package, index, 0))
+    });
+    message
 }
 
 fn calendar_type_name(package: &Package, index: u16, depth: u8) -> String {

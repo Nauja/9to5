@@ -13,6 +13,8 @@ pub mod bytecode;
 #[cfg(feature = "alloc")]
 pub mod calendar;
 #[cfg(feature = "alloc")]
+pub mod diagnostic;
+#[cfg(feature = "alloc")]
 pub mod immediate;
 #[cfg(feature = "alloc")]
 pub mod machine;
@@ -76,20 +78,27 @@ pub use source_map::{
 pub use spi::{SdBlockDevice, SdMemory, SpiMemory, SpiZeroMemory, SD_BLOCK_SIZE};
 
 #[cfg(feature = "alloc")]
+pub use diagnostic::{
+    report_error, report_machine_error, write_machine_error, write_machine_error_with,
+};
+#[cfg(feature = "alloc")]
 pub use machine::{
     BranchCond, CombineOp, ExecutionContextState, Machine, MachineError, MachineOptions,
     MachineStatus, ReturnFrame, SyscallFlow, RETURN_STACK_CAPACITY,
 };
+#[cfg(feature = "uart")]
+pub use syscall::EmbeddedReadService;
 #[cfg(all(feature = "alloc", feature = "gpio"))]
 pub use syscall::HalGpioService;
-#[cfg(all(feature = "alloc", feature = "std"))]
-pub use syscall::StdIoService;
-#[cfg(feature = "uart")]
-pub use syscall::UartIoService;
 #[cfg(feature = "alloc")]
-pub use syscall::{DefaultIoService, IoReadError, IoService, NullIoService};
+pub use syscall::{
+    DefaultPrintService, DefaultReadService, IoReadError, NullPrintService, NullReadService,
+    PrintService, ReadService, WritePrintService, WritePrintServiceBuilder,
+};
 #[cfg(feature = "alloc")]
 pub use syscall::{
     DefaultTimeService, GpioService, NullGpioService, NullTimeService, StdTimeService, Syscall,
     SyscallHandler, SyscallHandlerBuilder, TimeService,
 };
+#[cfg(feature = "std")]
+pub use syscall::{StdReadService, StdoutWriter};

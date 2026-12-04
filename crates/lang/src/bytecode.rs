@@ -1,13 +1,13 @@
 //! Calendar bytecode: executable instructions stored in calendar slots.
 
-use crate::std::vec::Vec;
 use crate::ImmediateValue;
 use nineto5_core::{Char, F14, I14, I7, U14, U7};
+use num_enum::{IntoPrimitive, TryFromPrimitive};
 use serde::ser::SerializeTuple;
 use serde::{Deserialize, Serialize};
 
 /// One-byte relational condition used by control-flow instructions.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, TryFromPrimitive)]
 #[repr(u8)]
 pub enum BranchCondition {
     /// Unconditional transfer.
@@ -193,7 +193,9 @@ impl Offset {
 }
 
 /// One operation in the path attached to a long record-field instruction.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, IntoPrimitive, TryFromPrimitive,
+)]
 #[repr(u8)]
 pub enum RecordPathStep {
     /// Add a precomputed day offset to the current base address. Payload is U14.
@@ -257,64 +259,7 @@ const _: [(); 1] = [(); core::mem::size_of::<RecordPathStep>()];
 
 /// Decode a record-path step stored as its direct program opcode.
 pub fn decode_record_path_step(word: U14) -> Option<RecordPathStep> {
-    match word {
-        0 => Some(RecordPathStep::Offset),
-        1 => Some(RecordPathStep::IndexLabel),
-        2 => Some(RecordPathStep::Dereference),
-        3 => Some(RecordPathStep::Reference),
-        4 => Some(RecordPathStep::Length),
-        5 => Some(RecordPathStep::Stop),
-        _ => None,
-    }
-}
-
-/// Encode a branch expression as a direct expression ID followed by its
-/// separately stored operand words.
-pub fn encode_branch_expression(value: &BranchExpression) -> Vec<U14> {
-    use BranchExpression as E;
-    enum Operand {
-        Immediate(ImmediateValue),
-        Label(LabelBase),
-    }
-    let (id, operand) = match *value {
-        E::Equal(value) => (0, Operand::Immediate(value)),
-        E::NotEqual(value) => (1, Operand::Immediate(value)),
-        E::Less(value) => (2, Operand::Immediate(value)),
-        E::Greater(value) => (3, Operand::Immediate(value)),
-        E::LessEqual(value) => (4, Operand::Immediate(value)),
-        E::GreaterEqual(value) => (5, Operand::Immediate(value)),
-        E::EqualLabel(value) => (6, Operand::Label(value)),
-        E::NotEqualLabel(value) => (7, Operand::Label(value)),
-        E::LessLabel(value) => (8, Operand::Label(value)),
-        E::GreaterLabel(value) => (9, Operand::Label(value)),
-        E::LessEqualLabel(value) => (10, Operand::Label(value)),
-        E::GreaterEqualLabel(value) => (11, Operand::Label(value)),
-        E::EqualRecordField(value) => (12, Operand::Label(value)),
-        E::NotEqualRecordField(value) => (13, Operand::Label(value)),
-        E::LessRecordField(value) => (14, Operand::Label(value)),
-        E::GreaterRecordField(value) => (15, Operand::Label(value)),
-        E::LessEqualRecordField(value) => (16, Operand::Label(value)),
-        E::GreaterEqualRecordField(value) => (17, Operand::Label(value)),
-    };
-    let mut words = Vec::with_capacity(3);
-    words.push(id);
-    match operand {
-        Operand::Immediate(value) => {
-            let (kind, bits) = match value {
-                ImmediateValue::U7(bits) => (0, U14::from(bits)),
-                ImmediateValue::I7(bits) => (1, U14::from(bits.bits())),
-                ImmediateValue::U14(bits) => (2, bits),
-                ImmediateValue::Type(bits) => (3, bits),
-                ImmediateValue::I14(bits) => (4, bits.bits()),
-                ImmediateValue::F14(bits) => (5, bits.bits()),
-                ImmediateValue::Char(bits) => (6, U14::from(bits)),
-            };
-            words.push(kind);
-            words.push(bits);
-        }
-        Operand::Label(label) => words.push(label.get()),
-    }
-    words
+    RecordPathStep::try_from(u8::try_from(word).ok()?).ok()
 }
 
 /// Number of operand words following a direct branch-expression ID.
@@ -474,14 +419,14 @@ pub enum Bytecode {
 }
 
 /// Kind of payload stored in the program word following an `Extended` opcode.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TryFromPrimitive)]
 #[repr(u8)]
 pub enum ExtendedArgKind {
     RecordField,
 }
 
 /// Type of the one-word operand that follows an `Immediate` opcode.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TryFromPrimitive)]
 #[repr(u8)]
 pub enum ImmediateArgKind {
     U14,
@@ -492,7 +437,7 @@ pub enum ImmediateArgKind {
 }
 
 /// Addressing form carried by a handoff or consult opcode.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TryFromPrimitive)]
 #[repr(u8)]
 pub enum BranchArgKind {
     ImmediateU14,
@@ -550,16 +495,16 @@ impl Bytecode {
         // Validate every encoded payload before constructing the repr(u8)
         // enum. This keeps malformed package data from creating an invalid enum.
         let valid_payload = match tag {
-            0 | 1 => value <= 9, // BranchCondition
+            0 | 1 => BranchCondition::try_from(value).is_ok(),
             2 | 4 | 6 | 10 | 14 | 18 | 21 | 24 | 27 | 30 | 35 | 38 | 41 | 44 | 47 | 50 | 53
-            | 56 | 80 | 83 | 86 | 88 => value <= 4, // ImmediateArgKind
+            | 56 | 80 | 83 | 86 | 88 => ImmediateArgKind::try_from(value).is_ok(),
             3 | 5 | 7 | 11 | 15 | 19 | 22 | 25 | 28 | 31 | 33 | 36 | 39 | 42 | 45 | 48 | 51
-            | 54 | 57 | 81 | 84 | 87 | 89 => value == 0, // ExtendedArgKind
+            | 54 | 57 | 81 | 84 | 87 | 89 => ExtendedArgKind::try_from(value).is_ok(),
             9 | 13 | 17 | 20 | 23 | 26 | 29 | 34 | 37 | 40 | 46 | 49 | 52 | 55 | 79 | 85 => {
                 value <= 0x7f
             } // Char / syscall ID
-            58..=77 => value <= 4, // BranchArgKind
-            82 => value <= 1,    // bool
+            58..=77 => BranchArgKind::try_from(value).is_ok(),
+            82 => value <= 1, // bool
             8 | 12 | 16 | 43 | 78 | 90 => true,
             _ => return None,
         };

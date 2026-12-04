@@ -2,7 +2,8 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use nineto5_lang::{
-    GpioService, Machine, MachineOptions, MachineStatus, NullIoService, TimeService,
+    GpioService, Machine, MachineOptions, MachineStatus, NullPrintService, NullReadService,
+    TimeService,
 };
 
 struct Clock(u32);
@@ -56,7 +57,8 @@ fn pico_clock_displays_bcd_hours_and_minutes_without_ghosting() {
         let display = Rc::new(RefCell::new(Display::default()));
         let mut machine = Machine::from_bytecode_calendar(package.clone(), MachineOptions);
         let handler = nineto5_lang::SyscallHandlerBuilder::default()
-            .io_service(NullIoService)
+            .print_service(NullPrintService)
+            .read_service(NullReadService)
             .gpio_service(Gpio(display.clone()))
             .time_service(Clock(seconds))
             .build()

@@ -2,10 +2,9 @@
 
 No-std UART and memory support for running 9to5 on RP2040-based boards.
 
-`UartIoService<U>` wraps any `embedded-io` UART that implements `ReadReady`,
-`Read`, and `Write`. The enabled UART in `rp2040-hal` provides these traits.
-The adapter returns `NoInput` while the receive FIFO is empty, allowing the
-machine to wait for input without blocking its execution loop.
+`EmbeddedReadService<R>` wraps an `embedded-io` UART reader that implements
+`Read`. UART output uses `WritePrintService<W>` with the UART writer as its
+`fmt::Write` backend.
 
 The default firmware loads a calendar from an SD card into SRAM at startup. The
 `embedded-calendar` feature instead embeds a compiled package in flash and

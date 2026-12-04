@@ -14,12 +14,11 @@ use crate::std::string::String;
 use crate::std::vec;
 use crate::std::vec::Vec;
 use crate::{U14, U14_MAX, U7, U7_MAX};
+use num_enum::{IntoPrimitive, TryFromPrimitive};
 use serde::{Deserialize, Serialize};
 use zerocopy::{AsBytes, FromBytes};
 
 const PACKAGE_MAGIC: &[u8; 4] = b"9T5C";
-const LEGACY_PACKAGE_VERSIONS: [u8; 2] = [1, 5];
-const LEGACY_PACKAGE_HEADER_SIZE: usize = 6;
 
 fn default_lang_version() -> String {
     String::from(env!("CARGO_PKG_VERSION"))
@@ -55,7 +54,18 @@ impl From<postcard::Error> for PackageDecodeError {
 
 /// Calendar address-space layout selected by the entry schedule's `memory`
 /// header.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    Copy,
+    Default,
+    PartialEq,
+    Eq,
+    Serialize,
+    Deserialize,
+    IntoPrimitive,
+    TryFromPrimitive,
+)]
 #[repr(u8)]
 pub enum CalendarType {
     #[default]
@@ -612,7 +622,7 @@ impl Package {
         bytes.extend_from_slice(PACKAGE_MAGIC);
         bytes.push(self.version.len() as u8);
         bytes.extend_from_slice(self.version.as_bytes());
-        bytes.push(self.calendar_type as u8);
+        bytes.push(u8::from(self.calendar_type));
         if self.calendar_type == CalendarType::Vec {
             for count in [self.type_count, self.label_count, self.program_count] {
                 let count = u16::try_from(count).map_err(|_| postcard::Error::SerdeSerCustom)?;
@@ -637,71 +647,29 @@ impl Package {
         }
         let invalid =
             || PackageDecodeError::InvalidPackage(postcard::Error::DeserializeBadEncoding);
-        if bytes.len() < LEGACY_PACKAGE_HEADER_SIZE {
+        if bytes.len() < PACKAGE_MAGIC.len() + 2 {
             return Err(PackageDecodeError::InvalidPackage(
                 postcard::Error::DeserializeUnexpectedEnd,
             ));
         }
-        let (version, calendar_type, image_start) = if LEGACY_PACKAGE_VERSIONS.contains(&bytes[4])
-            && bytes[5] <= 2
-        {
-            (
-                String::from("unknown"),
-                bytes[5],
-                LEGACY_PACKAGE_HEADER_SIZE,
-            )
-        } else {
-            let version_len = usize::from(bytes[4]);
-            if version_len == 0 {
-                return Err(invalid());
-            }
-            let version_start = 5usize;
-            let version_end = version_start.checked_add(version_len).ok_or_else(invalid)?;
-            let version =
-                core::str::from_utf8(bytes.get(version_start..version_end).ok_or_else(|| {
-                    PackageDecodeError::InvalidPackage(postcard::Error::DeserializeUnexpectedEnd)
-                })?)
-                .map_err(|_| invalid())?;
-            let calendar_type_offset = version_end;
-            let calendar_type = *bytes.get(calendar_type_offset).ok_or_else(|| {
+        let version_len = usize::from(bytes[4]);
+        if version_len == 0 {
+            return Err(invalid());
+        }
+        let version_start = 5usize;
+        let version_end = version_start.checked_add(version_len).ok_or_else(invalid)?;
+        let version =
+            core::str::from_utf8(bytes.get(version_start..version_end).ok_or_else(|| {
                 PackageDecodeError::InvalidPackage(postcard::Error::DeserializeUnexpectedEnd)
-            })?;
-            (
-                String::from(version),
-                calendar_type,
-                calendar_type_offset + 1,
-            )
-        };
-        let calendar_type = match calendar_type {
-            0 => CalendarType::Calendar32k,
-            1 => CalendarType::Calendar16k,
-            2 => CalendarType::Calendar8k,
-            3 => CalendarType::Calendar4k,
-            4 => CalendarType::CalendarRom16k,
-            5 => CalendarType::CalendarRom8k,
-            6 => CalendarType::CalendarRom4k,
-            7 => CalendarType::CalendarRom2k,
-            8 => CalendarType::CalendarRam16k,
-            9 => CalendarType::CalendarRam8k,
-            10 => CalendarType::CalendarRam4k,
-            11 => CalendarType::Vec,
-            12 => CalendarType::Calendar256,
-            13 => CalendarType::Calendar512,
-            14 => CalendarType::Calendar1k,
-            15 => CalendarType::Calendar2k,
-            16 => CalendarType::CalendarRom128,
-            17 => CalendarType::CalendarRam256,
-            18 => CalendarType::CalendarRom256,
-            19 => CalendarType::CalendarRam512,
-            20 => CalendarType::CalendarRom512,
-            21 => CalendarType::CalendarRam1k,
-            22 => CalendarType::CalendarRom1k,
-            23 => CalendarType::CalendarRam2k,
-            24 => CalendarType::Calendar128,
-            25 => CalendarType::Calendar64,
-            26 => CalendarType::CalendarRam128,
-            _ => return Err(invalid()),
-        };
+            })?)
+            .map_err(|_| invalid())?;
+        let calendar_type_offset = version_end;
+        let calendar_type = *bytes.get(calendar_type_offset).ok_or_else(|| {
+            PackageDecodeError::InvalidPackage(postcard::Error::DeserializeUnexpectedEnd)
+        })?;
+        let version = String::from(version);
+        let image_start = calendar_type_offset + 1;
+        let calendar_type = CalendarType::try_from(calendar_type).map_err(|_| invalid())?;
         let (type_count, label_count, program_count, image_start) =
             if calendar_type == CalendarType::Vec {
                 let counts_end = image_start.checked_add(6).ok_or_else(invalid)?;
@@ -977,6 +945,19 @@ impl Memory for Package {
         for (target, value) in target.iter_mut().zip(values) {
             *target = value & U7_MAX;
         }
+        Ok(())
+    }
+
+    fn clear_ram_range(&mut self, start: U14, count: usize) -> Result<(), MemoryError> {
+        let start = usize::from(start);
+        let end = start
+            .checked_add(count)
+            .filter(|&end| end <= self.ram.len() && end <= usize::from(U14_MAX) + 1)
+            .ok_or(MemoryError::OutOfRange)?;
+        self.ram
+            .get_mut(start..end)
+            .ok_or(MemoryError::OutOfRange)?
+            .fill(0);
         Ok(())
     }
 }

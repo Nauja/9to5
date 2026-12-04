@@ -415,7 +415,11 @@ impl Runtime {
                     continue;
                 }
                 let hour = nineto5_core::working_hour_at(slot).unwrap_or(0) as i64;
-                if !view.events.iter().any(|event| event.day == day && event.hour == hour) {
+                if !view
+                    .events
+                    .iter()
+                    .any(|event| event.day == day && event.hour == hour)
+                {
                     view.events.push(CalendarEvent {
                         day,
                         hour,
@@ -507,7 +511,11 @@ impl Runtime {
             data_day: Some(data_day),
             waiting_for_input,
             blocked: m.blocked,
-            error: m.status.error().map(|error| error.message()),
+            error: m.status.error().map(|error| {
+                let mut message = String::new();
+                let _ = nineto5_lang::write_machine_error(&mut message, error);
+                message
+            }),
             stack,
             brief_remaining,
         }

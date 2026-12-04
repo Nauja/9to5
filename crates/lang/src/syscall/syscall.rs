@@ -1,10 +1,11 @@
 //! Host syscall dispatch and language builtin syscall defaults.
 
 use super::gpio::{GpioService, NullGpioService};
-use super::io::{DefaultIoService, IoReadError, IoService};
+use super::print::{DefaultPrintService, PrintService};
+use super::read::{DefaultReadService, IoReadError, ReadService};
 use super::time::{DefaultTimeService, TimeService};
 use crate::calendar::CalendarValueType;
-use crate::machine::{Machine, MachineError, SyscallFlow};
+use crate::machine::{Machine, MachineError, SyscallFlow, RETURN_STACK_CAPACITY};
 use crate::Memory;
 use nineto5_core::{mask_for_width, unpack_u32_7, U14, U7};
 use num_enum::{IntoPrimitive, TryFromPrimitive};
@@ -179,19 +180,20 @@ impl Syscall {
 #[derive(derive_builder::Builder)]
 #[builder(pattern = "owned", no_std)]
 pub struct SyscallHandler<
-    I: IoService = DefaultIoService,
+    P: PrintService = DefaultPrintService,
+    R: ReadService = DefaultReadService,
     G: GpioService = NullGpioService,
     T: TimeService = DefaultTimeService,
 > {
-    io_service: I,
+    print_service: P,
+    read_service: R,
     gpio_service: G,
     time_service: T,
 }
 
-impl<I: IoService, G: GpioService, T: TimeService> SyscallHandler<I, G, T> {
-    pub fn report_machine_error(&self, trace: &[crate::U14], error: MachineError) {
-        self.io_service.report_machine_error(trace, error);
-        self.io_service.flush();
+impl<P: PrintService, R: ReadService, G: GpioService, T: TimeService> SyscallHandler<P, R, G, T> {
+    pub fn print_service(&self) -> &P {
+        &self.print_service
     }
 
     pub fn dispatch<M: Memory>(
@@ -209,12 +211,20 @@ impl<I: IoService, G: GpioService, T: TimeService> SyscallHandler<I, G, T> {
                 print_stack_value(self, machine, syscall == Syscall::Println)
             }
             Ok(Syscall::Trace) => {
-                let trace = machine.stack_trace();
-                self.io_service.print_trace(&trace);
-                self.io_service.flush();
+                let mut trace = [0; RETURN_STACK_CAPACITY + 1];
+                let mut len = 0;
+                let stack_len = machine.return_stack_len.min(RETURN_STACK_CAPACITY);
+                for frame in machine.return_stack[..stack_len].iter().rev() {
+                    trace[len] = frame.call_site;
+                    len += 1;
+                }
+                trace[len] = machine.instruction_pointer;
+                len += 1;
+                self.print_service.print_trace(&trace[..len]);
+                self.print_service.flush();
                 Ok(Some(SyscallFlow::Advance))
             }
-            Ok(Syscall::Brief) => match { self.io_service.read() } {
+            Ok(Syscall::Brief) => match { self.read_service.read() } {
                 Ok(character) if character as u32 <= U7::MAX as u32 => {
                     machine.push_scalar_value(character as u32, CalendarValueType::Char)?;
                     Ok(Some(SyscallFlow::Advance))
@@ -223,21 +233,21 @@ impl<I: IoService, G: GpioService, T: TimeService> SyscallHandler<I, G, T> {
                 Err(IoReadError::NoInput) => Ok(Some(SyscallFlow::WaitForInput)),
                 Err(IoReadError::Eof) => Err(MachineError::Runtime),
             },
-            Ok(Syscall::Peek) => match { self.io_service.read() } {
+            Ok(Syscall::Peek) => match { self.read_service.read() } {
                 Ok(character) if character as u32 <= U7::MAX as u32 => {
-                    self.io_service.unread(character);
+                    self.read_service.unread(character);
                     machine.push_scalar_value(character as u32, CalendarValueType::Char)?;
                     Ok(Some(SyscallFlow::Advance))
                 }
                 Ok(character) => {
-                    self.io_service.unread(character);
+                    self.read_service.unread(character);
                     Err(MachineError::Runtime)
                 }
                 Err(IoReadError::NoInput) => Ok(Some(SyscallFlow::WaitForInput)),
                 Err(IoReadError::Eof) => Err(MachineError::Runtime),
             },
             Ok(Syscall::Flush) => {
-                self.io_service.flush();
+                self.print_service.flush();
                 Ok(Some(SyscallFlow::Advance))
             }
             Ok(Syscall::Sleep) => {
@@ -268,7 +278,7 @@ impl<I: IoService, G: GpioService, T: TimeService> SyscallHandler<I, G, T> {
                 Ok(Some(SyscallFlow::Advance))
             }
             Ok(Syscall::Type) => {
-                let (type_index, _) = machine.stack_value()?;
+                let type_index = machine.stack_value_type_index()?;
                 machine.push_scalar_value(u32::from(type_index), CalendarValueType::Type)?;
                 Ok(Some(SyscallFlow::Advance))
             }
@@ -361,7 +371,7 @@ impl<I: IoService, G: GpioService, T: TimeService> SyscallHandler<I, G, T> {
                 Ok(kind == CalendarValueType::Label)
             }),
             Ok(Syscall::IsInstance) => {
-                let (requested_type_index, _) = machine.stack_value()?;
+                let requested_type_index = machine.stack_value_type_index()?;
                 let (requested_kind, requested_index) = machine.pop_scalar_calendar_type()?;
                 if requested_kind != CalendarValueType::Type {
                     return Err(type_mismatch(
@@ -370,7 +380,7 @@ impl<I: IoService, G: GpioService, T: TimeService> SyscallHandler<I, G, T> {
                         requested_type_index,
                     ));
                 }
-                let (value_type_index, value_payload) = machine.stack_value()?;
+                let value_type_index = machine.stack_value_type_index()?;
                 let value_kind = machine
                     .get_type(value_type_index)
                     .map_err(|_| MachineError::Runtime)?;
@@ -381,7 +391,9 @@ impl<I: IoService, G: GpioService, T: TimeService> SyscallHandler<I, G, T> {
                         value_type_index,
                     ));
                 }
-                let actual_index = unpack_u32_7(&value_payload) as U14;
+                let mut value_payload = [0; 2];
+                let (_, value_payload_len) = machine.stack_value_into(&mut value_payload)?;
+                let actual_index = unpack_u32_7(&value_payload[..value_payload_len]) as U14;
                 machine.push_scalar_value(
                     u32::from(machine.same_type(actual_index, requested_index as U14)),
                     CalendarValueType::Bool,
@@ -502,14 +514,16 @@ fn stack_type_argument<M: Memory>(
     machine: &mut Machine<M>,
     syscall: Syscall,
 ) -> Result<U14, MachineError> {
-    let (value_type, payload) = machine.stack_value()?;
+    let value_type = machine.stack_value_type_index()?;
     let kind = machine
         .get_type(value_type)
         .map_err(|_| MachineError::Runtime)?;
     if kind != CalendarValueType::Type {
         return Err(type_mismatch(machine, syscall, value_type));
     }
-    Ok(unpack_u32_7(&payload) as U14)
+    let mut payload = [0; 2];
+    let (_, payload_len) = machine.stack_value_into(&mut payload)?;
+    Ok(unpack_u32_7(&payload[..payload_len]) as U14)
 }
 
 fn type_mismatch<M: Memory>(
@@ -529,20 +543,20 @@ fn type_mismatch<M: Memory>(
     }
 }
 
-fn print_stack_value<M: Memory, I: IoService, G: GpioService, T: TimeService>(
-    handler: &SyscallHandler<I, G, T>,
+fn print_stack_value<M: Memory, P: PrintService, R: ReadService, G: GpioService, T: TimeService>(
+    handler: &SyscallHandler<P, R, G, T>,
     machine: &mut Machine<M>,
     newline: bool,
 ) -> Result<Option<SyscallFlow>, MachineError> {
-    let (type_index, _) = machine.stack_value()?;
-    handler.io_service.print_value(
+    let type_index = machine.stack_value_type_index()?;
+    handler.print_service.print_value(
         machine.stack_value_address(),
         type_index,
         machine.syscall_memory(),
         newline,
     )?;
-    machine.pop_value()?;
-    handler.io_service.flush();
+    machine.discard_stack_record()?;
+    handler.print_service.flush();
     Ok(Some(SyscallFlow::Advance))
 }
 

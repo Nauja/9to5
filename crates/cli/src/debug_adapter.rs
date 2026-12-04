@@ -12,10 +12,22 @@ use nineto5_sck::{compile_packer, packer_from_path_with_home, unpack_path};
 use serde_json::{json, Value};
 use std::{
     collections::HashSet,
+    fmt::Write as FmtWrite,
     io::{self, BufRead, Write},
     path::PathBuf,
     sync::{mpsc, Arc, Mutex},
 };
+
+fn machine_error_message<M: Memory>(memory: &M, error: nineto5_lang::MachineError) -> String {
+    let mut message = String::new();
+    let _ = nineto5_lang::write_machine_error_with(&mut message, error, |output, index| {
+        match memory.get_type(index) {
+            Ok(kind) => write!(output, "{kind:?}"),
+            Err(_) => write!(output, "type index {index}"),
+        }
+    });
+    message
+}
 
 struct Protocol<W> {
     writer: W,
@@ -280,7 +292,7 @@ impl Session {
                     protocol.event("terminated", json!({}))?;
                     return Ok(true);
                 }
-                let message = error.message();
+                let message = machine_error_message(&self.machine.memory, *error);
                 self.execution = None;
                 self.stopped_on_error = true;
                 protocol.event("stopped", json!({"reason":"exception", "text":message, "threadId":1, "allThreadsStopped":true}))?;
@@ -370,7 +382,7 @@ impl Session {
         match format_value_at(address, type_index, memory, &memory.source_map.record_types) {
             Ok(value) if is_text => format!("{value:?}"),
             Ok(value) => value,
-            Err(error) => format!("<{}>", error.message()),
+            Err(error) => format!("<{}>", machine_error_message(memory, error)),
         }
     }
 
@@ -378,7 +390,7 @@ impl Session {
         let entries = self
             .machine
             .operand_stack_entries()
-            .map_err(|error| anyhow!(error.message()))?;
+            .map_err(|error| anyhow!(machine_error_message(&self.machine.memory, error)))?;
         let used = self.machine.memory.stack_pointer_start() - self.machine.stack_pointer;
         let mut variables = vec![
             json!({"name":"Value count", "value":entries.len().to_string(), "variablesReference":0}),

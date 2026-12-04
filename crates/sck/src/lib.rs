@@ -2945,7 +2945,8 @@ mod tests {
 
     fn run_machine<M: nineto5_lang::Memory>(machine: &mut nineto5_lang::Machine<M>, limit: u64) {
         let handler = nineto5_lang::SyscallHandlerBuilder::default()
-            .io_service(nineto5_lang::NullIoService)
+            .print_service(nineto5_lang::NullPrintService)
+            .read_service(nineto5_lang::NullReadService)
             .gpio_service(nineto5_lang::NullGpioService)
             .time_service(nineto5_lang::StdTimeService)
             .build()

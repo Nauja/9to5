@@ -3,8 +3,6 @@
 
 use crate::calendar::{Calendar32k, CalendarValueType, Label};
 use crate::memory::{Memory, MemoryError};
-use alloc::vec;
-use alloc::vec::Vec;
 use core::cell::RefCell;
 use core::marker::PhantomData;
 use embedded_hal::spi::{Operation, SpiDevice};
@@ -13,8 +11,8 @@ use nineto5_core::{U14, U14_MAX, U7, U7_MAX};
 const READ_COMMAND: u8 = 0x03;
 const WORD_BYTES: usize = 2;
 
-/// `Memory` backed by an SPI RAM chip with the standard read/write command
-/// protocol (`0x03`/`0x02`) and a 16-bit byte address.
+/// `Memory` with cached calendar tables and SPI-backed RAM, using the standard
+/// read/write command protocol (`0x03`/`0x02`) and a 16-bit byte address.
 ///
 /// [`Self::load`] reads the type descriptors, spans, label addresses, and entry
 /// address from the full calendar image already stored on the device. The SPI
@@ -25,6 +23,7 @@ pub struct SpiMemory<
     const TYPE_CAPACITY: usize = { Calendar32k::TYPE_CAPACITY },
     const LABEL_CAPACITY: usize = { Calendar32k::LABEL_CAPACITY },
     const PROGRAM_CAPACITY: usize = { Calendar32k::PROGRAM_CAPACITY },
+    const RAM_CAPACITY: usize = { Calendar32k::RAM_CAPACITY },
 > {
     spi: RefCell<SPI>,
     start_address: U14,
@@ -32,10 +31,10 @@ pub struct SpiMemory<
     type_spans: [U14; TYPE_CAPACITY],
     labels: [U14; LABEL_CAPACITY],
     label_kinds: [U14; LABEL_CAPACITY],
-    ram: Vec<U7>,
 }
 
-/// SPI-backed [`Memory`] implementation that keeps no calendar tables in RAM.
+/// SPI-backed [`Memory`] implementation that keeps no calendar image or RAM
+/// contents in local memory.
 ///
 /// Type descriptors, type spans, label addresses, and the entry label are read
 /// from the image whenever requested. This trades additional SPI transactions
@@ -46,14 +45,15 @@ pub struct SpiZeroMemory<
     const TYPE_CAPACITY: usize = { Calendar32k::TYPE_CAPACITY },
     const LABEL_CAPACITY: usize = { Calendar32k::LABEL_CAPACITY },
     const PROGRAM_CAPACITY: usize = { Calendar32k::PROGRAM_CAPACITY },
+    const RAM_CAPACITY: usize = { Calendar32k::RAM_CAPACITY },
 > {
     spi: RefCell<SPI>,
-    ram: Vec<U7>,
     capacities: PhantomData<
         fn() -> (
             [(); TYPE_CAPACITY],
             [(); LABEL_CAPACITY],
             [(); PROGRAM_CAPACITY],
+            [(); RAM_CAPACITY],
         ),
     >,
 }
@@ -63,7 +63,8 @@ impl<
         const TYPE_CAPACITY: usize,
         const LABEL_CAPACITY: usize,
         const PROGRAM_CAPACITY: usize,
-    > SpiZeroMemory<SPI, TYPE_CAPACITY, LABEL_CAPACITY, PROGRAM_CAPACITY>
+        const RAM_CAPACITY: usize,
+    > SpiZeroMemory<SPI, TYPE_CAPACITY, LABEL_CAPACITY, PROGRAM_CAPACITY, RAM_CAPACITY>
 where
     SPI: SpiDevice<u8>,
 {
@@ -73,13 +74,13 @@ where
     const LABEL_KINDS_START: usize = Self::LABELS_START + LABEL_CAPACITY;
     const PROGRAM_START: usize = 2 * TYPE_CAPACITY + 2 * LABEL_CAPACITY;
     const METADATA_START: usize = Self::PROGRAM_START + PROGRAM_CAPACITY;
+    const RAM_START: usize = (Self::METADATA_START + Calendar32k::METADATA_WORDS) * WORD_BYTES;
 
     /// Create a runtime view over an already populated SPI calendar image.
     /// This does not read or cache any part of the image.
     pub fn new(spi: SPI) -> Self {
         Self {
             spi: RefCell::new(spi),
-            ram: vec![0; usize::from(U14_MAX) + 1],
             capacities: PhantomData,
         }
     }
@@ -108,6 +109,45 @@ where
             .map_err(|_| MemoryError::Unavailable)
     }
 
+    fn write_bytes(&self, address: u16, bytes: &[u8]) -> Result<(), MemoryError> {
+        let header = [0x02, (address >> 8) as u8, address as u8];
+        self.spi
+            .borrow_mut()
+            .transaction(&mut [Operation::Write(&header), Operation::Write(bytes)])
+            .map_err(|_| MemoryError::Unavailable)
+    }
+
+    fn ram_byte_address(address: U14) -> Result<u16, MemoryError> {
+        let offset = usize::from(address);
+        if offset >= RAM_CAPACITY {
+            return Err(MemoryError::OutOfRange);
+        }
+        u16::try_from(
+            Self::RAM_START
+                .checked_add(offset)
+                .ok_or(MemoryError::OutOfRange)?,
+        )
+        .map_err(|_| MemoryError::OutOfRange)
+    }
+
+    fn ram_range_address(start: U14, len: usize) -> Result<Option<u16>, MemoryError> {
+        let start = usize::from(start);
+        let end = start.checked_add(len).ok_or(MemoryError::OutOfRange)?;
+        if end > RAM_CAPACITY {
+            return Err(MemoryError::OutOfRange);
+        }
+        if len == 0 {
+            return Ok(None);
+        }
+        let address =
+            Self::ram_byte_address(start.try_into().map_err(|_| MemoryError::OutOfRange)?)?;
+        let last_address = Self::RAM_START
+            .checked_add(end - 1)
+            .ok_or(MemoryError::OutOfRange)?;
+        u16::try_from(last_address).map_err(|_| MemoryError::OutOfRange)?;
+        Ok(Some(address))
+    }
+
     fn read_image_word(&self, index: usize) -> Result<U14, MemoryError> {
         let index = U14::try_from(index).map_err(|_| MemoryError::OutOfRange)?;
         let address = Self::byte_address(index)?;
@@ -122,43 +162,30 @@ impl<
         const TYPE_CAPACITY: usize,
         const LABEL_CAPACITY: usize,
         const PROGRAM_CAPACITY: usize,
-    > Memory for SpiZeroMemory<SPI, TYPE_CAPACITY, LABEL_CAPACITY, PROGRAM_CAPACITY>
+        const RAM_CAPACITY: usize,
+    > Memory for SpiZeroMemory<SPI, TYPE_CAPACITY, LABEL_CAPACITY, PROGRAM_CAPACITY, RAM_CAPACITY>
 where
     SPI: SpiDevice<u8>,
 {
     fn read_ram_byte(&self, address: U14) -> Result<U7, MemoryError> {
-        self.ram
-            .get(usize::from(address))
-            .copied()
-            .ok_or(MemoryError::OutOfRange)
+        let address = Self::ram_byte_address(address)?;
+        let mut byte = [0];
+        self.read_bytes(address, &mut byte)?;
+        Ok(byte[0] & U7_MAX)
     }
     fn write_ram_byte(&mut self, address: U14, value: U7) -> Result<(), MemoryError> {
-        *self
-            .ram
-            .get_mut(usize::from(address))
-            .ok_or(MemoryError::OutOfRange)? = value & U7_MAX;
-        Ok(())
+        let address = Self::ram_byte_address(address)?;
+        self.write_bytes(address, &[value & U7_MAX])
     }
     fn read_ram_bytes(&self, start: U14, output: &mut [U7]) -> Result<(), MemoryError> {
-        let start = usize::from(start);
-        let end = start
-            .checked_add(output.len())
-            .ok_or(MemoryError::OutOfRange)?;
-        let source = self.ram.get(start..end).ok_or(MemoryError::OutOfRange)?;
-        output.copy_from_slice(source);
+        if let Some(address) = Self::ram_range_address(start, output.len())? {
+            self.read_bytes(address, output)?;
+        }
         Ok(())
     }
     fn write_ram_bytes(&mut self, start: U14, values: &[U7]) -> Result<(), MemoryError> {
-        let start = usize::from(start);
-        let end = start
-            .checked_add(values.len())
-            .ok_or(MemoryError::OutOfRange)?;
-        let target = self
-            .ram
-            .get_mut(start..end)
-            .ok_or(MemoryError::OutOfRange)?;
-        for (target, value) in target.iter_mut().zip(values) {
-            *target = value & U7_MAX;
+        if let Some(address) = Self::ram_range_address(start, values.len())? {
+            self.write_bytes(address, values)?;
         }
         Ok(())
     }
@@ -169,7 +196,7 @@ where
     }
 
     fn stack_pointer_start(&self) -> U14 {
-        self.ram.len().min(usize::from(U14_MAX)) as U14
+        RAM_CAPACITY.min(usize::from(U14_MAX)) as U14
     }
 
     fn get_type(&self, index: U14) -> Result<CalendarValueType, MemoryError> {
@@ -223,7 +250,8 @@ impl<
         const TYPE_CAPACITY: usize,
         const LABEL_CAPACITY: usize,
         const PROGRAM_CAPACITY: usize,
-    > SpiMemory<SPI, TYPE_CAPACITY, LABEL_CAPACITY, PROGRAM_CAPACITY>
+        const RAM_CAPACITY: usize,
+    > SpiMemory<SPI, TYPE_CAPACITY, LABEL_CAPACITY, PROGRAM_CAPACITY, RAM_CAPACITY>
 where
     SPI: SpiDevice<u8>,
 {
@@ -233,6 +261,7 @@ where
     const LABEL_KINDS_START: usize = Self::LABELS_START + LABEL_CAPACITY;
     const PROGRAM_START: usize = 2 * TYPE_CAPACITY + 2 * LABEL_CAPACITY;
     const METADATA_START: usize = Self::PROGRAM_START + PROGRAM_CAPACITY;
+    const RAM_START: usize = (Self::METADATA_START + Calendar32k::METADATA_WORDS) * WORD_BYTES;
 
     /// Read calendar metadata from an SPI RAM image and prepare a runtime view.
     ///
@@ -247,7 +276,6 @@ where
             type_spans: [0; TYPE_CAPACITY],
             labels: [0; LABEL_CAPACITY],
             label_kinds: [0; LABEL_CAPACITY],
-            ram: vec![0; usize::from(U14_MAX) + 1],
         };
 
         for offset in 0..TYPE_CAPACITY {
@@ -299,6 +327,45 @@ where
         spi.transaction(&mut [Operation::Write(&header), Operation::Read(bytes)])
             .map_err(|_| MemoryError::Unavailable)
     }
+
+    fn write_bytes(&self, address: u16, bytes: &[u8]) -> Result<(), MemoryError> {
+        let header = [0x02, (address >> 8) as u8, address as u8];
+        self.spi
+            .borrow_mut()
+            .transaction(&mut [Operation::Write(&header), Operation::Write(bytes)])
+            .map_err(|_| MemoryError::Unavailable)
+    }
+
+    fn ram_byte_address(address: U14) -> Result<u16, MemoryError> {
+        let offset = usize::from(address);
+        if offset >= RAM_CAPACITY {
+            return Err(MemoryError::OutOfRange);
+        }
+        u16::try_from(
+            Self::RAM_START
+                .checked_add(offset)
+                .ok_or(MemoryError::OutOfRange)?,
+        )
+        .map_err(|_| MemoryError::OutOfRange)
+    }
+
+    fn ram_range_address(start: U14, len: usize) -> Result<Option<u16>, MemoryError> {
+        let start = usize::from(start);
+        let end = start.checked_add(len).ok_or(MemoryError::OutOfRange)?;
+        if end > RAM_CAPACITY {
+            return Err(MemoryError::OutOfRange);
+        }
+        if len == 0 {
+            return Ok(None);
+        }
+        let address =
+            Self::ram_byte_address(start.try_into().map_err(|_| MemoryError::OutOfRange)?)?;
+        let last_address = Self::RAM_START
+            .checked_add(end - 1)
+            .ok_or(MemoryError::OutOfRange)?;
+        u16::try_from(last_address).map_err(|_| MemoryError::OutOfRange)?;
+        Ok(Some(address))
+    }
 }
 
 impl<
@@ -306,43 +373,30 @@ impl<
         const TYPE_CAPACITY: usize,
         const LABEL_CAPACITY: usize,
         const PROGRAM_CAPACITY: usize,
-    > Memory for SpiMemory<SPI, TYPE_CAPACITY, LABEL_CAPACITY, PROGRAM_CAPACITY>
+        const RAM_CAPACITY: usize,
+    > Memory for SpiMemory<SPI, TYPE_CAPACITY, LABEL_CAPACITY, PROGRAM_CAPACITY, RAM_CAPACITY>
 where
     SPI: SpiDevice<u8>,
 {
     fn read_ram_byte(&self, address: U14) -> Result<U7, MemoryError> {
-        self.ram
-            .get(usize::from(address))
-            .copied()
-            .ok_or(MemoryError::OutOfRange)
+        let address = Self::ram_byte_address(address)?;
+        let mut byte = [0];
+        self.read_bytes(address, &mut byte)?;
+        Ok(byte[0] & U7_MAX)
     }
     fn write_ram_byte(&mut self, address: U14, value: U7) -> Result<(), MemoryError> {
-        *self
-            .ram
-            .get_mut(usize::from(address))
-            .ok_or(MemoryError::OutOfRange)? = value & U7_MAX;
-        Ok(())
+        let address = Self::ram_byte_address(address)?;
+        self.write_bytes(address, &[value & U7_MAX])
     }
     fn read_ram_bytes(&self, start: U14, output: &mut [U7]) -> Result<(), MemoryError> {
-        let start = usize::from(start);
-        let end = start
-            .checked_add(output.len())
-            .ok_or(MemoryError::OutOfRange)?;
-        let source = self.ram.get(start..end).ok_or(MemoryError::OutOfRange)?;
-        output.copy_from_slice(source);
+        if let Some(address) = Self::ram_range_address(start, output.len())? {
+            self.read_bytes(address, output)?;
+        }
         Ok(())
     }
     fn write_ram_bytes(&mut self, start: U14, values: &[U7]) -> Result<(), MemoryError> {
-        let start = usize::from(start);
-        let end = start
-            .checked_add(values.len())
-            .ok_or(MemoryError::OutOfRange)?;
-        let target = self
-            .ram
-            .get_mut(start..end)
-            .ok_or(MemoryError::OutOfRange)?;
-        for (target, value) in target.iter_mut().zip(values) {
-            *target = value & U7_MAX;
+        if let Some(address) = Self::ram_range_address(start, values.len())? {
+            self.write_bytes(address, values)?;
         }
         Ok(())
     }
@@ -351,7 +405,7 @@ where
     }
 
     fn stack_pointer_start(&self) -> U14 {
-        self.ram.len().min(usize::from(U14_MAX)) as U14
+        RAM_CAPACITY.min(usize::from(U14_MAX)) as U14
     }
 
     fn get_type(&self, index: U14) -> Result<CalendarValueType, MemoryError> {

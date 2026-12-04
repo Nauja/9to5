@@ -101,6 +101,19 @@ impl Memory for CalendarRam {
         }
         Ok(())
     }
+
+    fn clear_ram_range(&mut self, start: U14, count: usize) -> Result<(), MemoryError> {
+        let start = usize::from(start);
+        let end = start
+            .checked_add(count)
+            .filter(|&end| end <= self.bytes.len() && end <= usize::from(U14_MAX) + 1)
+            .ok_or(MemoryError::OutOfRange)?;
+        self.bytes
+            .get_mut(start..end)
+            .ok_or(MemoryError::OutOfRange)?
+            .fill(0);
+        Ok(())
+    }
 }
 
 impl<const RAM_COUNT: usize> Default for CalendarFixedRam<RAM_COUNT> {
@@ -174,6 +187,19 @@ impl<const RAM_COUNT: usize> Memory for CalendarFixedRam<RAM_COUNT> {
         for (target, value) in target.iter_mut().zip(values) {
             *target = value & U7_MAX;
         }
+        Ok(())
+    }
+
+    fn clear_ram_range(&mut self, start: U14, count: usize) -> Result<(), MemoryError> {
+        let start = usize::from(start);
+        let end = start
+            .checked_add(count)
+            .filter(|&end| end <= RAM_COUNT && end <= usize::from(U14_MAX) + 1)
+            .ok_or(MemoryError::OutOfRange)?;
+        self.bytes
+            .get_mut(start..end)
+            .ok_or(MemoryError::OutOfRange)?
+            .fill(0);
         Ok(())
     }
 }

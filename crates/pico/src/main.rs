@@ -28,9 +28,9 @@ use hal::uart::{DataBits, StopBits, UartConfig, UartPeripheral};
 #[cfg(not(feature = "embedded-calendar"))]
 use nineto5_lang::SD_BLOCK_SIZE;
 use nineto5_lang::{
-    GpioService, HalGpioService, IoService, Machine, MachineOptions, MachineStatus, Memory,
-    MemoryError, SdBlockDevice, SdMemory, SyscallFlow, SyscallHandler, SyscallHandlerBuilder,
-    TimeService, UartIoService,
+    EmbeddedReadService, GpioService, HalGpioService, Machine, MachineOptions, MachineStatus,
+    Memory, MemoryError, PrintService, ReadService, SdBlockDevice, SdMemory, SyscallFlow,
+    SyscallHandler, SyscallHandlerBuilder, TimeService, WritePrintServiceBuilder,
 };
 use panic_halt as _;
 use rp2040_hal as hal;
@@ -540,15 +540,16 @@ impl UnknownSyscallHandler for PicoUnknown {
     }
 }
 
-struct PicoSyscallHandler<I: IoService, G: GpioService> {
-    language: SyscallHandler<I, G, PicoTimeService>,
+struct PicoSyscallHandler<P: PrintService, R: ReadService, G: GpioService> {
+    language: SyscallHandler<P, R, G, PicoTimeService>,
 }
 
-impl<I: IoService, G: GpioService> PicoSyscallHandler<I, G> {
-    fn new(io: I, gpio: G, time: PicoTimeService) -> Self {
+impl<P: PrintService, R: ReadService, G: GpioService> PicoSyscallHandler<P, R, G> {
+    fn new(print_service: P, read_service: R, gpio: G, time: PicoTimeService) -> Self {
         Self {
             language: SyscallHandlerBuilder::default()
-                .io_service(io)
+                .print_service(print_service)
+                .read_service(read_service)
                 .gpio_service(gpio)
                 .time_service(time)
                 .build()
@@ -567,8 +568,13 @@ impl<I: IoService, G: GpioService> PicoSyscallHandler<I, G> {
         self.language.dispatch(id, machine)
     }
 
-    fn language_handler(&self) -> &SyscallHandler<I, G, PicoTimeService> {
-        &self.language
+    fn report_error<M: Memory>(&self, machine: &Machine<M>)
+    where
+        for<'a> &'a P: core::fmt::Write,
+    {
+        let mut output = self.language.print_service();
+        let _ = nineto5_lang::report_error(&mut output, machine);
+        self.language.print_service().flush();
     }
 
     fn dispatch_extra<M: Memory>(
@@ -659,9 +665,15 @@ fn main() -> ! {
         );
         clock::Ds3231Clock::new(i2c)
     };
-    let io = UartIoService::new(uart);
+    let (uart_reader, uart_writer) = uart.split();
+    let print_service = WritePrintServiceBuilder::default()
+        .writer(uart_writer)
+        .build()
+        .expect("UART output is configured");
+    let read_service = EmbeddedReadService::new(uart_reader);
     let handler = PicoSyscallHandler::new(
-        io,
+        print_service,
+        read_service,
         gpio_service,
         PicoTimeService {
             timer,
@@ -736,7 +748,7 @@ fn main() -> ! {
             MachineStatus::WaitingForInput => machine.resume(),
             MachineStatus::Running => {}
             MachineStatus::Error(_) => {
-                machine.report_error(handler.language_handler());
+                handler.report_error(&machine);
                 loop {
                     cortex_m::asm::wfi();
                 }

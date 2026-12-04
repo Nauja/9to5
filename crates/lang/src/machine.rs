@@ -5,12 +5,10 @@ use crate::bytecode::{
 };
 use crate::bytecode::{Bytecode, ExtendedArgKind};
 use crate::memory::MemoryError;
-use crate::syscall::{GpioService, IoService, SyscallHandler};
 use crate::ImmediateValue;
 use crate::{CalendarValueType, Memory};
+#[cfg(test)]
 use alloc::string::String;
-use alloc::vec;
-use alloc::vec::Vec;
 use nineto5_core::mask_for_width;
 use nineto5_core::{
     cells_for_width, pack_u32_7, unpack_u32_7, CalendarDay, DataPointer, F14, I14, U14, U14_MAX, U7,
@@ -66,11 +64,6 @@ impl RuntimeInstruction {
 
 fn truncate_u32(value: u32, width: u8) -> u32 {
     value & mask_for_width(width)
-}
-
-fn le_bytes_u32(value: u32, width: u8) -> Vec<u8> {
-    let digits = pack_u32_7(truncate_u32(value, width));
-    digits[..usize::from(cells_for_width(width))].to_vec()
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -130,36 +123,6 @@ pub enum MachineError {
     Runtime,
 }
 
-impl MachineError {
-    /// Format this error for a user-facing runtime report.
-    pub fn message(self) -> String {
-        match self {
-            MachineError::InstructionMemoryEnded => "instruction memory ended before a return".into(),
-            MachineError::InstructionAddressOverflow => "instruction address overflow".into(),
-            MachineError::StackOverflow => "stack overflow".into(),
-            MachineError::StackUnderflow => "stack underflow".into(),
-            MachineError::UnshelveAsTypeTooLargeForStack { type_index } => {
-                alloc::format!(
-                    "type index {type_index} is too large for the available stack in unshelve as"
-                )
-            }
-            MachineError::Syscall { id } => alloc::format!("syscall {id} failed"),
-            MachineError::UnknownSyscall { id } => alloc::format!("unknown syscall {id}"),
-            MachineError::ExpectedTypeOnStack { syscall_id, expected_type_index, actual_type_index } => alloc::format!("syscall {syscall_id} expects type index {expected_type_index} on the stack, got type index {actual_type_index}"),
-            MachineError::Memory(error) => error.message(),
-            MachineError::InvalidValueSize => "typed value has an invalid size".into(),
-            MachineError::InvalidTypeIndex(index) => alloc::format!("unknown calendar type index {index}"),
-            MachineError::UnknownLabelIndex { index } => alloc::format!("unknown label index {index}"),
-            MachineError::UnknownArrayIndexLabel => "unknown array index label".into(),
-            MachineError::RecordPathAddressOverflow => "record path address overflow".into(),
-            MachineError::RecordPathArrayOffsetOverflow => "record path array offset overflow".into(),
-            MachineError::RecordPathAddressOutsideMemory => "record path address is outside memory".into(),
-            MachineError::InvalidControlTransferTarget => "control transfer target is not an instruction label".into(),
-            MachineError::Runtime => "runtime error".into(),
-        }
-    }
-}
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SyscallFlow {
     Advance,
@@ -184,12 +147,6 @@ pub enum CombineOp {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ExecutionContextState {
     pub pc: U14,
-}
-
-#[derive(Debug, Clone)]
-struct StackValue {
-    type_index: U14,
-    bytes: Vec<U7>,
 }
 
 #[derive(Debug, Clone, Copy, Default)]
@@ -226,7 +183,7 @@ pub struct Machine<M: Memory> {
     /// `U14_MAX` is the empty-stack boundary.
     pub stack_pointer: CalendarDay,
     pub return_stack: [ReturnFrame; RETURN_STACK_CAPACITY],
-    return_stack_len: usize,
+    pub return_stack_len: usize,
 }
 
 #[derive(Debug, Default, Clone, Copy)]
@@ -308,27 +265,6 @@ impl<M: Memory> Machine<M> {
         self.pending_task_root_return = false;
         self.stack_pointer = self.memory.stack_pointer_start();
         self.return_stack_len = 0;
-    }
-
-    /// Print the retained failure, including an address-only call trace, via
-    /// the configured host I/O service. This uses a fixed stack buffer so the
-    /// failure path does not need to allocate another trace vector.
-    pub fn report_error<I: IoService, G: GpioService, T: crate::TimeService>(
-        &self,
-        handler: &SyscallHandler<I, G, T>,
-    ) {
-        let MachineStatus::Error(error) = self.status else {
-            return;
-        };
-        let mut trace = [0; RETURN_STACK_CAPACITY + 1];
-        let mut len = 0;
-        for frame in self.return_stack_frames().iter().rev() {
-            trace[len] = frame.call_site;
-            len += 1;
-        }
-        trace[len] = self.instruction_pointer;
-        len += 1;
-        handler.report_machine_error(&trace[..len], error);
     }
 }
 
@@ -596,18 +532,6 @@ impl<M: Memory> Machine<M> {
             .map_err(|_| MemoryOperationError::InvalidValueSize)
     }
 
-    fn write_bytes(
-        &mut self,
-        start: CalendarDay,
-        bytes: &[U7],
-    ) -> Result<(), MemoryOperationError> {
-        if !valid_day_range(start, bytes.len()) {
-            return Err(MemoryError::OutOfRange.into());
-        }
-        self.memory.write_ram_bytes(start, bytes)?;
-        Ok(())
-    }
-
     fn read_typed_payload(
         &self,
         start: CalendarDay,
@@ -636,8 +560,7 @@ impl<M: Memory> Machine<M> {
         if !valid_day_range(start, count) {
             return Err(MemoryError::OutOfRange.into());
         }
-        let zeros = vec![0; count];
-        self.memory.write_ram_bytes(start, &zeros)?;
+        self.memory.clear_ram_range(start, count)?;
         Ok(())
     }
 
@@ -661,15 +584,7 @@ impl<M: Memory> Machine<M> {
         if !valid_day_range(start, masks.len()) {
             return Err(MemoryError::OutOfRange.into());
         }
-        if masks.iter().all(|&mask| mask == 0) {
-            return Ok(());
-        }
-        let mut bytes = vec![0; masks.len()];
-        self.memory.read_ram_bytes(start, &mut bytes)?;
-        for (value, &mask) in bytes.iter_mut().zip(masks) {
-            *value &= !mask;
-        }
-        self.memory.write_ram_bytes(start, &bytes)?;
+        self.memory.clear_ram_bits(start, masks)?;
         Ok(())
     }
 
@@ -686,10 +601,16 @@ impl<M: Memory> Machine<M> {
         if !valid_day_range(source, payload_len) || !valid_day_range(destination, payload_len + 1) {
             return Err(MemoryError::OutOfRange.into());
         }
+        if payload_len == 0 {
+            return Err(MemoryOperationError::InvalidValueSize);
+        }
         let _ = source_payload_high;
-        let mut payload = vec![0; payload_len];
-        self.read_typed_payload(source, &mut payload, false)?;
-        self.serialize_payload(destination, type_index, &payload)
+        let payload_destination = destination.checked_add(1).ok_or(MemoryError::OutOfRange)?;
+        self.memory
+            .copy_ram_range(source, payload_destination, payload_len)?;
+        self.memory
+            .write_ram_byte(destination, (type_index & 0x7f) as U7)?;
+        Ok(())
     }
 
     fn read_serialized_value(
@@ -711,7 +632,10 @@ impl<M: Memory> Machine<M> {
         self.calendar_type(type_index)
             .ok_or(MemoryOperationError::InvalidTypeIndex(type_index))?;
         let payload_len = self.memory_type_span(type_index)?;
-        if !valid_day_range(source, payload_len + 1) {
+        let encoded_len = payload_len
+            .checked_add(1)
+            .ok_or(MemoryOperationError::InvalidValueSize)?;
+        if !valid_day_range(source, encoded_len) {
             return Err(MemoryError::OutOfRange.into());
         }
         Ok((type_index, payload_len))
@@ -798,39 +722,47 @@ impl<M: Memory> Machine<M> {
                 }
             }
         }
-        let mut source_payload = Vec::with_capacity(source_len);
-        source_payload.resize(source_len, 0);
-        self.read_typed_payload(
-            source.checked_add(1).ok_or(MemoryError::OutOfRange)?,
-            &mut source_payload,
-            false,
-        )?;
-        let payload = if is_aggregate_type(destination_kind) {
+        if is_aggregate_type(destination_kind) {
             if !aggregate_types_compatible(destination_type, source_type) {
                 return Err(MemoryOperationError::InvalidValueSize);
             }
             let destination_len = self.memory_type_span(destination_type)?;
-            source_payload
-                .into_iter()
-                .take(destination_len)
-                .chain(core::iter::repeat(0))
-                .take(destination_len)
-                .collect::<Vec<_>>()
+            if source_len != destination_len {
+                return Err(MemoryOperationError::InvalidValueSize);
+            }
+            check_day_range(destination, destination_len)?;
+            self.copy_days(
+                source.checked_add(1).ok_or(MemoryError::OutOfRange)?,
+                destination,
+                destination_len,
+            )?;
+            return Ok(source_len + 1);
         } else {
             if is_aggregate_type(source_kind) {
                 return Err(MemoryOperationError::InvalidValueSize);
             }
-            let raw = decode_scalar(&source_payload, source_kind)?;
+            let width = source_kind
+                .width_bits()
+                .ok_or(MemoryOperationError::InvalidValueSize)?;
+            let source_count = width_byte_count(width);
+            if source_count > 5 || source_len < source_count {
+                return Err(MemoryOperationError::InvalidValueSize);
+            }
+            let mut source_payload = [0; 5];
+            self.read_typed_payload(
+                source.checked_add(1).ok_or(MemoryError::OutOfRange)?,
+                &mut source_payload[..source_count],
+                false,
+            )?;
+            let raw = decode_scalar(&source_payload[..source_count], source_kind)?;
             let converted = source_kind
                 .cast_to(destination_kind, raw)
                 .ok_or(MemoryOperationError::InvalidValueSize)?;
-            encode_scalar(converted, destination_kind)?
-        };
-        if !valid_day_range(destination, payload.len() + 1) {
-            return Err(MemoryError::OutOfRange.into());
+            let mut payload = [0; 2];
+            let payload_len = encode_scalar(converted, destination_kind, &mut payload)?;
+            check_day_range(destination, payload_len)?;
+            self.write_typed_payload(destination, &payload[..payload_len], false)?;
         }
-        check_day_range(destination, payload.len() + 1)?;
-        self.write_typed_payload(destination, &payload, false)?;
         Ok(source_len + 1)
     }
 
@@ -872,21 +804,18 @@ impl<M: Memory> Machine<M> {
             return Err(MemoryError::OutOfRange.into());
         }
         check_day_range(destination, count)?;
-        let mut snapshot = vec![0; count];
-        self.memory.read_ram_bytes(source, &mut snapshot)?;
-        self.write_bytes(destination, &snapshot)
+        self.memory.copy_ram_range(source, destination, count)?;
+        Ok(())
     }
 
     fn same_calendar_type(&self, left: U14, right: U14) -> bool {
-        let mut pending = alloc::vec![(left, right)];
-        let mut checked = Vec::new();
+        let mut left_index = left;
+        let mut right_index = right;
 
-        while let Some((left_index, right_index)) = pending.pop() {
-            if left_index == right_index || checked.contains(&(left_index, right_index)) {
-                continue;
+        loop {
+            if left_index == right_index {
+                return true;
             }
-            checked.push((left_index, right_index));
-
             let left_type = CalendarValueType::from_table(left_index, &mut |index| {
                 self.memory.get_type(index).ok()
             });
@@ -898,25 +827,21 @@ impl<M: Memory> Machine<M> {
             };
 
             if let (Some(left_inner), Some(right_inner)) =
-                (left_type.pointer_target(), right_type.pointer_target())
-            {
-                pending.push((U14::from(left_inner), U14::from(right_inner)));
-            } else if let (Some(left_inner), Some(right_inner)) =
                 (left_type.array_element(), right_type.array_element())
             {
-                pending.push((U14::from(left_inner), U14::from(right_inner)));
-            } else if let (Some(left_record), Some(right_record)) =
-                (left_type.record_index(), right_type.record_index())
+                left_index = U14::from(left_inner);
+                right_index = U14::from(right_inner);
+            } else if let (Some(left_inner), Some(right_inner)) =
+                (left_type.pointer_target(), right_type.pointer_target())
             {
-                if left_record != right_record {
-                    return false;
-                }
+                left_index = U14::from(left_inner);
+                right_index = U14::from(right_inner);
             } else if left_type != right_type {
                 return false;
+            } else {
+                return true;
             }
         }
-
-        true
     }
 
     fn write_kind_u32(
@@ -1274,16 +1199,17 @@ impl<M: Memory> Machine<M> {
         self.stack_pointer == self.memory.stack_pointer_start()
     }
 
-    fn pop_stack_record(&mut self) -> Result<StackValue, MachineError> {
+    pub(crate) fn discard_stack_record(&mut self) -> Result<U14, MachineError> {
         if self.stack_is_empty() {
             return Err(MachineError::StackUnderflow);
         }
-        let (type_index, bytes, encoded_len) = self
-            .read_serialized_value(self.stack_pointer)
+        let (type_index, payload_len) = self
+            .serialized_value_layout(self.stack_pointer)
             .map_err(memory_operation_error)?;
+        let encoded_len = payload_len + 1;
         self.clear_stack_top_word()?;
         self.advance_stack_pointer(encoded_len)?;
-        Ok(StackValue { type_index, bytes })
+        Ok(type_index)
     }
     fn pop_return_frame(&mut self) -> Option<ReturnFrame> {
         if self.return_stack_len == 0 {
@@ -1459,7 +1385,7 @@ fn width_byte_count(width: u8) -> usize {
 
 impl core::fmt::Display for MachineError {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
-        f.write_str(&self.message())
+        crate::diagnostic::write_machine_error(f, *self)
     }
 }
 
@@ -1550,12 +1476,23 @@ fn decode_scalar(payload: &[U7], kind: CalendarValueType) -> Result<u32, MemoryO
     Ok(raw & ((1u32 << width) - 1))
 }
 
-fn encode_scalar(value: u32, kind: CalendarValueType) -> Result<Vec<U7>, MemoryOperationError> {
+fn encode_scalar(
+    value: u32,
+    kind: CalendarValueType,
+    output: &mut [U7],
+) -> Result<usize, MemoryOperationError> {
     match kind.width_bits() {
-        Some(7) => Ok(alloc::vec![(value & 0x7f) as U7]),
+        Some(7) if !output.is_empty() => {
+            output[0] = (value & 0x7f) as U7;
+            Ok(1)
+        }
         Some(14) => {
+            if output.len() < 2 {
+                return Err(MemoryOperationError::InvalidValueSize);
+            }
             let digits = pack_u32_7(value & 0x3fff);
-            Ok(alloc::vec![digits[0], digits[1]])
+            output[..2].copy_from_slice(&digits[..2]);
+            Ok(2)
         }
         _ => Err(MemoryOperationError::InvalidValueSize),
     }
@@ -1599,12 +1536,12 @@ impl<M: Memory> Machine<M> {
         let Some(width) = kind.width_bits() else {
             // Preserve the prior behavior for an aggregate stack value: it is
             // consumed before reporting that a scalar was required.
-            let _ = self.pop_stack_record()?;
+            self.discard_stack_record()?;
             return Err(MachineError::Runtime);
         };
         let count = width_byte_count(width);
         if kind.is_composite() || span != count || count > 4 {
-            let _ = self.pop_stack_record()?;
+            self.discard_stack_record()?;
             return Err(MachineError::Runtime);
         }
         let mut bytes = [0; 4];
@@ -1638,19 +1575,31 @@ impl<M: Memory> Machine<M> {
             .map_err(|_| MachineError::Runtime)
     }
 
-    pub(crate) fn pop_value(&mut self) -> Result<(U14, Vec<U7>), MachineError> {
-        let value = self.pop_stack_record().map_err(|_| MachineError::Runtime)?;
-        Ok((value.type_index, value.bytes))
-    }
-
-    pub(crate) fn stack_value(&self) -> Result<(U14, Vec<U7>), MachineError> {
+    pub(crate) fn stack_value_type_index(&self) -> Result<U14, MachineError> {
         if self.stack_is_empty() {
             return Err(MachineError::Runtime);
         }
-        let (type_index, bytes, _) = self
+        self.serialized_value_layout(self.stack_pointer)
+            .map(|(type_index, _)| type_index)
+            .map_err(|_| MachineError::Runtime)
+    }
+
+    pub(crate) fn stack_value_into(
+        &self,
+        payload: &mut [U7],
+    ) -> Result<(U14, usize), MachineError> {
+        if self.stack_is_empty() {
+            return Err(MachineError::Runtime);
+        }
+        let (type_index, value_payload, _) = self
             .read_serialized_value(self.stack_pointer)
             .map_err(|_| MachineError::Runtime)?;
-        Ok((type_index, bytes))
+        let payload_len = value_payload.len();
+        if payload.len() < payload_len {
+            return Err(MachineError::Runtime);
+        }
+        payload[..payload_len].copy_from_slice(&value_payload);
+        Ok((type_index, payload_len))
     }
 
     /// Read the top stack value as an integer without consuming it.
@@ -1700,17 +1649,6 @@ impl<M: Memory> Machine<M> {
 
     pub(crate) fn syscall_memory(&self) -> &dyn Memory {
         &self.memory
-    }
-
-    pub(crate) fn stack_trace(&self) -> Vec<U14> {
-        let mut trace = self
-            .return_stack_frames()
-            .iter()
-            .rev()
-            .map(|frame| frame.call_site)
-            .collect::<Vec<_>>();
-        trace.push(self.instruction_pointer);
-        trace
     }
 
     pub(crate) fn syscall_type_span(&self, index: U14) -> Result<U14, MachineError> {
@@ -2006,8 +1944,9 @@ impl<M: Memory> Machine<M> {
 
     fn free_mask_u32(&mut self, mask: u32) -> Result<(), MachineError> {
         let width = self.int_width();
-        let bytes = le_bytes_u32(mask, width);
-        self.clear_bits(self.data_pointer, &bytes)
+        let digits = pack_u32_7(truncate_u32(mask, width));
+        let byte_count = usize::from(cells_for_width(width));
+        self.clear_bits(self.data_pointer, &digits[..byte_count])
             .map_err(memory_operation_error)
     }
     fn free_from_addr(&mut self, address: LabelBase) -> Result<(), MachineError> {
@@ -2463,7 +2402,7 @@ impl<M: Memory> Machine<M> {
             }
             B::UnshelveData(discard) => {
                 if discard {
-                    self.pop_stack_record()?;
+                    self.discard_stack_record()?;
                 } else {
                     let day = i32::from(self.data_pointer);
                     let k = self.data_type_index();
@@ -2703,7 +2642,14 @@ mod calendar_clear_tests {
             Err(MachineError::UnshelveAsTypeTooLargeForStack { type_index: 5 })
         );
         assert_eq!(
-            MachineError::UnshelveAsTypeTooLargeForStack { type_index: 5 }.message(),
+            {
+                let mut message = String::new();
+                let _ = crate::diagnostic::write_machine_error(
+                    &mut message,
+                    MachineError::UnshelveAsTypeTooLargeForStack { type_index: 5 },
+                );
+                message
+            },
             "type index 5 is too large for the available stack in unshelve as"
         );
 
@@ -2722,7 +2668,8 @@ mod calendar_clear_tests {
         let mut machine = Machine::from_bytecode_calendar(Calendar32k::new(), MachineOptions);
         machine.data_pointer_kind = Some(5);
         let handler = crate::SyscallHandlerBuilder::default()
-            .io_service(crate::NullIoService)
+            .print_service(crate::NullPrintService)
+            .read_service(crate::NullReadService)
             .gpio_service(NullGpioService)
             .time_service(crate::StdTimeService)
             .build()
@@ -2763,7 +2710,8 @@ mod calendar_clear_tests {
         ] {
             let mut machine = Machine::from_bytecode_calendar(Calendar32k::new(), MachineOptions);
             let handler = crate::SyscallHandlerBuilder::default()
-                .io_service(crate::NullIoService)
+                .print_service(crate::NullPrintService)
+                .read_service(crate::NullReadService)
                 .gpio_service(NullGpioService)
                 .time_service(FixedMillis(Some(millis)))
                 .build()
@@ -2785,7 +2733,8 @@ mod calendar_clear_tests {
         }
         let mut machine = Machine::from_bytecode_calendar(Calendar32k::new(), MachineOptions);
         let handler = crate::SyscallHandlerBuilder::default()
-            .io_service(crate::NullIoService)
+            .print_service(crate::NullPrintService)
+            .read_service(crate::NullReadService)
             .gpio_service(NullGpioService)
             .time_service(FixedMillis(None))
             .build()
@@ -2800,7 +2749,8 @@ mod calendar_clear_tests {
     fn time_unshelves_bcd_in_second_minute_hour_order() {
         let mut machine = Machine::from_bytecode_calendar(Calendar32k::new(), MachineOptions);
         let handler = crate::SyscallHandlerBuilder::default()
-            .io_service(crate::NullIoService)
+            .print_service(crate::NullPrintService)
+            .read_service(crate::NullReadService)
             .gpio_service(NullGpioService)
             .time_service(FixedClock(Some(23 * 3600 + 45 * 60 + 59)))
             .build()
@@ -2818,7 +2768,8 @@ mod calendar_clear_tests {
             );
         }
         let unavailable = crate::SyscallHandlerBuilder::default()
-            .io_service(crate::NullIoService)
+            .print_service(crate::NullPrintService)
+            .read_service(crate::NullReadService)
             .gpio_service(NullGpioService)
             .time_service(FixedClock(None))
             .build()

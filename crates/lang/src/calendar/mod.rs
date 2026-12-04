@@ -641,6 +641,10 @@ impl<R: Memory, M: Memory> Memory for CalendarRomRam<R, M> {
         self.ram.write_ram_bytes(start, values)
     }
 
+    fn clear_ram_range(&mut self, start: U14, count: usize) -> Result<(), MemoryError> {
+        self.ram.clear_ram_range(start, count)
+    }
+
     fn get_type(&self, index: U14) -> Result<CalendarValueType, MemoryError> {
         self.rom.get_type(index)
     }

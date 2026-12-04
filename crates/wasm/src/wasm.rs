@@ -8,9 +8,9 @@
 //! embed/extract is provided by the Rust PNG codec; rendering stays native.
 
 use nineto5_lang::{
-    Calendar, IoReadError, IoService, Machine, MachineError, MachineOptions, MachineStatus, Memory,
-    NullGpioService, RecordType, Syscall, SyscallFlow, SyscallHandler, SyscallHandlerBuilder,
-    TimeService, U14,
+    Calendar, IoReadError, Machine, MachineError, MachineOptions, MachineStatus, Memory,
+    NullGpioService, PrintService, ReadService, RecordType, Syscall, SyscallFlow, SyscallHandler,
+    SyscallHandlerBuilder, TimeService, U14,
 };
 use nineto5_sck::{compile_packer, MemPacker, Package};
 use serde::de::DeserializeOwned;
@@ -48,6 +48,12 @@ fn err_js(message: impl Into<String>) -> JsValue {
         error: message.into(),
     })
     .unwrap_or_else(|e| e)
+}
+
+fn machine_error_message(error: MachineError) -> String {
+    let mut message = String::new();
+    let _ = nineto5_lang::write_machine_error(&mut message, error);
+    message
 }
 
 fn schedules_from_js(schedules: JsValue) -> Result<BTreeMap<String, String>, JsValue> {
@@ -124,7 +130,7 @@ pub fn run_schedule(schedule: &str, input: &str, schedules: JsValue) -> Result<J
         MachineStatus::TaskRootReturnRequired => {
             Some("Program requires task return handling".to_owned())
         }
-        MachineStatus::Error(error) => Some(error.message()),
+        MachineStatus::Error(error) => Some(machine_error_message(error)),
     };
     drop(machine);
     let output = output.lock().map(|text| text.clone()).unwrap_or_default();
@@ -136,9 +142,21 @@ struct BrowserIo {
     input: Arc<Mutex<VecDeque<u8>>>,
     output: Arc<Mutex<String>>,
     record_types: Arc<Vec<RecordType>>,
-    unread: Mutex<Option<char>>,
+    unread: Arc<Mutex<Option<char>>>,
     waiting_input: Arc<Mutex<bool>>,
     wait_when_empty: bool,
+}
+impl Clone for BrowserIo {
+    fn clone(&self) -> Self {
+        Self {
+            input: self.input.clone(),
+            output: self.output.clone(),
+            record_types: self.record_types.clone(),
+            unread: self.unread.clone(),
+            waiting_input: self.waiting_input.clone(),
+            wait_when_empty: self.wait_when_empty,
+        }
+    }
 }
 
 #[wasm_bindgen]
@@ -176,14 +194,15 @@ impl TimeService for BrowserTimeService {
 }
 
 struct BrowserSyscallHandler {
-    language: SyscallHandler<BrowserIo, NullGpioService, BrowserTimeService>,
+    language: SyscallHandler<BrowserIo, BrowserIo, NullGpioService, BrowserTimeService>,
 }
 
 impl BrowserSyscallHandler {
     fn new(io: BrowserIo) -> Self {
         Self {
             language: SyscallHandlerBuilder::default()
-                .io_service(io)
+                .print_service(io.clone())
+                .read_service(io)
                 .gpio_service(NullGpioService)
                 .time_service(BrowserTimeService)
                 .build()
@@ -211,7 +230,7 @@ impl BrowserSyscallHandler {
     }
 }
 
-impl IoService for BrowserIo {
+impl PrintService for BrowserIo {
     fn print_value(
         &self,
         day_index: nineto5_core::U14,
@@ -235,6 +254,11 @@ impl IoService for BrowserIo {
         Ok(())
     }
 
+    fn print_trace(&self, _instruction_pointers: &[U14]) {}
+    fn flush(&self) {}
+}
+
+impl ReadService for BrowserIo {
     fn read(&self) -> Result<char, IoReadError> {
         let unread = self
             .unread
@@ -324,7 +348,7 @@ impl WasmMachine {
         let result = self.handler.dispatch(id, &mut self.machine);
         self.machine
             .complete_pending_syscall(id, result)
-            .map_err(|error| err_js(error.message()))
+            .map_err(|error| err_js(machine_error_message(error)))
     }
 
     #[wasm_bindgen(js_name = pendingSleepMillis)]
@@ -334,7 +358,7 @@ impl WasmMachine {
                 .machine
                 .peek_stack_integer_width(14)
                 .map(Some)
-                .map_err(|error| err_js(error.message())),
+                .map_err(|error| err_js(machine_error_message(error))),
             _ => Ok(None),
         }
     }
@@ -346,7 +370,7 @@ impl WasmMachine {
         }
         self.machine
             .complete_task_root_return(false)
-            .map_err(|error| err_js(error.message()))
+            .map_err(|error| err_js(machine_error_message(error)))
     }
 
     #[wasm_bindgen(js_name = runFrameBounded)]
@@ -478,7 +502,7 @@ impl WasmMachine {
             .lock()
             .map(|text| text.clone())
             .unwrap_or_default();
-        let error = self.machine.status.error().map(|error| error.message());
+        let error = self.machine.status.error().map(machine_error_message);
         to_js(&serde_json::json!({
             "status": status,
             "steps": self.machine.steps,

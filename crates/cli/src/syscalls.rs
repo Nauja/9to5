@@ -9,14 +9,15 @@ use nineto5_lang::{
 /// CLI dispatcher. CLI-specific syscall IDs can be handled before falling
 /// back to the language builtins.
 pub struct CliSyscallHandler {
-    language: SyscallHandler<CliIoService>,
+    language: SyscallHandler<CliIoService, CliIoService>,
 }
 
 impl CliSyscallHandler {
     pub fn new(io: CliIoService) -> Self {
         Self {
             language: SyscallHandlerBuilder::default()
-                .io_service(io)
+                .print_service(io.clone())
+                .read_service(io)
                 .gpio_service(NullGpioService)
                 .time_service(StdTimeService)
                 .build()

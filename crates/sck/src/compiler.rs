@@ -6,10 +6,10 @@ use crate::SlotAddress;
 use crate::TypeExpr;
 use nineto5_ast::SourceSchedule;
 use nineto5_core::{CalendarDay, U14, U14_MAX, U7};
-use nineto5_lang::bytecode::{encode_branch_expression, BranchExpression};
+use nineto5_lang::bytecode::{BranchExpression, LabelBase};
 use nineto5_lang::{
-    CalendarMetadata, CalendarType, CalendarValueType, InstructionRef, Label, Package,
-    RecordField as CalendarRecordField, RecordPathItem, RecordPathStep,
+    CalendarMetadata, CalendarType, CalendarValueType, ImmediateValue, InstructionRef, Label,
+    Package, RecordField as CalendarRecordField, RecordPathItem, RecordPathStep,
     RecordType as CalendarRecordType, Schedule, SourceMap, SourceMapInstruction, SourceMapLabel,
     BITS_PER_DAY,
 };
@@ -348,7 +348,7 @@ fn encode_path(words: &mut Vec<U14>, path: &[RecordPathItem], type_index: U14) {
         "Stop is a record-path terminator and is not encoded in record paths"
     );
     for item in path {
-        words.push(item.step as u8 as U14);
+        words.push(U14::from(u8::from(item.step)));
         match item.step {
             RecordPathStep::Offset | RecordPathStep::Length => {
                 words.push(item.operand.expect("record path payload is missing"));
@@ -371,6 +371,53 @@ fn encode_path(words: &mut Vec<U14>, path: &[RecordPathItem], type_index: U14) {
         words.push(RecordPathStep::Stop as u8 as U14);
         words.push(type_index);
     }
+}
+
+fn encode_branch_expression(value: &BranchExpression) -> Vec<U14> {
+    use BranchExpression as E;
+    enum Operand {
+        Immediate(ImmediateValue),
+        Label(LabelBase),
+    }
+    let (id, operand) = match *value {
+        E::Equal(value) => (0, Operand::Immediate(value)),
+        E::NotEqual(value) => (1, Operand::Immediate(value)),
+        E::Less(value) => (2, Operand::Immediate(value)),
+        E::Greater(value) => (3, Operand::Immediate(value)),
+        E::LessEqual(value) => (4, Operand::Immediate(value)),
+        E::GreaterEqual(value) => (5, Operand::Immediate(value)),
+        E::EqualLabel(value) => (6, Operand::Label(value)),
+        E::NotEqualLabel(value) => (7, Operand::Label(value)),
+        E::LessLabel(value) => (8, Operand::Label(value)),
+        E::GreaterLabel(value) => (9, Operand::Label(value)),
+        E::LessEqualLabel(value) => (10, Operand::Label(value)),
+        E::GreaterEqualLabel(value) => (11, Operand::Label(value)),
+        E::EqualRecordField(value) => (12, Operand::Label(value)),
+        E::NotEqualRecordField(value) => (13, Operand::Label(value)),
+        E::LessRecordField(value) => (14, Operand::Label(value)),
+        E::GreaterRecordField(value) => (15, Operand::Label(value)),
+        E::LessEqualRecordField(value) => (16, Operand::Label(value)),
+        E::GreaterEqualRecordField(value) => (17, Operand::Label(value)),
+    };
+    let mut words = Vec::with_capacity(3);
+    words.push(id);
+    match operand {
+        Operand::Immediate(value) => {
+            let (kind, bits) = match value {
+                ImmediateValue::U7(bits) => (0, U14::from(bits)),
+                ImmediateValue::I7(bits) => (1, U14::from(bits.bits())),
+                ImmediateValue::U14(bits) => (2, bits),
+                ImmediateValue::Type(bits) => (3, bits),
+                ImmediateValue::I14(bits) => (4, bits.bits()),
+                ImmediateValue::F14(bits) => (5, bits.bits()),
+                ImmediateValue::Char(bits) => (6, U14::from(bits)),
+            };
+            words.push(kind);
+            words.push(bits);
+        }
+        Operand::Label(label) => words.push(label.get()),
+    }
+    words
 }
 
 fn encode_instruction_words(slot: &BytecodeSlot) -> Vec<U14> {
