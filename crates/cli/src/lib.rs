@@ -45,12 +45,21 @@ pub fn format_slot(day: U14, hour_index: u8) -> String {
 
 /// Format an authored source day without narrowing it to the compiled U14
 /// address space. Source calendars can use dates far beyond that range.
-pub(crate) fn format_source_slot(day: i64, hour_index: u8) -> String {
+pub fn format_source_slot(day: i64, hour_index: u8) -> String {
     format!(
         "{} {:02}:00",
         nineto5_lang::day_to_iso(day.clamp(0, i64::from(i32::MAX)) as i32),
         working_hour_at(u32::from(hour_index)).unwrap_or(WORK_START)
     )
+}
+
+/// Resolve the authored calendar day for a compiled instruction slot.
+pub fn source_day_for_slot(source_map: &SourceMap, slot: (U14, u8)) -> i64 {
+    source_map
+        .source_for_slot(slot.0, slot.1)
+        .map(|source| i64::from(source.source_day))
+        .or_else(|| source_map.source_day_for_calendar_day(i32::from(slot.0)).map(i64::from))
+        .unwrap_or(i64::from(slot.0))
 }
 
 /// Format instruction pointers with source locations retained in a package.
@@ -62,10 +71,11 @@ pub fn format_trace(instruction_pointers: &[U14], source_map: &SourceMap) -> Str
                 .source_for_slot(day, hour)
                 .map(|source| source.raw.as_str())
                 .filter(|source| !source.is_empty());
+            let location = format_source_slot(source_day_for_slot(source_map, (day, hour)), hour);
             if let Some(source) = source {
-                output.push_str(&format!("  at {}: {}\n", format_slot(day, hour), source));
+                output.push_str(&format!("  at {location}: {source}\n"));
             } else {
-                output.push_str(&format!("  at {}\n", format_slot(day, hour)));
+                output.push_str(&format!("  at {location}\n"));
             }
         } else {
             output.push_str(&format!("  at instruction {pc}\n"));

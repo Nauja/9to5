@@ -2,7 +2,8 @@ use anyhow::{bail, Context, Result};
 #[cfg(feature = "clap")]
 use clap::{Parser, Subcommand};
 use nineto5_cli::{
-    format_slot, host_services::CliIoService, stack_trace, syscalls::CliSyscallHandler,
+    format_source_slot, host_services::CliIoService, source_day_for_slot, stack_trace,
+    syscalls::CliSyscallHandler,
 };
 use nineto5_lang::{
     Calendar, CalendarValueType, Machine, MachineError, MachineOptions, MachineStatus, Package,
@@ -165,7 +166,10 @@ fn run(schedule: &Path, home: Option<&Path>, max_steps: u64) -> Result<()> {
                 let message = runtime_error_message(error, &package);
                 let mut report = String::from("Traceback (most recent call last):");
                 for (slot, instruction) in stack_trace(&machine, &package.source_map) {
-                    let location = format_slot(slot.0, slot.1);
+                    let location = format_source_slot(
+                        source_day_for_slot(&package.source_map, slot),
+                        slot.1,
+                    );
                     report.push_str(&format!("\n  at {location}"));
                     if let Some(instruction) = instruction {
                         report.push_str(": ");
