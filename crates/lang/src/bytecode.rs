@@ -1,7 +1,7 @@
 //! Calendar bytecode: executable instructions stored in calendar slots.
 
 use crate::ImmediateValue;
-use nineto5_core::{Char, F14, I14, I7, U14, U7};
+use nineto5_core::{Char, F14, I14, I7, U14, U7, U7_MAX};
 use num_enum::{IntoPrimitive, TryFromPrimitive};
 use serde::ser::SerializeTuple;
 use serde::{Deserialize, Serialize};
@@ -327,95 +327,118 @@ pub enum Bytecode {
     Halt(BranchCondition) = 0,
     Return(BranchCondition) = 1,
     OnImmediate(ImmediateArgKind) = 2,
-    OnExtended(ExtendedArgKind) = 3,
-    IncImmediate(ImmediateArgKind) = 4,
-    IncExtended(ExtendedArgKind) = 5,
-    DecImmediate(ImmediateArgKind) = 6,
-    DecExtended(ExtendedArgKind) = 7,
-    BookData = 8,
-    BookChar(Char) = 9,
-    BookImmediate(ImmediateArgKind) = 10,
-    BookExtended(ExtendedArgKind) = 11,
-    BookNotData = 12,
-    BookNotChar(Char) = 13,
-    BookNotImmediate(ImmediateArgKind) = 14,
-    BookNotExtended(ExtendedArgKind) = 15,
-    BookFlipData = 16,
-    BookFlipChar(Char) = 17,
-    BookFlipImmediate(ImmediateArgKind) = 18,
-    BookFlipExtended(ExtendedArgKind) = 19,
-    FreeChar(Char) = 20,
-    FreeImmediate(ImmediateArgKind) = 21,
-    FreeExtended(ExtendedArgKind) = 22,
-    MergeChar(Char) = 23,
-    MergeImmediate(ImmediateArgKind) = 24,
-    MergeExtended(ExtendedArgKind) = 25,
-    MergeOnlyOrChar(Char) = 26,
-    MergeOnlyOrImmediate(ImmediateArgKind) = 27,
-    MergeOnlyOrExtended(ExtendedArgKind) = 28,
-    MergeOnlyAndChar(Char) = 29,
-    MergeOnlyAndImmediate(ImmediateArgKind) = 30,
-    MergeOnlyAndExtended(ExtendedArgKind) = 31,
-    SwapImmediate(ImmediateArgKind) = 32,
-    SwapExtended(ExtendedArgKind) = 33,
-    OverbookChar(Char) = 34,
-    OverbookImmediate(ImmediateArgKind) = 35,
-    OverbookExtended(ExtendedArgKind) = 36,
-    UnderbookChar(Char) = 37,
-    UnderbookImmediate(ImmediateArgKind) = 38,
-    UnderbookExtended(ExtendedArgKind) = 39,
-    RecurChar(Char) = 40,
-    RecurImmediate(ImmediateArgKind) = 41,
-    RecurExtended(ExtendedArgKind) = 42,
-    Settle = 43,
-    SettleImmediate(ImmediateArgKind) = 44,
-    SettleExtended(ExtendedArgKind) = 45,
-    AllotChar(Char) = 46,
-    AllotImmediate(ImmediateArgKind) = 47,
-    AllotExtended(ExtendedArgKind) = 48,
-    ShiftChar(Char) = 49,
-    ShiftImmediate(ImmediateArgKind) = 50,
-    ShiftExtended(ExtendedArgKind) = 51,
-    ShiftRollChar(Char) = 52,
-    ShiftRollImmediate(ImmediateArgKind) = 53,
-    ShiftRollExtended(ExtendedArgKind) = 54,
-    CompareChar(Char) = 55,
-    CompareImmediate(ImmediateArgKind) = 56,
-    CompareExtended(ExtendedArgKind) = 57,
-    Handoff(BranchArgKind) = 58,
-    HandoffEq(BranchArgKind) = 59,
-    HandoffNe(BranchArgKind) = 60,
-    HandoffLt(BranchArgKind) = 61,
-    HandoffGt(BranchArgKind) = 62,
-    HandoffLe(BranchArgKind) = 63,
-    HandoffGe(BranchArgKind) = 64,
-    HandoffTrue(BranchArgKind) = 65,
-    HandoffFalse(BranchArgKind) = 66,
-    HandoffExpr(BranchArgKind) = 67,
-    Consult(BranchArgKind) = 68,
-    ConsultEq(BranchArgKind) = 69,
-    ConsultNe(BranchArgKind) = 70,
-    ConsultLt(BranchArgKind) = 71,
-    ConsultGt(BranchArgKind) = 72,
-    ConsultLe(BranchArgKind) = 73,
-    ConsultGe(BranchArgKind) = 74,
-    ConsultTrue(BranchArgKind) = 75,
-    ConsultFalse(BranchArgKind) = 76,
-    ConsultExpr(BranchArgKind) = 77,
-    ShelveData = 78,
-    ShelveChar(Char) = 79,
-    ShelveImmediate(ImmediateArgKind) = 80,
-    ShelveExtended(ExtendedArgKind) = 81,
-    UnshelveData(bool) = 82,
-    UnshelveImmediate(ImmediateArgKind) = 83,
-    UnshelveExtended(ExtendedArgKind) = 84,
-    DispatchSyscall(U7) = 85,
-    DispatchImmediate(ImmediateArgKind) = 86,
-    DispatchExtended(ExtendedArgKind) = 87,
-    UnshelveAsImmediate(ImmediateArgKind) = 88,
-    UnshelveAsExtended(ExtendedArgKind) = 89,
+    OnLabel(U7) = 3,
+    OnExtended(ExtendedArgKind) = 4,
+    IncImmediate(ImmediateArgKind) = 5,
+    IncLabel(U7) = 6,
+    IncExtended(ExtendedArgKind) = 7,
+    DecImmediate(ImmediateArgKind) = 8,
+    DecLabel(U7) = 9,
+    DecExtended(ExtendedArgKind) = 10,
+    BookData = 11,
+    BookChar(Char) = 12,
+    BookImmediate(ImmediateArgKind) = 13,
+    BookLabel(U7) = 14,
+    BookExtended(ExtendedArgKind) = 15,
+    BookNotData = 16,
+    BookNotChar(Char) = 17,
+    BookNotImmediate(ImmediateArgKind) = 18,
+    BookNotLabel(U7) = 19,
+    BookNotExtended(ExtendedArgKind) = 20,
+    BookFlipData = 21,
+    BookFlipChar(Char) = 22,
+    BookFlipImmediate(ImmediateArgKind) = 23,
+    BookFlipLabel(U7) = 24,
+    BookFlipExtended(ExtendedArgKind) = 25,
+    FreeChar(Char) = 26,
+    FreeImmediate(ImmediateArgKind) = 27,
+    FreeLabel(U7) = 28,
+    FreeExtended(ExtendedArgKind) = 29,
+    MergeChar(Char) = 30,
+    MergeImmediate(ImmediateArgKind) = 31,
+    MergeLabel(U7) = 32,
+    MergeExtended(ExtendedArgKind) = 33,
+    MergeOnlyOrChar(Char) = 34,
+    MergeOnlyOrImmediate(ImmediateArgKind) = 35,
+    MergeOnlyOrLabel(U7) = 36,
+    MergeOnlyOrExtended(ExtendedArgKind) = 37,
+    MergeOnlyAndChar(Char) = 38,
+    MergeOnlyAndImmediate(ImmediateArgKind) = 39,
+    MergeOnlyAndLabel(U7) = 40,
+    MergeOnlyAndExtended(ExtendedArgKind) = 41,
+    SwapImmediate(ImmediateArgKind) = 42,
+    SwapLabel(U7) = 43,
+    SwapExtended(ExtendedArgKind) = 44,
+    OverbookChar(Char) = 45,
+    OverbookImmediate(ImmediateArgKind) = 46,
+    OverbookLabel(U7) = 47,
+    OverbookExtended(ExtendedArgKind) = 48,
+    UnderbookChar(Char) = 49,
+    UnderbookImmediate(ImmediateArgKind) = 50,
+    UnderbookLabel(U7) = 51,
+    UnderbookExtended(ExtendedArgKind) = 52,
+    RecurChar(Char) = 53,
+    RecurImmediate(ImmediateArgKind) = 54,
+    RecurLabel(U7) = 55,
+    RecurExtended(ExtendedArgKind) = 56,
+    Settle = 57,
+    SettleImmediate(ImmediateArgKind) = 58,
+    SettleLabel(U7) = 59,
+    SettleExtended(ExtendedArgKind) = 60,
+    AllotChar(Char) = 61,
+    AllotImmediate(ImmediateArgKind) = 62,
+    AllotLabel(U7) = 63,
+    AllotExtended(ExtendedArgKind) = 64,
+    ShiftChar(Char) = 65,
+    ShiftImmediate(ImmediateArgKind) = 66,
+    ShiftLabel(U7) = 67,
+    ShiftExtended(ExtendedArgKind) = 68,
+    ShiftRollChar(Char) = 69,
+    ShiftRollImmediate(ImmediateArgKind) = 70,
+    ShiftRollLabel(U7) = 71,
+    ShiftRollExtended(ExtendedArgKind) = 72,
+    CompareChar(Char) = 73,
+    CompareImmediate(ImmediateArgKind) = 74,
+    CompareLabel(U7) = 75,
+    CompareExtended(ExtendedArgKind) = 76,
+    Handoff(BranchArgKind) = 77,
+    HandoffEq(BranchArgKind) = 78,
+    HandoffNe(BranchArgKind) = 79,
+    HandoffLt(BranchArgKind) = 80,
+    HandoffGt(BranchArgKind) = 81,
+    HandoffLe(BranchArgKind) = 82,
+    HandoffGe(BranchArgKind) = 83,
+    HandoffTrue(BranchArgKind) = 84,
+    HandoffFalse(BranchArgKind) = 85,
+    HandoffExpr(BranchArgKind) = 86,
+    Consult(BranchArgKind) = 87,
+    ConsultEq(BranchArgKind) = 88,
+    ConsultNe(BranchArgKind) = 89,
+    ConsultLt(BranchArgKind) = 90,
+    ConsultGt(BranchArgKind) = 91,
+    ConsultLe(BranchArgKind) = 92,
+    ConsultGe(BranchArgKind) = 93,
+    ConsultTrue(BranchArgKind) = 94,
+    ConsultFalse(BranchArgKind) = 95,
+    ConsultExpr(BranchArgKind) = 96,
+    ShelveData = 97,
+    ShelveChar(Char) = 98,
+    ShelveImmediate(ImmediateArgKind) = 99,
+    ShelveLabel(U7) = 100,
+    ShelveExtended(ExtendedArgKind) = 101,
+    UnshelveData(bool) = 102,
+    UnshelveImmediate(ImmediateArgKind) = 103,
+    UnshelveLabel(U7) = 104,
+    UnshelveExtended(ExtendedArgKind) = 105,
+    DispatchSyscall(U7) = 106,
+    DispatchImmediate(ImmediateArgKind) = 107,
+    DispatchLabel(U7) = 108,
+    DispatchExtended(ExtendedArgKind) = 109,
+    UnshelveAsImmediate(ImmediateArgKind) = 110,
+    UnshelveAsLabel(U7) = 111,
+    UnshelveAsExtended(ExtendedArgKind) = 112,
     /// Unshelve by interpreting the stack payload as the data-pointer type.
-    UnshelveAsData = 90,
+    UnshelveAsData = 113,
 }
 
 /// Kind of payload stored in the program word following an `Extended` opcode.
@@ -448,8 +471,8 @@ pub enum BranchArgKind {
 }
 
 /// Number of assigned opcodes.
-pub const BYTECODE_OPCODE_COUNT: usize = 91;
-const _: () = assert!(BYTECODE_OPCODE_COUNT <= 1 << 14);
+pub const BYTECODE_OPCODE_COUNT: usize = 114;
+const _: () = assert!(BYTECODE_OPCODE_COUNT <= 1 << 8);
 const _: [(); 2] = [(); core::mem::size_of::<Bytecode>()];
 
 impl Bytecode {
@@ -473,12 +496,12 @@ impl Bytecode {
     pub fn opcode_has_argument(id: U14) -> bool {
         matches!(
             id,
-            0..=7
-                | 9..=11
-                | 13..=15
-                | 17..=42
-                | 44..=77
-                | 79..=89
+            0..=10
+                | 12..=15
+                | 17..=20
+                | 22..=56
+                | 58..=96
+                | 98..=112
         )
     }
 
@@ -496,16 +519,18 @@ impl Bytecode {
         // enum. This keeps malformed package data from creating an invalid enum.
         let valid_payload = match tag {
             0 | 1 => BranchCondition::try_from(value).is_ok(),
-            2 | 4 | 6 | 10 | 14 | 18 | 21 | 24 | 27 | 30 | 35 | 38 | 41 | 44 | 47 | 50 | 53
-            | 56 | 80 | 83 | 86 | 88 => ImmediateArgKind::try_from(value).is_ok(),
-            3 | 5 | 7 | 11 | 15 | 19 | 22 | 25 | 28 | 31 | 33 | 36 | 39 | 42 | 45 | 48 | 51
-            | 54 | 57 | 81 | 84 | 87 | 89 => ExtendedArgKind::try_from(value).is_ok(),
-            9 | 13 | 17 | 20 | 23 | 26 | 29 | 34 | 37 | 40 | 46 | 49 | 52 | 55 | 79 | 85 => {
+            2 | 5 | 8 | 13 | 18 | 23 | 27 | 31 | 35 | 39 | 42 | 46 | 50 | 54 | 58 | 62 | 66
+            | 70 | 74 | 99 | 103 | 107 | 110 => ImmediateArgKind::try_from(value).is_ok(),
+            4 | 7 | 10 | 15 | 20 | 25 | 29 | 33 | 37 | 41 | 44 | 48 | 52 | 56 | 60 | 64 | 68
+            | 72 | 76 | 101 | 105 | 109 | 112 => ExtendedArgKind::try_from(value).is_ok(),
+            12 | 17 | 22 | 26 | 30 | 34 | 38 | 45 | 49 | 53 | 61 | 65 | 69 | 73 | 98 | 106 => {
                 value <= 0x7f
             } // Char / syscall ID
-            58..=77 => BranchArgKind::try_from(value).is_ok(),
-            82 => value <= 1, // bool
-            8 | 12 | 16 | 43 | 78 | 90 => true,
+            77..=96 => BranchArgKind::try_from(value).is_ok(),
+            102 => value <= 1, // bool
+            3 | 6 | 9 | 14 | 19 | 24 | 28 | 32 | 36 | 40 | 43 | 47 | 51 | 55 | 59 | 63 | 67
+            | 71 | 75 | 100 | 104 | 108 | 111 => value <= U7_MAX,
+            11 | 16 | 21 | 57 | 97 | 113 => true,
             _ => return None,
         };
         if !valid_payload {
@@ -571,6 +596,12 @@ impl Bytecode {
     pub fn immediate_kind(self) -> Option<ImmediateArgKind> {
         use Bytecode::*;
         match self {
+            OnLabel(_) | IncLabel(_) | DecLabel(_) | BookLabel(_) | BookNotLabel(_)
+            | BookFlipLabel(_) | FreeLabel(_) | MergeLabel(_) | MergeOnlyOrLabel(_)
+            | MergeOnlyAndLabel(_) | SwapLabel(_) | OverbookLabel(_) | UnderbookLabel(_)
+            | RecurLabel(_) | SettleLabel(_) | AllotLabel(_) | ShiftLabel(_)
+            | ShiftRollLabel(_) | CompareLabel(_) | ShelveLabel(_) | UnshelveLabel(_)
+            | DispatchLabel(_) | UnshelveAsLabel(_) => Some(ImmediateArgKind::Label),
             OnImmediate(kind) => Some(kind),
             IncImmediate(kind) => Some(kind),
             DecImmediate(kind) => Some(kind),
@@ -612,7 +643,70 @@ impl Bytecode {
     }
 
     pub fn has_operand(self) -> bool {
-        self.extended_kind().is_some() || self.immediate_kind().is_some()
+        self.extended_kind().is_some()
+            || self.immediate_kind().is_some() && self.small_label_index().is_none()
+    }
+
+    /// Return the label index encoded directly in a compact label opcode.
+    pub fn small_label_index(self) -> Option<U7> {
+        use Bytecode::*;
+        match self {
+            OnLabel(index)
+            | IncLabel(index)
+            | DecLabel(index)
+            | BookLabel(index)
+            | BookNotLabel(index)
+            | BookFlipLabel(index)
+            | FreeLabel(index)
+            | MergeLabel(index)
+            | MergeOnlyOrLabel(index)
+            | MergeOnlyAndLabel(index)
+            | SwapLabel(index)
+            | OverbookLabel(index)
+            | UnderbookLabel(index)
+            | RecurLabel(index)
+            | SettleLabel(index)
+            | AllotLabel(index)
+            | ShiftLabel(index)
+            | ShiftRollLabel(index)
+            | CompareLabel(index)
+            | ShelveLabel(index)
+            | UnshelveLabel(index)
+            | DispatchLabel(index)
+            | UnshelveAsLabel(index) => Some(index),
+            _ => None,
+        }
+    }
+
+    /// Convert an immediate-label instruction to its compact opcode form.
+    pub fn with_small_label(self, index: U7) -> Option<Self> {
+        use Bytecode::*;
+        Some(match self {
+            OnImmediate(ImmediateArgKind::Label) => OnLabel(index),
+            IncImmediate(ImmediateArgKind::Label) => IncLabel(index),
+            DecImmediate(ImmediateArgKind::Label) => DecLabel(index),
+            BookImmediate(ImmediateArgKind::Label) => BookLabel(index),
+            BookNotImmediate(ImmediateArgKind::Label) => BookNotLabel(index),
+            BookFlipImmediate(ImmediateArgKind::Label) => BookFlipLabel(index),
+            FreeImmediate(ImmediateArgKind::Label) => FreeLabel(index),
+            MergeImmediate(ImmediateArgKind::Label) => MergeLabel(index),
+            MergeOnlyOrImmediate(ImmediateArgKind::Label) => MergeOnlyOrLabel(index),
+            MergeOnlyAndImmediate(ImmediateArgKind::Label) => MergeOnlyAndLabel(index),
+            SwapImmediate(ImmediateArgKind::Label) => SwapLabel(index),
+            OverbookImmediate(ImmediateArgKind::Label) => OverbookLabel(index),
+            UnderbookImmediate(ImmediateArgKind::Label) => UnderbookLabel(index),
+            RecurImmediate(ImmediateArgKind::Label) => RecurLabel(index),
+            SettleImmediate(ImmediateArgKind::Label) => SettleLabel(index),
+            AllotImmediate(ImmediateArgKind::Label) => AllotLabel(index),
+            ShiftImmediate(ImmediateArgKind::Label) => ShiftLabel(index),
+            ShiftRollImmediate(ImmediateArgKind::Label) => ShiftRollLabel(index),
+            CompareImmediate(ImmediateArgKind::Label) => CompareLabel(index),
+            ShelveImmediate(ImmediateArgKind::Label) => ShelveLabel(index),
+            UnshelveImmediate(ImmediateArgKind::Label) => UnshelveLabel(index),
+            DispatchImmediate(ImmediateArgKind::Label) => DispatchLabel(index),
+            UnshelveAsImmediate(ImmediateArgKind::Label) => UnshelveAsLabel(index),
+            _ => return None,
+        })
     }
 
     pub fn has_branch_expression(self) -> bool {

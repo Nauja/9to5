@@ -64,6 +64,9 @@ impl<P> BytecodeSlot<P> {
     }
 
     pub fn label_base(&self) -> Option<LabelBase> {
+        if let Some(index) = self.bytecode.small_label_index() {
+            return Some(LabelBase::new(U14::from(index)));
+        }
         (self.bytecode.immediate_kind() == Some(ImmediateArgKind::Label)
             || self.bytecode.extended_kind() == Some(ExtendedArgKind::RecordField))
         .then(|| self.operand.map(LabelBase::from_fields))?

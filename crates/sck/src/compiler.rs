@@ -5,7 +5,7 @@ use crate::loader::{MemPacker, Packer};
 use crate::SlotAddress;
 use crate::TypeExpr;
 use nineto5_ast::SourceSchedule;
-use nineto5_core::{CalendarDay, U14, U14_MAX, U7};
+use nineto5_core::{CalendarDay, U14, U14_MAX, U7, U7_MAX};
 use nineto5_lang::bytecode::{BranchExpression, LabelBase};
 use nineto5_lang::{
     CalendarMetadata, CalendarType, CalendarValueType, ImmediateValue, InstructionRef, Label,
@@ -106,7 +106,17 @@ fn relocate_branch_expression_labels(
 
 fn relocate_slot_labels(slot: &mut BytecodeSlot, label_start: usize) -> anyhow::Result<()> {
     if let Some(base) = slot.label_base() {
-        slot.operand = Some(absolute_label_index(base.index(), label_start)?);
+        let index = absolute_label_index(base.index(), label_start)?;
+        if index <= U14::from(U7_MAX) {
+            if let Some(bytecode) = slot.bytecode.with_small_label(index as U7) {
+                slot.bytecode = bytecode;
+                slot.operand = None;
+            } else {
+                slot.operand = Some(index);
+            }
+        } else {
+            slot.operand = Some(index);
+        }
     }
     relocate_path_labels(&mut slot.extra_args, label_start)?;
     if let Some(expression) = &mut slot.branch_expression {

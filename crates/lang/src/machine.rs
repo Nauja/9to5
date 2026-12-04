@@ -34,6 +34,9 @@ struct RuntimeInstruction {
 
 impl RuntimeInstruction {
     fn label_base(self) -> Option<LabelBase> {
+        if let Some(index) = self.bytecode.small_label_index() {
+            return Some(LabelBase::new(U14::from(index)));
+        }
         (self.bytecode.immediate_kind() == Some(ImmediateArgKind::Label)
             || self.bytecode.extended_kind() == Some(ExtendedArgKind::RecordField))
         .then(|| self.operand.map(LabelBase::from_fields))?
@@ -2285,61 +2288,97 @@ impl<M: Memory> Machine<M> {
         if opcode.immediate_kind() == Some(ImmediateArgKind::Label) {
             let base = slot.label_base().expect("label opcode has operand");
             match opcode {
-                B::OnImmediate(ImmediateArgKind::Label) => {
+                B::OnImmediate(ImmediateArgKind::Label) | B::OnLabel(_) => {
                     let target = self.resolve_target(base)?;
                     self.aim_data_pointer(&target)?;
                 }
-                B::IncImmediate(ImmediateArgKind::Label) => self.inc_from_addr(base)?,
-                B::DecImmediate(ImmediateArgKind::Label) => self.dec_from_addr(base)?,
-                B::DispatchImmediate(ImmediateArgKind::Label) => {
+                B::IncImmediate(ImmediateArgKind::Label) | B::IncLabel(_) => {
+                    self.inc_from_addr(base)?
+                }
+                B::DecImmediate(ImmediateArgKind::Label) | B::DecLabel(_) => {
+                    self.dec_from_addr(base)?
+                }
+                B::DispatchImmediate(ImmediateArgKind::Label) | B::DispatchLabel(_) => {
                     let target = self.resolve_target(base)?;
                     let id = self.read_dispatch_id(&target)?;
                     return self.dispatch_syscall(id);
                 }
-                B::ShelveImmediate(ImmediateArgKind::Label) => self.shelve_from_addr(base)?,
-                B::UnshelveImmediate(ImmediateArgKind::Label) => self.unshelve_from_addr(base)?,
-                B::UnshelveAsImmediate(ImmediateArgKind::Label) => {
+                B::ShelveImmediate(ImmediateArgKind::Label) | B::ShelveLabel(_) => {
+                    self.shelve_from_addr(base)?
+                }
+                B::UnshelveImmediate(ImmediateArgKind::Label) | B::UnshelveLabel(_) => {
+                    self.unshelve_from_addr(base)?
+                }
+                B::UnshelveAsImmediate(ImmediateArgKind::Label) | B::UnshelveAsLabel(_) => {
                     let target = self.resolve_target(base)?;
                     self.unshelve_as_type_value(&target)?;
                 }
-                B::BookImmediate(ImmediateArgKind::Label) => self.transfer(base, false)?,
+                B::BookImmediate(ImmediateArgKind::Label) | B::BookLabel(_) => {
+                    self.transfer(base, false)?
+                }
                 B::BookNotImmediate(ImmediateArgKind::Label)
-                | B::BookFlipImmediate(ImmediateArgKind::Label) => {
+                | B::BookFlipImmediate(ImmediateArgKind::Label)
+                | B::BookNotLabel(_)
+                | B::BookFlipLabel(_) => {
                     let target = self.resolve_target(base)?;
                     let v = self.read_operand_u32(&target)?;
-                    if matches!(opcode, B::BookNotImmediate(ImmediateArgKind::Label)) {
+                    if matches!(
+                        opcode,
+                        B::BookNotImmediate(ImmediateArgKind::Label) | B::BookNotLabel(_)
+                    ) {
                         self.book_not_u32(v)?
                     } else {
                         self.book_flip_u32(v)?
                     }
                 }
-                B::FreeImmediate(ImmediateArgKind::Label) => self.free_from_addr(base)?,
+                B::FreeImmediate(ImmediateArgKind::Label) | B::FreeLabel(_) => {
+                    self.free_from_addr(base)?
+                }
                 B::MergeImmediate(ImmediateArgKind::Label)
                 | B::MergeOnlyOrImmediate(ImmediateArgKind::Label)
-                | B::MergeOnlyAndImmediate(ImmediateArgKind::Label) => {
+                | B::MergeOnlyAndImmediate(ImmediateArgKind::Label)
+                | B::MergeLabel(_)
+                | B::MergeOnlyOrLabel(_)
+                | B::MergeOnlyAndLabel(_) => {
                     let mode = match opcode {
-                        B::MergeImmediate(ImmediateArgKind::Label) => CombineOp::Union,
-                        B::MergeOnlyOrImmediate(ImmediateArgKind::Label) => CombineOp::Xor,
+                        B::MergeImmediate(ImmediateArgKind::Label) | B::MergeLabel(_) => {
+                            CombineOp::Union
+                        }
+                        B::MergeOnlyOrImmediate(ImmediateArgKind::Label)
+                        | B::MergeOnlyOrLabel(_) => CombineOp::Xor,
                         _ => CombineOp::Intersect,
                     };
                     self.combine(mode, base)?;
                 }
-                B::SwapImmediate(ImmediateArgKind::Label) => self.swap(base)?,
-                B::OverbookImmediate(ImmediateArgKind::Label) => {
+                B::SwapImmediate(ImmediateArgKind::Label) | B::SwapLabel(_) => self.swap(base)?,
+                B::OverbookImmediate(ImmediateArgKind::Label) | B::OverbookLabel(_) => {
                     self.arith_book_from_addr(base, true)?
                 }
-                B::UnderbookImmediate(ImmediateArgKind::Label) => {
+                B::UnderbookImmediate(ImmediateArgKind::Label) | B::UnderbookLabel(_) => {
                     self.arith_book_from_addr(base, false)?
                 }
-                B::RecurImmediate(ImmediateArgKind::Label) => self.recur_from_addr(base)?,
-                B::SettleImmediate(ImmediateArgKind::Label) => self.settle_from_addr(base)?,
-                B::AllotImmediate(ImmediateArgKind::Label) => self.allot_from_addr(base)?,
+                B::RecurImmediate(ImmediateArgKind::Label) | B::RecurLabel(_) => {
+                    self.recur_from_addr(base)?
+                }
+                B::SettleImmediate(ImmediateArgKind::Label) | B::SettleLabel(_) => {
+                    self.settle_from_addr(base)?
+                }
+                B::AllotImmediate(ImmediateArgKind::Label) | B::AllotLabel(_) => {
+                    self.allot_from_addr(base)?
+                }
                 B::ShiftImmediate(ImmediateArgKind::Label)
-                | B::ShiftRollImmediate(ImmediateArgKind::Label) => self.shift_events_from_addr(
+                | B::ShiftRollImmediate(ImmediateArgKind::Label)
+                | B::ShiftLabel(_)
+                | B::ShiftRollLabel(_) => self.shift_events_from_addr(
                     base,
-                    matches!(opcode, B::ShiftRollImmediate(ImmediateArgKind::Label)),
+                    matches!(
+                        opcode,
+                        B::ShiftRollImmediate(ImmediateArgKind::Label) | B::ShiftRollLabel(_)
+                    ),
                 )?,
-                B::CompareImmediate(ImmediateArgKind::Label) => self.compare_from_addr(base)?,
+                B::CompareImmediate(ImmediateArgKind::Label) | B::CompareLabel(_) => {
+                    self.compare_from_addr(base)?
+                }
                 _ => {
                     return Err(MachineError::Runtime);
                 }
