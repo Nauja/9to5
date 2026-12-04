@@ -21,7 +21,7 @@ pub use error::PackerError;
 pub use mem::MemPacker;
 pub use schedule::{HomeScheduleLoader, ScheduleLoader};
 pub use schedule_name::normalize_schedule_lookup_name;
-pub(crate) use schedule_name::schedule_name_from_slug;
+pub use schedule_name::schedule_name_from_slug;
 pub use source::SourcePacker;
 #[cfg(feature = "net")]
 pub use url::UrlPacker;

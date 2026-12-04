@@ -193,6 +193,7 @@ pub use loader::UrlPacker;
 #[cfg(feature = "parser")]
 pub use loader::{
     from_path as packer_from_path, from_path_with_home as packer_from_path_with_home,
+    schedule_name_from_slug,
     HomeScheduleLoader, LoadedSchedule, MemPacker, Packer, PackerError, ScheduleLoader,
     SourcePacker,
 };

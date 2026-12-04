@@ -73,7 +73,7 @@ impl Default for CliIoService {
 }
 
 impl CliIoService {
-    #[cfg(feature = "tui")]
+    #[cfg(any(feature = "tui", feature = "sck"))]
     pub(crate) fn with_queues(
         input: Arc<Mutex<BriefQueue>>,
         output: Arc<Mutex<Vec<String>>>,

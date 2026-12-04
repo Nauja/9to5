@@ -11,6 +11,7 @@ clap = ["dep:clap"]
 tui = ["clap", "dep:crossterm", "dep:ratatui"]
 sck = [
     "clap",
+    "dep:url",
     "nineto5-sck/cli",
     "nineto5-sck/packer",
     "nineto5-sck/bf",
@@ -28,6 +29,7 @@ nineto5-sck = { workspace = true, features = ["std", "png"] }
 nineto5-ast = { workspace = true, features = ["std", "yaml", "parser"] }
 serde_json = { workspace = true, features = ["std"] }
 ratatui = { version = "0.29", optional = true }
+url = { version = "2", optional = true }
 
 [[bin]]
 name = "9to5"

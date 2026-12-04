@@ -641,6 +641,17 @@ impl<M: Memory> Machine<M> {
         &self,
         source: CalendarDay,
     ) -> Result<(ArenaIndex, Vec<U7>, usize), MemoryOperationError> {
+        let (type_index, payload_len) = self.serialized_value_layout(source)?;
+        let mut payload = vec![0; payload_len];
+        let payload_start = source.checked_add(1).ok_or(MemoryError::OutOfRange)?;
+        self.read_typed_payload(payload_start, &mut payload, false)?;
+        Ok((type_index, payload, payload_len + 1))
+    }
+
+    fn serialized_value_layout(
+        &self,
+        source: CalendarDay,
+    ) -> Result<(ArenaIndex, usize), MemoryOperationError> {
         let type_index = self.memory.read_ram_byte(source)? as ArenaIndex;
         self.calendar_type(type_index)
             .ok_or(MemoryOperationError::InvalidTypeIndex(type_index))?;
@@ -648,11 +659,29 @@ impl<M: Memory> Machine<M> {
         if !valid_day_range(source, payload_len + 1) {
             return Err(MemoryError::OutOfRange.into());
         }
-        let mut payload = Vec::with_capacity(payload_len);
-        payload.resize(payload_len, 0);
-        let payload_start = source.checked_add(1).ok_or(MemoryError::OutOfRange)?;
-        self.read_typed_payload(payload_start, &mut payload, false)?;
-        Ok((type_index, payload, payload_len + 1))
+        Ok((type_index, payload_len))
+    }
+
+    /// Return the RAM header address and type index of each operand, top first.
+    pub fn operand_stack_entries(&self) -> Result<Vec<(CalendarDay, ArenaIndex)>, MachineError> {
+        let end = self.memory.stack_pointer_start();
+        let mut address = self.stack_pointer;
+        if address > end {
+            return Err(MachineError::StackOverflow);
+        }
+        let mut entries = Vec::new();
+        while address < end {
+            let (kind, payload_len) = self
+                .serialized_value_layout(address)
+                .map_err(memory_operation_error)?;
+            let next = usize::from(address) + payload_len + 1;
+            if next > usize::from(end) {
+                return Err(MachineError::StackOverflow);
+            }
+            entries.push((address, kind));
+            address = next as CalendarDay;
+        }
+        Ok(entries)
     }
 
     fn deserialize_value(

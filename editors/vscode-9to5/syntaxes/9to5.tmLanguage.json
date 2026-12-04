@@ -20,8 +20,8 @@
   "repository": {
     "yaml-header": {
       "name": "meta.header.yaml.9to5",
-      "begin": "\\A",
-      "end": "^---\\s*$",
+      "begin": "\\A(?=[ \\t]*(?:#|$|[^#=\\r\\n]+?:(?=[ \\t]|$)))",
+      "while": "^(?!---[ \\t]*$)",
       "patterns": [{ "include": "source.yaml" }]
     },
     "comments": {
@@ -38,7 +38,7 @@
     "header": {
       "patterns": [
         { "name": "meta.separator.yaml.9to5", "match": "^---\\s*$" },
-        { "name": "meta.day-header.9to5", "match": "^((?:(?:Mon(?:day)?|Tue(?:sday)?|Wed(?:nesday)?|Thu(?:rsday)?|Fri(?:day)?|Sat(?:urday)?|Sun(?:day)?)\\s+\\d{1,2}\\s+)?(?:Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|Jul(?:y)?|Aug(?:ust)?|Sep(?:tember)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)\\s+-?\\d{4,})(?:\\s+([A-Z][A-Za-z0-9_]*))?(?=\\s*(?::|=|$))", "captures": { "1": { "name": "meta.day-date.9to5" }, "2": { "name": "variable.other.constant.9to5" } } },
+        { "name": "meta.day-header.9to5", "match": "^((?:(?:Mon(?:day)?|Tue(?:sday)?|Wed(?:nesday)?|Thu(?:rsday)?|Fri(?:day)?|Sat(?:urday)?|Sun(?:day)?)\\s+\\d{1,2}\\s+)?(?:Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|Jul(?:y)?|Aug(?:ust)?|Sep(?:tember)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)\\s+-?\\d{4,})(?:\\s+([A-Z][A-Za-z0-9_]*))?(?=\\s*(?::|=|$))", "captures": { "1": { "name": "constant.numeric.date.9to5" }, "2": { "name": "variable.other.constant.9to5" } } },
         { "name": "variable.other.constant.9to5", "match": "^[A-Z][A-Za-z0-9_]*(?=:)" },
         { "name": "keyword.other.header.9to5", "match": "^(?:name|author|blurb|version|schedules|calendar)(?=:)" }
       ]

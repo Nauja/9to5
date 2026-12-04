@@ -596,11 +596,34 @@ pub fn calendar_to_png_with_month_limit(
     let font =
         FontRef::try_from_slice(FONT_BYTES).map_err(|e| CalendarError::Font(e.to_string()))?;
 
-    let linked_start = i32::from(package.metadata().start_address);
+    let entry = package.metadata().start_address;
+    let source_origin = schedule.source_start_day.min(i32::MAX as u32) as i32;
+    let source_date = |day: i32, source: Option<&SourceMapInstruction>| {
+        source.map_or_else(
+            || {
+                let offset = day.saturating_sub(schedule.start_day()).max(0) as u32;
+                advance_workdays(source_origin, offset)
+            },
+            |source| source.source_day.min(i32::MAX as u32) as i32,
+        )
+    };
+    // The entry address points into the opcode arena. Get its date from the
+    // matching slot, since the compiled-to-source day map uses RAM addresses.
     let today = package
         .source_map
-        .source_day_for_calendar_day(linked_start)
-        .map_or(linked_start, |day| day.min(i32::MAX as u32) as i32);
+        .compiled_day_for_instruction(entry)
+        .and_then(|day| {
+            let slot = package
+                .source_map
+                .days
+                .get(&day)?
+                .slots
+                .iter()
+                .find(|slot| slot.instruction == entry)?;
+            let source = (!slot.source.raw.is_empty()).then_some(&slot.source);
+            Some(source_date(i32::from(day), source))
+        })
+        .unwrap_or(source_origin);
     let name = schedule.header.name.as_deref().unwrap_or("Untitled");
     let author = schedule.header.author.as_deref().unwrap_or("");
     let description = schedule.header.blurb.as_deref().unwrap_or("");
@@ -646,17 +669,13 @@ pub fn calendar_to_png_with_month_limit(
         })
         .map(|(_, other)| other.start_day())
         .min();
+    let mut first_event_day = today;
     let mut last_event_day = today;
     for &day in package.source_map.days.keys() {
         let day = i32::from(day);
         if day < schedule.start_day() || next_schedule_start.is_some_and(|end| day >= end) {
             continue;
         }
-        let source_day = package
-            .source_map
-            .source_day_for_calendar_day(day)
-            .unwrap_or(day as u32) as i32;
-        byte_by_day.insert(source_day, package_display_day_byte(package, day as U14));
         for hour_index in 0..u32::from(BITS_PER_DAY) {
             let Some(hour) = working_hour_at(hour_index) else {
                 continue;
@@ -668,14 +687,17 @@ pub fn calendar_to_png_with_month_limit(
             {
                 continue;
             }
-            let source = package_source_for_slot(package, day, hour_index as usize)
-                .map(|source| source.raw.as_str());
+            let source = package_source_for_slot(package, day, hour_index as usize);
+            let source_day = source_date(day, source);
+            byte_by_day.insert(source_day, package_display_day_byte(package, day as U14));
+            let source = source.map(|source| source.raw.as_str());
             {
                 by_day.entry(source_day).or_default().push(RenderEvent {
                     hour,
                     title: event_title(source),
                     color: instruction_color(source),
                 });
+                first_event_day = first_event_day.min(source_day);
                 last_event_day = last_event_day.max(source_day);
             }
         }
@@ -687,8 +709,8 @@ pub fn calendar_to_png_with_month_limit(
         .iter()
         .map(|label| next_workday_on_or_after(label.source_day as i32))
         .min()
-        .unwrap_or(today)
-        .min(today);
+        .unwrap_or(first_event_day)
+        .min(first_event_day);
     let last_day = labels
         .iter()
         .map(|label| {

@@ -1,5 +1,7 @@
 //! Headless execution services and the optional-to-the-user terminal interface.
 
+#[cfg(feature = "sck")]
+pub mod debug_adapter;
 pub mod host_services;
 pub mod syscalls;
 #[cfg(feature = "tui")]

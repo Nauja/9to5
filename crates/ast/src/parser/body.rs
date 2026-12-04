@@ -291,7 +291,7 @@ fn parse_header_declaration(text: &str) -> Result<(Option<String>, Option<String
 /// Match the type-name portion of `record-field-type`. Keeping this check in
 /// the header recognizer prevents ordinary two-word instructions such as
 /// `on DrwPlt` from being mistaken for typed data headers.
-fn is_record_field_type_name(text: &str) -> bool {
+pub fn is_record_field_type_name(text: &str) -> bool {
     let text = text.trim_end_matches('*');
     let base = if let Some((base, length)) = text.split_once('[') {
         if !length.ends_with(']') {

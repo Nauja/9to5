@@ -4,6 +4,8 @@ const fs = require('fs');
 const https = require('https');
 const { spawn } = require('child_process');
 
+const PACKAGE_SOURCE_SCHEME = 'nineto5-package-source';
+
 function quote(value) {
   if (process.platform === 'win32') {
     return `"${value.replace(/"/g, '""')}"`;
@@ -17,7 +19,7 @@ async function currentSchedule() {
     vscode.window.showErrorMessage('Open a 9to5 schedule first.');
     return undefined;
   }
-  if (editor.document.languageId !== '9to5' || editor.document.isUntitled) {
+  if (editor.document.languageId !== '9to5' || editor.document.uri.scheme !== 'file' || editor.document.isUntitled) {
     vscode.window.showErrorMessage('Save and open a .9t5 schedule first.');
     return undefined;
   }
@@ -26,10 +28,20 @@ async function currentSchedule() {
 }
 
 function activeFileUri() {
-  const editor = vscode.window.activeTextEditor;
-  if (editor) return editor.document.uri;
   const input = vscode.window.tabGroups.activeTabGroup?.activeTab?.input;
+  if (input instanceof vscode.TabInputCustom) return input.uri;
+  const editor = vscode.window.activeTextEditor;
+  if (editor) {
+    const uri = editor.document.uri;
+    return uri.scheme === PACKAGE_SOURCE_SCHEME ? uri.with({ scheme: 'file' }) : uri;
+  }
   return input?.uri;
+}
+
+function currentDebugProgram() {
+  const uri = activeFileUri();
+  if (uri && path.extname(uri.fsPath).toLowerCase() === '.9t5c') return uri.fsPath;
+  return currentSchedule();
 }
 
 async function currentCalendar(extensions, promptLabel) {
@@ -37,7 +49,8 @@ async function currentCalendar(extensions, promptLabel) {
   const activeExtension = activeUri ? path.extname(activeUri.fsPath).toLowerCase() : '';
   if (activeUri && extensions.includes(activeExtension)) {
     const editor = vscode.window.activeTextEditor;
-    if (activeExtension !== '.png' && editor?.document.isDirty && !(await editor.document.save())) return undefined;
+    if (activeExtension !== '.png' && editor?.document.uri.toString() === activeUri.toString()
+        && editor.document.isDirty && !(await editor.document.save())) return undefined;
     return activeUri.fsPath;
   }
 
@@ -195,22 +208,95 @@ async function formatSource(context, executable, source, sourceName) {
 
 async function startLanguageServer(context) {
   const { LanguageClient } = require('vscode-languageclient/node');
-  const serverOptions = async () => ({
+  const serverOptions = {
     command: await analyzerPath(context),
     args: [],
     options: { cwd: vscode.workspace.workspaceFolders?.[0]?.uri.fsPath },
-  });
+  };
   const languageClient = new LanguageClient(
     '9to5-language-server',
     '9to5 Language Server',
     serverOptions,
-    { documentSelector: [{ scheme: 'file', language: '9to5' }] },
+    { documentSelector: [
+      { scheme: 'file', language: '9to5' },
+      { scheme: PACKAGE_SOURCE_SCHEME, language: '9to5' },
+    ] },
   );
   context.subscriptions.push(languageClient);
   await languageClient.start();
 }
 
+function packagePreviewMessage(message) {
+  const escaped = message.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  return `<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'">
+</head>
+<body><p>${escaped}</p></body>
+</html>`;
+}
+
+async function readPackageSource(context, file) {
+  const executable = await cliPath(context);
+  const storage = context.globalStorageUri.fsPath;
+  await fs.promises.mkdir(storage, { recursive: true });
+  const directory = await fs.promises.mkdtemp(path.join(storage, 'package-source-'));
+  try {
+    await runCli(executable, ['unpack', file, '--output', directory], path.dirname(file));
+    try {
+      return await fs.promises.readFile(path.join(directory, 'schedule.9t5'));
+    } catch (error) {
+      if (error.code === 'ENOENT') {
+        throw vscode.FileSystemError.Unavailable('This package does not contain entry schedule source text.');
+      }
+      throw error;
+    }
+  } finally {
+    await fs.promises.rm(directory, { recursive: true, force: true });
+  }
+}
+
 function activate(context) {
+  const sourceChanges = new vscode.EventEmitter();
+  const sourceFileSystem = vscode.workspace.registerFileSystemProvider(PACKAGE_SOURCE_SCHEME, {
+    onDidChangeFile: sourceChanges.event,
+    watch() { return new vscode.Disposable(() => {}); },
+    stat(uri) { return vscode.workspace.fs.stat(uri.with({ scheme: 'file' })); },
+    readFile(uri) { return readPackageSource(context, uri.fsPath); },
+    readDirectory() { throw vscode.FileSystemError.NoPermissions(); },
+    createDirectory() { throw vscode.FileSystemError.NoPermissions(); },
+    writeFile() { throw vscode.FileSystemError.NoPermissions(); },
+    delete() { throw vscode.FileSystemError.NoPermissions(); },
+    rename() { throw vscode.FileSystemError.NoPermissions(); },
+  }, { isReadonly: true });
+
+  const packageSource = vscode.window.registerCustomEditorProvider('9to5.packageSource', {
+    openCustomDocument(uri) {
+      return { uri, dispose() {} };
+    },
+    async resolveCustomEditor(document, panel, token) {
+      panel.webview.html = packagePreviewMessage('Loading entry schedule…');
+      try {
+        const uri = document.uri.with({ scheme: PACKAGE_SOURCE_SCHEME });
+        const source = await vscode.workspace.openTextDocument(uri);
+        if (token.isCancellationRequested) return;
+        const editorDocument = await vscode.languages.setTextDocumentLanguage(source, '9to5');
+        if (token.isCancellationRequested) return;
+        await vscode.window.showTextDocument(editorDocument, {
+          viewColumn: panel.viewColumn,
+          preserveFocus: !panel.active,
+        });
+        if (!token.isCancellationRequested) panel.dispose();
+      } catch (error) {
+        if (!token.isCancellationRequested) {
+          panel.webview.html = packagePreviewMessage(`Could not read the entry schedule. ${error.message}`);
+        }
+      }
+    },
+  }, { supportsMultipleEditorsPerDocument: true });
+
   const run = vscode.commands.registerCommand('9to5.runSchedule', async () => {
     try {
       const file = await currentCalendar(['.9t5', '.b', '.bf', '.ook', '.9t5c', '.png'], 'Run Schedule');
@@ -226,6 +312,56 @@ function activate(context) {
     } catch (error) {
       reportInstallError(error);
     }
+  });
+
+  const debug = vscode.commands.registerCommand('9to5.debugSchedule', async () => {
+    const program = await currentDebugProgram();
+    if (program) {
+      await vscode.debug.startDebugging(vscode.workspace.getWorkspaceFolder(vscode.Uri.file(program)), {
+        type: '9to5',
+        request: 'launch',
+        name: `Debug ${path.basename(program)}`,
+        program,
+      });
+    }
+  });
+
+  const debugConfiguration = vscode.debug.registerDebugConfigurationProvider('9to5', {
+    async resolveDebugConfiguration(_folder, configuration) {
+      if (configuration.type) return configuration;
+      const program = await currentDebugProgram();
+      if (!program) return undefined;
+      return { type: '9to5', request: 'launch', name: 'Debug 9to5 Schedule', program };
+    },
+    async resolveDebugConfigurationWithSubstitutedVariables(_folder, configuration) {
+      const extension = path.extname(configuration.program ?? '').toLowerCase();
+      if (extension === '.9t5c') {
+        const source = vscode.Uri.file(configuration.program).with({ scheme: PACKAGE_SOURCE_SCHEME });
+        return { ...configuration, packageSourceUri: source.toString() };
+      }
+      if (extension !== '.9t5') {
+        vscode.window.showErrorMessage('Select a .9t5 schedule or .9t5c package to debug.');
+        return undefined;
+      }
+      const editor = vscode.window.activeTextEditor;
+      if (editor?.document.uri.fsPath === configuration.program
+          && editor.document.isDirty && !(await editor.document.save())) {
+        return undefined;
+      }
+      return configuration;
+    },
+  });
+  const debugAdapter = vscode.debug.registerDebugAdapterDescriptorFactory('9to5', {
+    async createDebugAdapterDescriptor(session) {
+      const executable = await cliPath(context);
+      const cwd = path.dirname(session.configuration.program);
+      try {
+        await runCli(executable, ['debug-adapter', '--help'], cwd);
+      } catch (error) {
+        throw new Error(`The configured 9to5 CLI could not start the debug adapter. Update the CLI or build it from this checkout. ${error.message}`);
+      }
+      return new vscode.DebugAdapterExecutable(executable, ['debug-adapter'], { cwd });
+    },
   });
 
   const packSchedule = async (asPng = false) => {
@@ -338,7 +474,7 @@ function activate(context) {
   const infoFull = vscode.commands.registerCommand('9to5.infoScheduleFull', () => showScheduleInfo(true));
 
   const unpack = vscode.commands.registerCommand('9to5.unpackCalendar', async () => {
-    const activeUri = vscode.window.activeTextEditor?.document.uri;
+    const activeUri = activeFileUri();
     const activeExtension = activeUri ? path.extname(activeUri.fsPath).toLowerCase() : '';
     let input = ['.9t5c', '.png'].includes(activeExtension) ? activeUri : undefined;
     if (!input) {
@@ -421,7 +557,7 @@ function activate(context) {
     }
   });
 
-  context.subscriptions.push(run, pack, packPng, convertBfTo9to5, info, infoFull, unpack, format, updateCli);
+  context.subscriptions.push(sourceChanges, sourceFileSystem, packageSource, run, debug, debugConfiguration, debugAdapter, pack, packPng, convertBfTo9to5, info, infoFull, unpack, format, updateCli);
   startLanguageServer(context).catch(reportInstallError);
 }
 

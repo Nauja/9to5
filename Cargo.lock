@@ -1334,6 +1334,7 @@ dependencies = [
  "ratatui",
  "rstest",
  "serde_json",
+ "url",
 ]
 
 [[package]]

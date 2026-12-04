@@ -13,9 +13,23 @@
   ],
   "main": "./extension.js",
   "activationEvents": [
-    "onLanguage:9to5"
+    "onLanguage:9to5",
+    "onDebugResolve:9to5",
+    "onFileSystem:nineto5-package-source"
   ],
   "contributes": {
+    "customEditors": [
+      {
+        "viewType": "9to5.packageSource",
+        "displayName": "9to5 Package Source",
+        "selector": [
+          {
+            "filenamePattern": "*.9t5c"
+          }
+        ],
+        "priority": "default"
+      }
+    ],
     "languages": [
       {
         "id": "9to5",
@@ -36,10 +50,59 @@
         "path": "./syntaxes/9to5.tmLanguage.json"
       }
     ],
+    "breakpoints": [
+      {
+        "language": "9to5"
+      }
+    ],
+    "debuggers": [
+      {
+        "type": "9to5",
+        "label": "9to5",
+        "languages": [
+          "9to5"
+        ],
+        "configurationAttributes": {
+          "launch": {
+            "required": [
+              "program"
+            ],
+            "properties": {
+              "program": {
+                "type": "string",
+                "description": "Path to the .9t5 schedule or .9t5c package to debug."
+              },
+              "stopOnEntry": {
+                "type": "boolean",
+                "default": false,
+                "description": "Pause before the first instruction."
+              },
+              "input": {
+                "type": "string",
+                "default": "",
+                "description": "Input supplied to the schedule before execution."
+              }
+            }
+          }
+        },
+        "initialConfigurations": [
+          {
+            "type": "9to5",
+            "request": "launch",
+            "name": "Debug Current Schedule",
+            "program": "${file}"
+          }
+        ]
+      }
+    ],
     "commands": [
       {
         "command": "9to5.runSchedule",
         "title": "9to5: Run Schedule"
+      },
+      {
+        "command": "9to5.debugSchedule",
+        "title": "9to5: Debug Schedule"
       },
       {
         "command": "9to5.packSchedule",
@@ -82,39 +145,34 @@
           "group": "navigation@1"
         },
         {
+          "command": "9to5.debugSchedule",
+          "when": "resourceExtname == .9t5 || resourceExtname == .9t5c",
+          "group": "navigation@2"
+        },
+        {
           "command": "9to5.packSchedule",
           "when": "resourceExtname == .9t5 || resourceExtname == .b || resourceExtname == .bf || resourceExtname == .ook",
-          "group": "navigation@2"
+          "group": "navigation@3"
         },
         {
           "command": "9to5.packSchedulePng",
           "when": "resourceExtname == .9t5 || resourceExtname == .b || resourceExtname == .bf || resourceExtname == .ook || resourceExtname == .9t5c",
-          "group": "navigation@3"
+          "group": "navigation@4"
         },
         {
           "command": "9to5.convertBfTo9to5",
           "when": "resourceExtname == .b || resourceExtname == .bf || resourceExtname == .ook",
-          "group": "navigation@4"
+          "group": "navigation@5"
         },
         {
           "command": "9to5.formatSchedule",
           "when": "resourceExtname == .9t5",
-          "group": "navigation@5"
-        },
-        {
-          "command": "9to5.infoSchedule",
-          "when": "resourceExtname == .9t5 || resourceExtname == .b || resourceExtname == .bf || resourceExtname == .ook || resourceExtname == .9t5c || resourceExtname == .png",
           "group": "navigation@6"
-        },
-        {
-          "command": "9to5.infoScheduleFull",
-          "when": "resourceExtname == .9t5 || resourceExtname == .b || resourceExtname == .bf || resourceExtname == .ook || resourceExtname == .9t5c || resourceExtname == .png",
-          "group": "navigation@7"
         },
         {
           "command": "9to5.unpackCalendar",
           "when": "resourceExtname == .9t5c || resourceExtname == .png",
-          "group": "navigation@1"
+          "group": "navigation@3"
         }
       ]
     },

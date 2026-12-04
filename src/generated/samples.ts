@@ -129,6 +129,11 @@ const samples: SampleMeta[] = [
     "slug": "records",
     "name": "Records",
     "blurb": "Declare a record and access its fields"
+  },
+  {
+    "slug": "time",
+    "name": "Records",
+    "blurb": "Declare a record and access its fields"
   }
 ];
 export default samples;

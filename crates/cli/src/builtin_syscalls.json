@@ -1,0 +1,58 @@
+[
+  ["System", [
+    [0, "noop", "No-op."],
+    [1, "break", "Advance to the next instruction and pause execution so the host can resume it."],
+    [24, "trace", "Print the current call stack, from the most recent caller through the active instruction."]
+  ]],
+  ["GPIO", [
+    [38, "gpioget", "Pop a u7 pin number and push a bool indicating whether the pin is high; hosts without GPIO support report low."],
+    [39, "gpioset", "Pop a bool high/low value, then a u7 pin number, and set that host GPIO pin; hosts without GPIO support ignore the write."]
+  ]],
+  ["Timing", [
+    [40, "sleep", "Pop a duration as u14 milliseconds and ask the host to wait that long. Hosts without delay support continue immediately."],
+    [41, "time", "Shelve the current UTC hour, minute, and second as packed BCD u7 values. The second is on top, so unshelve second, minute, then hour; for example, 23:45:59 yields 0x59, 0x45, 0x23 in that order. A host without a wall clock raises a runtime error."],
+    [42, "millis", "Shelve monotonic milliseconds as high then low u14 values. The low part is on top, so unshelve low then high. The origin is unspecified; the 28-bit count wraps every 268,435,456 ms. Resolution and behavior during system sleep depend on the host; a host without a monotonic clock raises a runtime error."]
+  ]],
+  ["Text I/O", [
+    [2, "print", "Pop and format a typed value from the stack: signed and floating-point values include their sign, strings stop at NUL or their declared span, arrays use Python-style brackets, and records show named fields. A pointer is followed once; a pointer reached through it is printed as an ISO date."],
+    [3, "brief", "Consume the next input character and push it as a typed char. It pauses when the host has no input ready."],
+    [4, "peek", "Push the next input character onto the stack without consuming it; brief can read it later."],
+    [5, "flush", "Flush buffered output to the host."],
+    [10, "println", "Print a typed value and append a newline."]
+  ]],
+  ["Diagnostic", [
+    [6, "type", "Read any typed stack value without removing it, then push its type-arena index as type."],
+    [7, "isinstance", "Pop an expected type value, require the value beneath it to also have type type, then push whether the represented types match recursively; array lengths are ignored."],
+    [8, "span", "Read a type value without removing it, then push the storage span of that type as u14."],
+    [9, "length", "Read a type value without removing it, then push its array length as u14, or 1 for non-array types."],
+    [25, "isnumeric", "Read a type value without removing it, then push whether it is an integer or floating-point type."],
+    [26, "isstring", "Read a type value without removing it, then push whether it is an array of char, regardless of its length."],
+    [27, "isbool", "Read a type value without removing it, then push whether it is bool."],
+    [28, "istype", "Read a type value without removing it, then push whether it is type."],
+    [29, "isfloat", "Read a type value without removing it, then push whether it is f14."],
+    [30, "issigned", "Read a type value without removing it, then push whether it is a signed integer type."],
+    [31, "isunsigned", "Read a type value without removing it, then push whether it is an unsigned integer type."],
+    [32, "isint", "Read a type value without removing it, then push whether it is an integer type."],
+    [33, "ispointer", "Read a type value without removing it, then push whether it is a pointer type."],
+    [34, "isrecord", "Read a type value without removing it, then push whether it is a record type."],
+    [35, "isarray", "Read a type value without removing it, then push whether it is an array type."],
+    [36, "ischar", "Read a type value without removing it, then push whether it is char."],
+    [37, "islabel", "Read a type value without removing it, then push whether it is label."],
+    [43, "datatype", "Push the data pointer's type index as a type value."]
+  ]],
+  ["Floating point", [
+    [11, "ffrom", "Convert a numeric operand to f14, truncating toward zero."],
+    [12, "ftou", "Convert an f14 operand to U14, truncating toward zero."],
+    [13, "ftoi", "Convert an f14 operand to I14, truncating toward zero."],
+    [14, "fcmp", "Compare two numeric operands; push −1, 0, or 1 as I14. NaN compares as 0; signed zeros compare equal."],
+    [15, "fadd", "Convert two numeric operands and push their sum as f14."],
+    [16, "fsub", "Convert two numeric operands and push their difference as f14."],
+    [17, "fmul", "Convert two numeric operands and push their product as f14."],
+    [18, "fdiv", "Convert two numeric operands and push their quotient as f14."],
+    [19, "flerp", "Shelve A, B, and t as f14; interpolate A + (B − A) × t and push f14. t is not clamped."],
+    [20, "fsqrt", "Take the square root of a numeric operand and push f14; negative inputs produce NaN."],
+    [21, "ffloor", "Round a numeric operand down to the nearest integer and push the result as f14."],
+    [22, "fceil", "Round a numeric operand up to the nearest integer and push the result as f14."],
+    [23, "fmod", "Shelve A then B; push the floating-point remainder A % B as f14."]
+  ]]
+]
