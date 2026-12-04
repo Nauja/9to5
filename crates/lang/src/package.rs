@@ -342,6 +342,9 @@ impl Default for Package {
     fn default() -> Self {
         let calendar_type = CalendarType::default();
         let mut calendar = vec![0; calendar_type.memory_words()];
+        for index in 0..calendar_type.type_capacity() {
+            calendar[calendar_type.types_start() + index] = CalendarValueType::EMPTY.to_word();
+        }
         for (index, kind) in crate::calendar::PRIMITIVE_CALENDAR_TYPES.iter().enumerate() {
             calendar[calendar_type.types_start() + index] = kind.to_word();
         }
@@ -383,9 +386,7 @@ impl Package {
         source_map: SourceMap,
     ) -> Self {
         if calendar_type == CalendarType::Vec {
-            let type_count = source_map
-                .type_count
-                .max(crate::calendar::PRIMITIVE_CALENDAR_TYPES.len());
+            let type_count = source_map.type_count;
             let label_count = source_map.label_count();
             let arena_count = if source_map.arena_size == 0 {
                 calendar
@@ -583,7 +584,6 @@ impl Package {
             && self.rom.len() != self.calendar_type.memory_words()
             || self.calendar_type == CalendarType::Vec
                 && (self.type_count > CalendarType::Vec.type_capacity()
-                    || self.type_count < crate::calendar::PRIMITIVE_CALENDAR_TYPES.len()
                     || self.label_count > CalendarType::Vec.label_capacity()
                     || self.arena_start() + self.arena_count > usize::from(U14_MAX) + 1
                     || self.rom.len() != self.arena_end() + CalendarMetadata::WORD_COUNT))
@@ -715,8 +715,7 @@ impl Package {
                 let type_count = count(0);
                 let label_count = count(2);
                 let arena_count = count(4);
-                if type_count < crate::calendar::PRIMITIVE_CALENDAR_TYPES.len()
-                    || type_count > CalendarType::Vec.type_capacity()
+                if type_count > CalendarType::Vec.type_capacity()
                     || label_count > CalendarType::Vec.label_capacity()
                     || 2 * type_count + 2 * label_count + arena_count > usize::from(U14_MAX) + 1
                 {
@@ -910,10 +909,14 @@ impl Memory for Package {
             .get(self.label_kinds_start() + label_index)
             .ok_or(MemoryError::OutOfRange)? as U7;
         let arena_end = self.metadata_start();
-        if kind == 0 && usize::from(day) >= arena_end {
+        if self.get_type(kind.into()).ok() == Some(CalendarValueType::Label)
+            && usize::from(day) >= arena_end
+        {
             return Err(MemoryError::OutOfRange);
         }
-        if kind != 0 && self.read_ram_byte(day)? != kind {
+        if self.get_type(kind.into()).ok() != Some(CalendarValueType::Label)
+            && self.read_ram_byte(day)? != kind
+        {
             return Err(MemoryError::OutOfRange);
         }
         Ok(crate::calendar::Label { day, kind })

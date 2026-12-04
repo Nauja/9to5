@@ -63,6 +63,11 @@ impl CalendarRom {
         let word_count = metadata_start + metadata_words;
         let mut words = Vec::new();
         words.resize(word_count, 0);
+        for index in 0..type_count {
+            if let Some(word) = words.get_mut(index) {
+                *word = CalendarValueType::EMPTY.to_word();
+            }
+        }
         for (index, kind) in PRIMITIVE_CALENDAR_TYPES.iter().copied().enumerate() {
             if let Some(word) = words.get_mut(index) {
                 *word = kind.to_word();
@@ -202,7 +207,9 @@ impl Memory for CalendarRom {
         let index = usize::from(index);
         let day = self.label_at(index).ok_or(MemoryError::OutOfRange)?;
         let kind = self.label_kind_at(index).ok_or(MemoryError::OutOfRange)? as U7;
-        if kind == 0 && usize::from(day) >= self.arena_end() {
+        if self.get_type(kind.into()).ok() == Some(CalendarValueType::Label)
+            && usize::from(day) >= self.arena_end()
+        {
             return Err(MemoryError::OutOfRange);
         }
         Ok(Label { day, kind })
@@ -240,7 +247,7 @@ impl<const TYPE_COUNT: usize, const LABEL_COUNT: usize, const ARENA_COUNT: usize
     for CalendarFixedRom<TYPE_COUNT, LABEL_COUNT, ARENA_COUNT>
 {
     fn default() -> Self {
-        let mut types = [CalendarValueType::Label; TYPE_COUNT];
+        let mut types = [CalendarValueType::EMPTY; TYPE_COUNT];
         for (target, primitive) in types.iter_mut().zip(PRIMITIVE_CALENDAR_TYPES) {
             *target = primitive;
         }
@@ -310,6 +317,7 @@ impl<const TYPE_COUNT: usize, const LABEL_COUNT: usize, const ARENA_COUNT: usize
         self.types
             .get(usize::from(index))
             .copied()
+            .filter(|kind| kind.is_valid_tag())
             .ok_or(MemoryError::OutOfRange)
     }
 
@@ -329,7 +337,9 @@ impl<const TYPE_COUNT: usize, const LABEL_COUNT: usize, const ARENA_COUNT: usize
             .label_kinds
             .get(usize::from(index))
             .ok_or(MemoryError::OutOfRange)? as U7;
-        if kind == 0 && usize::from(day) >= Self::ARENA_END {
+        if self.get_type(kind.into()).ok() == Some(CalendarValueType::Label)
+            && usize::from(day) >= Self::ARENA_END
+        {
             return Err(MemoryError::OutOfRange);
         }
         Ok(Label { day, kind })
@@ -364,7 +374,7 @@ impl<const TYPE_COUNT: usize, const LABEL_COUNT: usize, const ARENA_COUNT: usize
 }
 
 fn default_types<const TYPE_COUNT: usize>() -> [CalendarValueType; TYPE_COUNT] {
-    let mut types = [CalendarValueType::Label; TYPE_COUNT];
+    let mut types = [CalendarValueType::EMPTY; TYPE_COUNT];
     for (target, primitive) in types.iter_mut().zip(PRIMITIVE_CALENDAR_TYPES) {
         *target = primitive;
     }

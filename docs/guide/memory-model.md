@@ -56,11 +56,11 @@ program. Future metadata fields can be added after the existing section.
 
 ## Type descriptors
 
-The descriptor table assigns a type index to each built-in or composite type.
-The first nine slots are reserved for built-in types; arrays, pointers, and
-records use the remaining slots. One slot represents one distinct type, so
-reusing a type does not need another entry. The fixed table makes type lookup
-bounded and predictable at runtime.
+The descriptor table assigns a type index to each built-in or composite type
+used by the program. Both kinds share one dense table, so unused built-in types
+do not reserve slots. Builtin syscall signatures also add the types their
+handlers consume or return. One slot represents one distinct type, so reusing
+a type does not need another entry. Unused capacity slots are marked empty.
 
 The profile sets a hard maximum on distinct types. Compilation can exceed this
 limit even if the label table and arena still have free space. Keeping this
@@ -144,26 +144,26 @@ The detailed `--full` output reports these ranges separately:
 
 Every profile uses the same one-word metadata section after the arena. Each profile name gives the total ROM-plus-RAM capacity. Base profiles allocate 80% to ROM and 20% to RAM, and `ram` profiles split capacity evenly. ROM byte allocations are rounded down to an even number so they contain whole U14 words. ROM word counts include metadata, type and label tables, and the shared arena:
 
-| Calendar type | ROM U14 words | Type slots | Custom type slots | Label slots | Shared arena words | RAM bytes | Total storage |
-| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| `128` | 51 | 10 | 1 | 8 | 14 | 26 | 128 B |
-| `ram128` | 32 | 10 | 1 | 2 | 7 | 64 | 128 B |
-| `256` | 102 | 10 | 1 | 8 | 65 | 52 | 256 B |
-| `ram256` | 64 | 10 | 1 | 2 | 39 | 128 | 256 B |
-| `512` | 204 | 16 | 7 | 16 | 139 | 104 | 512 B |
-| `ram512` | 128 | 10 | 1 | 8 | 91 | 256 | 512 B |
-| `1k` | 409 | 16 | 7 | 32 | 312 | 206 | 1 KiB |
-| `ram1k` | 256 | 16 | 7 | 16 | 191 | 512 | 1 KiB |
-| `2k` | 819 | 32 | 23 | 64 | 626 | 410 | 2 KiB |
-| `ram2k` | 512 | 16 | 7 | 32 | 415 | 1,024 | 2 KiB |
-| `4k` | 1,638 | 64 | 55 | 256 | 997 | 820 | 4 KiB |
-| `ram4k` | 1,024 | 64 | 55 | 128 | 639 | 2,048 | 4 KiB |
-| `8k` | 3,276 | 128 | 119 | 512 | 1,995 | 1,640 | 8 KiB |
-| `ram8k` | 2,048 | 128 | 119 | 256 | 1,279 | 4,096 | 8 KiB |
-| `16k` | 6,553 | 128 | 119 | 1,024 | 4,248 | 3,278 | 16 KiB |
-| `ram16k` | 4,096 | 128 | 119 | 512 | 2,815 | 8,192 | 16 KiB |
-| `32k` | 13,107 | 128 | 119 | 1,024 | 10,802 | 6,554 | 32 KiB |
-| `vec` | Dynamic | 128 max | 119 max | U14-bounded | U14-bounded | 16,384 max | Dynamic |
+| Calendar type | ROM U14 words | Type slots | Label slots | Shared arena words | RAM bytes | Total storage |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| `128` | 51 | 6 | 2 | 34 | 26 | 128 B |
+| `ram128` | 32 | 6 | 2 | 15 | 64 | 128 B |
+| `256` | 102 | 10 | 8 | 65 | 52 | 256 B |
+| `ram256` | 64 | 10 | 2 | 39 | 128 | 256 B |
+| `512` | 204 | 16 | 16 | 139 | 104 | 512 B |
+| `ram512` | 128 | 10 | 8 | 91 | 256 | 512 B |
+| `1k` | 409 | 16 | 32 | 312 | 206 | 1 KiB |
+| `ram1k` | 256 | 16 | 16 | 191 | 512 | 1 KiB |
+| `2k` | 819 | 32 | 64 | 626 | 410 | 2 KiB |
+| `ram2k` | 512 | 16 | 32 | 415 | 1,024 | 2 KiB |
+| `4k` | 1,638 | 64 | 256 | 997 | 820 | 4 KiB |
+| `ram4k` | 1,024 | 64 | 128 | 639 | 2,048 | 4 KiB |
+| `8k` | 3,276 | 128 | 512 | 1,995 | 1,640 | 8 KiB |
+| `ram8k` | 2,048 | 128 | 256 | 1,279 | 4,096 | 8 KiB |
+| `16k` | 6,553 | 128 | 1,024 | 4,248 | 3,278 | 16 KiB |
+| `ram16k` | 4,096 | 128 | 512 | 2,815 | 8,192 | 16 KiB |
+| `32k` | 13,107 | 128 | 1,024 | 10,802 | 6,554 | 32 KiB |
+| `vec` | Dynamic | 128 max | U14-bounded | U14-bounded | 16,384 max | Dynamic |
 
 The smallest profiles are omitted when their ROM allocation cannot hold the
 required metadata and tables. Even the minimum profile needs 50 bytes of ROM
@@ -173,14 +173,13 @@ and `64` are unavailable: the 64-byte profile leaves room for only one
 instruction. The half-ROM `ram16`, `ram32`, and `ram64` profiles are also
 unavailable because their ROM allocations cannot hold the minimum tables.
 
-Every fixed profile supports at least one custom type and two labels. The custom type slots are the type slots left after the nine built-in types. Each ROM word uses two bytes, including table and arena words. Type, label, and arena limits are independent constraints: a calendar may exhaust one table while space remains in the others. `ram32k` is unavailable because a 50/50 split would require 16 KiB RAM, the full U14 RAM address range.
+Every fixed profile supports at least one custom type and two labels. Type slots are shared by built-in and custom types, and only types used by the compiled calendar are emitted. Each ROM word uses two bytes, including table and arena words. Type, label, and arena limits are independent constraints: a calendar may exhaust one table while space remains in the others. `ram32k` is unavailable because a 50/50 split would require 16 KiB RAM, the full U14 RAM address range.
 
 The `info` summary reports total memory use, ROM and RAM use, and type and
 label usage. It does not print the selected profile name.
 
 The table includes `vec`, which allocates type, label, and arena sections dynamically for a
-compiled package. It supports 128 type entries maximum (119
-custom types after the nine built-ins), and U14 bounds on label indexes and
+compiled package. It supports 128 type entries maximum, and U14 bounds on label indexes and
 ROM/RAM addresses. Its ROM and total storage depend on the compiled program;
 it does not reserve a fixed-capacity profile split.
 

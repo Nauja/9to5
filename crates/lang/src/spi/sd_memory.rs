@@ -318,10 +318,14 @@ where
         }
         let day = self.read_image_word(Self::LABELS_START + index)?;
         let kind = self.read_image_word(Self::LABEL_KINDS_START + index)? as u8;
-        if kind == 0 && usize::from(day) >= self.arena_limit() {
+        if self.get_type(kind.into()).ok() == Some(CalendarValueType::Label)
+            && usize::from(day) >= self.arena_limit()
+        {
             return Err(MemoryError::OutOfRange);
         }
-        if kind != 0 && self.read_ram_byte(day)? != kind {
+        if self.get_type(kind.into()).ok() != Some(CalendarValueType::Label)
+            && self.read_ram_byte(day)? != kind
+        {
             return Err(MemoryError::OutOfRange);
         }
         Ok(Label { day, kind })

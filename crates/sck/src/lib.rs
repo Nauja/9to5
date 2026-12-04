@@ -49,9 +49,92 @@ use std::collections::{BTreeSet, HashMap};
 #[cfg(feature = "parser")]
 pub use compiler::Compiler;
 
-/// Host-configured mapping from source syscall names to numeric dispatch IDs.
 #[cfg(feature = "parser")]
-pub type SyscallMapping = HashMap<String, U14>;
+fn primitive_type_expr(kind: nineto5_lang::CalendarValueType) -> Option<TypeExpr> {
+    use nineto5_lang::CalendarValueType as K;
+    Some(match kind {
+        K::Label => TypeExpr::Label,
+        K::Bool => TypeExpr::Bool,
+        K::Char => TypeExpr::Char,
+        K::U7 => TypeExpr::U7,
+        K::I7 => TypeExpr::I7,
+        K::U14 => TypeExpr::U14,
+        K::I14 => TypeExpr::I14,
+        K::F14 => TypeExpr::F14,
+        K::Type => TypeExpr::Type,
+        _ => return None,
+    })
+}
+
+/// A custom syscall's numeric dispatch ID and statically known typed stack
+/// contract. `inputs` list consumed values from top of stack downward, while
+/// `outputs` list values in the order the handler shelves them.
+#[cfg(feature = "parser")]
+#[derive(Debug, Clone, Default)]
+pub struct SyscallMapping {
+    entries: HashMap<String, SyscallDefinition>,
+}
+
+#[cfg(feature = "parser")]
+#[derive(Debug, Clone)]
+pub struct SyscallDefinition {
+    pub id: U14,
+    pub inputs: Vec<TypeExpr>,
+    pub outputs: Vec<TypeExpr>,
+}
+
+#[cfg(feature = "parser")]
+impl SyscallMapping {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Add a syscall without a declared typed stack contract.
+    pub fn insert(&mut self, name: String, id: U14) -> Option<SyscallDefinition> {
+        self.entries.insert(
+            name,
+            SyscallDefinition {
+                id,
+                inputs: Vec::new(),
+                outputs: Vec::new(),
+            },
+        )
+    }
+
+    /// Add a syscall and declare the types its handler consumes and shelves.
+    pub fn insert_typed(
+        &mut self,
+        name: String,
+        id: U14,
+        inputs: impl Into<Vec<TypeExpr>>,
+        outputs: impl Into<Vec<TypeExpr>>,
+    ) -> Option<SyscallDefinition> {
+        self.entries.insert(
+            name,
+            SyscallDefinition {
+                id,
+                inputs: inputs.into(),
+                outputs: outputs.into(),
+            },
+        )
+    }
+
+    pub fn get(&self, name: &str) -> Option<&SyscallDefinition> {
+        self.entries.get(name)
+    }
+
+    pub fn iter(&self) -> impl Iterator<Item = (&String, &SyscallDefinition)> {
+        self.entries.iter()
+    }
+
+    pub fn drain(&mut self) -> impl Iterator<Item = (String, SyscallDefinition)> + '_ {
+        self.entries.drain()
+    }
+
+    pub fn contains_key(&self, name: &str) -> bool {
+        self.entries.contains_key(name)
+    }
+}
 
 #[cfg(feature = "parser")]
 /// Compile-time record field representation before type-table indexing.
@@ -402,6 +485,23 @@ impl Compiler {
                 "the address in `unshelve as` must have type `type`"
             );
         }
+        match &instruction {
+            nineto5_ast::Instruction::ShelveValue { value } => {
+                if let Some(kind) = value_expr_kind(value) {
+                    self.intern_kind(kind)?;
+                }
+            }
+            nineto5_ast::Instruction::ShelveData
+            | nineto5_ast::Instruction::UnshelveData
+            | nineto5_ast::Instruction::UnshelveAs {
+                operand: nineto5_ast::UnshelveAsOperand::StackTag,
+            } => {
+                // These operations use the default data-pointer type if no
+                // typed label has aimed the pointer yet.
+                self.intern_kind(TypeExpr::U7)?;
+            }
+            _ => {}
+        }
         let syscall_mapping = self.syscall_mapping.clone().unwrap_or_default();
         let compiler = std::cell::RefCell::new(self);
         let mut too_many_labels = None;
@@ -532,7 +632,47 @@ impl Compiler {
             }
             let id = lower::resolve_syscall_id(&syscall_mapping, name);
             match id {
-                Some(id) => id,
+                Some(id) => {
+                    let mut required = Vec::<TypeExpr>::new();
+                    if let Some(definition) = syscall_mapping.get(name) {
+                        if definition.id == id {
+                            required.extend(definition.inputs.iter().copied());
+                            required.extend(definition.outputs.iter().copied());
+                        }
+                    }
+                    if let Ok(syscall) = nineto5_lang::Syscall::try_from(id) {
+                        let signature = syscall.signature();
+                        required.extend(
+                            signature
+                                .inputs
+                                .iter()
+                                .filter_map(|input| match input {
+                                    nineto5_lang::syscall::SyscallInput::Any => None,
+                                    nineto5_lang::syscall::SyscallInput::OneOf(kinds) => {
+                                        Some(*kinds)
+                                    }
+                                })
+                                .flat_map(|group| group.iter())
+                                .filter_map(|kind| primitive_type_expr(*kind)),
+                        );
+                        required.extend(
+                            signature
+                                .outputs
+                                .iter()
+                                .filter_map(|kind| primitive_type_expr(*kind)),
+                        );
+                    }
+                    let mut compiler = compiler.borrow_mut();
+                    for kind in required {
+                        if let Err(error) = compiler.intern_kind(kind) {
+                            if unknown_syscall.is_none() {
+                                unknown_syscall = Some(format!("{name} ({error})"));
+                            }
+                            break;
+                        }
+                    }
+                    id
+                }
                 None => {
                     if unknown_syscall.is_none() {
                         unknown_syscall = Some(name.to_string());
@@ -705,7 +845,7 @@ impl Compiler {
             anyhow::bail!("unknown or invalid type or label in length({name})");
         }
         if let Some(name) = unknown_syscall {
-            anyhow::bail!("unknown syscall `{name}`");
+            anyhow::bail!("unknown syscall or invalid syscall signature `{name}`");
         }
         if let Some((name, field)) = unknown_record_field {
             anyhow::bail!("unknown record field {name}.{field}");
@@ -990,7 +1130,7 @@ impl Compiler {
             );
             let index = self.alloc_forward(&key, name);
             ensure!(
-                index != u16::MAX,
+                index != U14_MAX,
                 "too many labels while declaring {key}.{name}"
             );
             let kind = self.source_entry_kind(&key, entry)?;
@@ -1131,10 +1271,11 @@ impl Compiler {
     /// same way, and return the finished calendar.
     pub fn compile(mut self) -> Result<Package> {
         if let Some(mapping) = self.syscall_mapping.clone() {
-            for (name, id) in mapping.iter() {
+            for (name, definition) in mapping.iter() {
                 ensure!(
-                    *id <= U14_MAX,
-                    "syscall `{name}` has ID {id}, which does not fit the 14-bit dispatch operand"
+                    definition.id <= U14_MAX,
+                    "syscall `{name}` has ID {}, which does not fit the 14-bit dispatch operand",
+                    definition.id
                 );
             }
         }
@@ -1325,7 +1466,7 @@ impl Compiler {
                     );
                     let index = self.alloc_forward(key, name);
                     ensure!(
-                        index != u16::MAX,
+                        index != U14_MAX,
                         "too many labels while declaring {key}.{name}"
                     );
                     let kind = self.source_entry_kind(key, entry)?;
@@ -2791,6 +2932,13 @@ mod tests {
         (memory.read_rom_word(index).unwrap() & 0x7f) as U7
     }
 
+    fn assert_data_label(package: &Package, label: Label) {
+        assert_ne!(
+            package.get_type(U14::from(label.kind)).unwrap(),
+            nineto5_lang::CalendarValueType::Label
+        );
+    }
+
     fn run_machine<M: nineto5_lang::Memory>(machine: &mut nineto5_lang::Machine<M>, limit: u64) {
         let handler = nineto5_lang::SyscallHandlerBuilder::default()
             .io_service(nineto5_lang::NullIoService)
@@ -3001,7 +3149,7 @@ mod tests {
         let calendar = compile_entry(source.parse().unwrap());
         let index = calendar.label_named("Main.Index").unwrap();
         let buffer = calendar.label_named("Main.Buffer").unwrap();
-        assert_ne!(index.kind, 0);
+        assert_data_label(&calendar, index);
         assert!(usize::from(index.day) < calendar.ram.len());
         assert_eq!(i32::from(buffer.day), i32::from(index.day) + 2);
         assert!(i32::from(buffer.day) + 4 <= U14_MAX as i32);
@@ -3033,7 +3181,7 @@ mod tests {
         let calendar = compile_packer(mem_loader(source, sources)).unwrap();
         let index = calendar.label_named("Lib.Index").unwrap();
         let buffer = calendar.label_named("Main.Buffer").unwrap();
-        assert_ne!(index.kind, 0);
+        assert_data_label(&calendar, index);
         assert!(usize::from(index.day) < calendar.ram.len());
         assert_eq!(buffer.day, index.day + 1);
         for schedule in &calendar.source_map.schedules {
@@ -3084,7 +3232,7 @@ mod tests {
         let calendar = compile_entry(schedule);
         let data = calendar.label_named("Main.Variable").unwrap();
         let code = calendar.label_named("Main.Plain").unwrap();
-        assert_ne!(data.kind, 0);
+        assert_data_label(&calendar, data);
         assert!(usize::from(data.day) < calendar.ram.len());
         assert!(code.day < calendar.source_map.program_map_size);
         assert_eq!(calendar.get_byte(i32::from(data.day)), 2);
@@ -3373,7 +3521,7 @@ mod tests {
             .unwrap();
         let calendar = compile_entry(schedule);
         let data = calendar.label_named("Test.Register").unwrap();
-        assert_ne!(data.kind, 0);
+        assert_data_label(&calendar, data);
         assert!(usize::from(data.day) < calendar.ram.len());
         assert!(matches!(
             test_slot(&calendar, calendar.schedule().start_day(), 0),
@@ -3387,11 +3535,11 @@ mod tests {
         let calendar = compile_entry(schedule);
         for name in ["Test.Dated", "Test.Relative"] {
             let label = calendar.label_named(name).unwrap();
-            assert_ne!(label.kind, 0);
+            assert_data_label(&calendar, label);
             assert!(usize::from(label.day) < calendar.ram.len());
         }
         let packed = calendar.label_named("Test.Packed").unwrap();
-        assert_ne!(packed.kind, 0);
+        assert_data_label(&calendar, packed);
         assert!(usize::from(packed.day) < calendar.ram.len());
         assert_eq!(calendar.get_byte(i32::from(packed.day)), 3);
     }

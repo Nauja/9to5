@@ -457,7 +457,12 @@ impl<M: Memory> Machine<M> {
         decode_instruction(&self.memory, self.instruction_pointer)
     }
     fn data_type_index(&self) -> ArenaIndex {
-        self.data_pointer_kind.unwrap_or(3)
+        self.data_pointer_kind.unwrap_or_else(|| {
+            CalendarValueType::index_of_type_with(CalendarValueType::U7, &mut |index| {
+                self.memory.get_type(index).ok()
+            })
+            .unwrap_or(nineto5_core::U7_MAX.into())
+        })
     }
     fn data_kind(&self) -> CalendarValueType {
         self.memory
@@ -483,7 +488,8 @@ impl<M: Memory> Machine<M> {
             .memory
             .get_label(index)
             .map_err(|_| MachineError::UnknownLabelIndex { index })?;
-        let is_code_label = label.kind == 0;
+        let is_code_label =
+            self.memory.get_type(label.kind.into()).ok() == Some(CalendarValueType::Label);
         let address = if is_code_label {
             label.day
         } else {
@@ -1247,7 +1253,8 @@ impl<M: Memory> Machine<M> {
             .memory
             .get_label(index)
             .map_err(|_| MachineError::UnknownLabelIndex { index })?;
-        let is_code_label = label.kind == 0;
+        let is_code_label =
+            self.memory.get_type(label.kind.into()).ok() == Some(CalendarValueType::Label);
         let mut address = i32::from(label.day)
             .checked_add(i32::from(!is_code_label))
             .ok_or(MachineError::RecordPathAddressOverflow)?;
@@ -1447,8 +1454,11 @@ fn read_record_path<M: Memory>(
             limit,
         });
         if matches!(step, RecordPathStep::Length) {
-            // U14 is the sixth primitive type (primitive arena index 5).
-            return Some((path, 5));
+            let type_index =
+                CalendarValueType::index_of_type_with(CalendarValueType::U14, &mut |index| {
+                    memory.get_type(index).ok()
+                })?;
+            return Some((path, type_index));
         }
     }
 }
@@ -1718,14 +1728,14 @@ fn integer_label_kind(width: u8, signed: bool) -> CalendarValueType {
     }
 }
 
-fn integer_label_type_index(width: u8, signed: bool) -> ArenaIndex {
-    match (width, signed) {
-        (7, false) => 3,
-        (7, true) => 4,
-        (14, false) => 5,
-        (14, true) => 6,
-        _ => 3,
-    }
+fn integer_label_type_index<M: Memory>(
+    machine: &Machine<M>,
+    width: u8,
+    signed: bool,
+) -> ArenaIndex {
+    let kind = integer_label_kind(width, signed);
+    CalendarValueType::index_of_type_with(kind, &mut |index| machine.memory.get_type(index).ok())
+        .unwrap_or(nineto5_core::U7_MAX.into())
 }
 
 fn cast_type(
@@ -2014,7 +2024,7 @@ impl<M: Memory> Machine<M> {
         let day = i32::from(target.day);
         let type_index = target
             .label_kind
-            .unwrap_or_else(|| integer_label_type_index(self.int_width(), false));
+            .unwrap_or_else(|| integer_label_type_index(self, self.int_width(), false));
         if target.reference {
             let kind = self
                 .memory
@@ -2029,7 +2039,7 @@ impl<M: Memory> Machine<M> {
         let day = i32::from(target.day);
         let destination_type = target
             .label_kind
-            .unwrap_or_else(|| integer_label_type_index(self.int_width(), false));
+            .unwrap_or_else(|| integer_label_type_index(self, self.int_width(), false));
         self.unshelve_range_typed(day, destination_type, None, target.payload_starts_high)
     }
     fn unshelve_as_type_index(&mut self, source_type: ArenaIndex) -> Result<(), MachineError> {
@@ -2225,7 +2235,7 @@ impl<M: Memory> Machine<M> {
                 }
                 let type_index = source
                     .label_kind
-                    .unwrap_or_else(|| integer_label_type_index(self.int_width(), false));
+                    .unwrap_or_else(|| integer_label_type_index(self, self.int_width(), false));
                 if source.reference {
                     let kind = self
                         .memory
@@ -2239,7 +2249,7 @@ impl<M: Memory> Machine<M> {
             B::UnshelveExtended(ExtendedArgKind::RecordField) => {
                 let type_index = source
                     .label_kind
-                    .unwrap_or_else(|| integer_label_type_index(self.int_width(), false));
+                    .unwrap_or_else(|| integer_label_type_index(self, self.int_width(), false));
                 self.unshelve_range_typed(day, type_index, None, source.payload_starts_high)?;
             }
             B::UnshelveAsExtended(ExtendedArgKind::RecordField) => {
@@ -2431,7 +2441,7 @@ impl<M: Memory> Machine<M> {
                 let day = i32::from(self.data_pointer);
                 let k = self
                     .data_pointer_kind
-                    .unwrap_or_else(|| integer_label_type_index(self.int_width(), false));
+                    .unwrap_or_else(|| integer_label_type_index(self, self.int_width(), false));
                 self.shelve_range_typed(day, k, self.data_pointer_payload_starts_high)?;
                 self.commit();
             }

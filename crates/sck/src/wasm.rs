@@ -432,7 +432,10 @@ impl WasmMachine {
             .labels
             .iter()
             .filter_map(|(index, _)| self.package.get_label(*index).ok())
-            .filter(|label| label.kind != 0)
+            .filter(|label| {
+                self.package.get_type(U14::from(label.kind)).ok()
+                    != Some(nineto5_lang::CalendarValueType::Label)
+            })
             .filter_map(|label| {
                 self.package
                     .get_type_span(U14::from(label.kind))

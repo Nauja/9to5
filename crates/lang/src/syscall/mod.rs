@@ -14,7 +14,7 @@ pub use gpio::{GpioService, NullGpioService};
 pub use io::StdIoService;
 pub use io::{DefaultIoService, IoReadError, IoService, NullIoService};
 pub(crate) use syscall::f14_to_f64;
-pub use syscall::{Syscall, SyscallHandler, SyscallHandlerBuilder};
+pub use syscall::{Syscall, SyscallHandler, SyscallHandlerBuilder, SyscallInput, SyscallSignature};
 pub use time::{DefaultTimeService, NullTimeService, StdTimeService, TimeService};
 #[cfg(feature = "uart")]
 pub use uart::UartIoService;

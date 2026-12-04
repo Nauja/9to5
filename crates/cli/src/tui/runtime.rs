@@ -184,7 +184,8 @@ fn source_days_to_addresses(package: &Package, source_map: &SourceMap) -> BTreeM
         let Ok(label) = package.get_label(index) else {
             continue;
         };
-        if label.kind == 0 {
+        if package.get_type(label.kind.into()).ok() == Some(nineto5_lang::CalendarValueType::Label)
+        {
             continue;
         }
         let Some(metadata) = source_map.labels.get(&index) else {
@@ -426,9 +427,11 @@ impl Runtime {
                 let label = package.get_label(index).ok()?;
                 let metadata = l.package.source_map.labels.get(&index)?;
                 let day = i64::from(metadata.source_day);
-                // Code labels use the built-in label type; only data labels
-                // occupy their value span.
-                let span = if label.kind == 0 {
+                // Code labels have the label type; only data labels occupy
+                // their value span.
+                let span = if package.get_type(label.kind.into()).ok()
+                    == Some(nineto5_lang::CalendarValueType::Label)
+                {
                     1
                 } else {
                     i32::from(label_span(package, &label).max(1))

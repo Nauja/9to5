@@ -21,7 +21,7 @@ pub use rom::CalendarRom;
 /// Index of a type in the fixed calendar type table.
 pub type CalendarTypeIndex = U7;
 
-/// Primitive types occupy the initial entries of every calendar type table.
+/// Built-in types used by the compiler, interned alongside composite types.
 pub const PRIMITIVE_CALENDAR_TYPES: [CalendarValueType; 9] = [
     CalendarValueType::Label,
     CalendarValueType::Bool,
@@ -34,7 +34,7 @@ pub const PRIMITIVE_CALENDAR_TYPES: [CalendarValueType; 9] = [
     CalendarValueType::Type,
 ];
 
-/// Storage spans of the primitive type entries, in the same order as
+/// Storage spans for the built-in types, in the same order as
 /// [`PRIMITIVE_CALENDAR_TYPES`].
 pub const PRIMITIVE_CALENDAR_TYPE_SPANS: [U14; 9] = [2, 1, 1, 1, 1, 2, 2, 2, 2];
 
@@ -65,6 +65,7 @@ const TYPE_TYPE: u8 = 8;
 const TYPE_ARRAY: u8 = 9;
 const TYPE_PTR: u8 = 10;
 const TYPE_RECORD: u8 = 11;
+const TYPE_EMPTY: u8 = u8::MAX;
 
 #[allow(non_upper_case_globals, non_snake_case)]
 impl CalendarValueType {
@@ -93,6 +94,8 @@ impl CalendarValueType {
     pub const I14: Self = Self::new(TYPE_I14, 0);
     pub const F14: Self = Self::new(TYPE_F14, 0);
     pub const Type: Self = Self::new(TYPE_TYPE, 0);
+    /// Unused type-table slot. Reading this descriptor reports no type.
+    pub const EMPTY: Self = Self::new(TYPE_EMPTY, 0);
 
     pub const fn Array(index: CalendarTypeIndex) -> Self {
         Self::new(TYPE_ARRAY, index)
@@ -225,10 +228,7 @@ impl CalendarValueType {
     ) -> Option<ArenaIndex> {
         let mut index: ArenaIndex = 0;
         while index <= ArenaIndex::from(U7_MAX) {
-            let Some(candidate) = get_type(index) else {
-                return None;
-            };
-            if candidate == calendar_type {
+            if get_type(index) == Some(calendar_type) {
                 return Some(index);
             }
             index = index.checked_add(1)?;
@@ -351,9 +351,9 @@ pub type CalendarRam4k = CalendarRomRam<
     CalendarFixedRam<2_048>,
 >;
 
-/// 128-byte profile with one custom type, eight labels, and a small arena.
+/// 128-byte profile with six type slots and two labels.
 pub type Calendar128 = CalendarRomRam<
-    CalendarFixedRom<10, 8, { 51 - (2 * 10 + 2 * 8 + CalendarMetadata::WORD_COUNT) }>,
+    CalendarFixedRom<6, 2, { 51 - (2 * 6 + 2 * 2 + CalendarMetadata::WORD_COUNT) }>,
     CalendarFixedRam<26>,
 >;
 /// Smallest executable base profile: one custom type, two labels, and one arena word.
@@ -361,9 +361,9 @@ pub type Calendar64 = CalendarRomRam<
     CalendarFixedRom<10, 2, { 26 - (2 * 10 + 2 * 2 + CalendarMetadata::WORD_COUNT) }>,
     CalendarFixedRam<12>,
 >;
-/// 128-byte RAM profile with one custom type and two labels.
+/// 128-byte RAM profile with six type slots and two labels.
 pub type CalendarRam128 = CalendarRomRam<
-    CalendarFixedRom<10, 2, { 32 - (2 * 10 + 2 * 2 + CalendarMetadata::WORD_COUNT) }>,
+    CalendarFixedRom<6, 2, { 32 - (2 * 6 + 2 * 2 + CalendarMetadata::WORD_COUNT) }>,
     CalendarFixedRam<64>,
 >;
 
@@ -693,8 +693,14 @@ mod tests {
             SourceMap::default(),
         );
         let loaded = Package::from_bytes(&package.to_bytes().unwrap()).unwrap();
-        assert_eq!(loaded.calendar[day_b] & U14::from(U7_MAX), 2);
-        assert_eq!(loaded.calendar[day_a] & U14::from(U7_MAX), 1);
+        assert_eq!(
+            loaded.read_rom_word(U14::try_from(day_b).unwrap()).unwrap() & U14::from(U7_MAX),
+            2
+        );
+        assert_eq!(
+            loaded.read_rom_word(U14::try_from(day_a).unwrap()).unwrap() & U14::from(U7_MAX),
+            1
+        );
     }
 
     #[test]

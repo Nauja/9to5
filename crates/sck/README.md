@@ -33,6 +33,12 @@ contains type descriptors, type spans, label addresses, the shared arena for
 bytecode and the program map, and metadata at the end. The selected profile
 determines the ROM and RAM capacities.
 
+The compiler places only used primitive and composite types in the type table.
+Builtin syscall signatures contribute the primitive types their handlers
+consume or shelve. When embedding SCK, custom syscall mappings can declare the
+same contract with `insert_typed` so those types are included too. Its input
+list follows stack-pop order (top first); its output list follows shelf order.
+
 Register custom syscall names with numeric IDs using repeated options:
 
 ```bash
@@ -106,15 +112,16 @@ command. This lets a host compile its own syscall vocabulary without modifying
 or rebuilding SCK:
 
 ```rust
-use std::collections::HashMap;
-use nineto5_core::U14;
-use nineto5_sck::{cli::PackArgs, SyscallMapping};
+use nineto5_sck::{cli::PackArgs, SyscallMapping, TypeExpr};
 
 fn pack_custom(pack_args: PackArgs) -> anyhow::Result<()> {
-    let syscalls: SyscallMapping = HashMap::from([(
+    let mut syscalls = SyscallMapping::new();
+    syscalls.insert_typed(
         "log".to_owned(),
         12,
-    )]);
+        vec![TypeExpr::U14],
+        vec![TypeExpr::Bool],
+    );
     pack_args.run(syscalls)
 }
 ```

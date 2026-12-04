@@ -447,7 +447,7 @@ pub struct Compiler {
     /// Source identity for each allocated label-table index.
     pub label_sources: HashMap<U14, SourceMapLabel>,
     pub record_types: Vec<crate::LinkedRecordType>,
-    /// Deduplicated type table under construction, with built-ins at 0–7.
+    /// Deduplicated type table under construction, populated on demand.
     types: Vec<CalendarValueType>,
     type_spans: Vec<U14>,
     type_indices: HashMap<TypeExpr, ArenaIndex>,
@@ -546,23 +546,9 @@ impl Compiler {
 
     /// Session that loads the entry schedule and schedules from `packer`.
     pub fn with_packer(packer: impl Packer + 'static) -> Self {
-        let types = nineto5_lang::calendar::PRIMITIVE_CALENDAR_TYPES.to_vec();
-        let type_spans = nineto5_lang::calendar::PRIMITIVE_CALENDAR_TYPE_SPANS.to_vec();
-        let type_indices = [
-            TypeExpr::Label,
-            TypeExpr::Bool,
-            TypeExpr::Char,
-            TypeExpr::U7,
-            TypeExpr::I7,
-            TypeExpr::U14,
-            TypeExpr::I14,
-            TypeExpr::F14,
-            TypeExpr::Type,
-        ]
-        .into_iter()
-        .enumerate()
-        .map(|(index, kind)| (kind, index as ArenaIndex))
-        .collect();
+        let types = Vec::new();
+        let type_spans = Vec::new();
+        let type_indices = HashMap::new();
         Self {
             schedules: Vec::new(),
             label_targets: Vec::new(),
@@ -687,7 +673,7 @@ impl Compiler {
         } else {
             calendar_type.arena_capacity()
         };
-        let mut type_table = vec![CalendarValueType::Label; type_capacity];
+        let mut type_table = vec![CalendarValueType::EMPTY; type_capacity];
         type_table[..self.types.len()].copy_from_slice(&self.types);
         let mut type_spans = vec![0; type_capacity];
         type_spans[..self.type_spans.len()].copy_from_slice(&self.type_spans);
@@ -1121,6 +1107,29 @@ impl Compiler {
         }
 
         match kind {
+            Kind::Label
+            | Kind::Bool
+            | Kind::Char
+            | Kind::U7
+            | Kind::I7
+            | Kind::U14
+            | Kind::I14
+            | Kind::F14
+            | Kind::Type => {
+                let descriptor = match kind {
+                    Kind::Label => CalendarValueType::Label,
+                    Kind::Bool => CalendarValueType::Bool,
+                    Kind::Char => CalendarValueType::Char,
+                    Kind::U7 => CalendarValueType::U7,
+                    Kind::I7 => CalendarValueType::I7,
+                    Kind::U14 => CalendarValueType::U14,
+                    Kind::I14 => CalendarValueType::I14,
+                    Kind::F14 => CalendarValueType::F14,
+                    Kind::Type => CalendarValueType::Type,
+                    _ => unreachable!(),
+                };
+                self.push_type(kind, descriptor, kind.span())
+            }
             Kind::Record(id) => {
                 let span = self
                     .record_types

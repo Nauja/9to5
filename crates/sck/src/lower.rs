@@ -97,7 +97,7 @@ fn builtin_syscall_id(name: &str) -> Option<U14> {
     }
 }
 pub(crate) fn resolve_syscall_id(map: &crate::SyscallMapping, name: &str) -> Option<U14> {
-    builtin_syscall_id(name).or_else(|| map.get(name).copied())
+    builtin_syscall_id(name).or_else(|| map.get(name).map(|definition| definition.id))
 }
 fn relation(r: &Relation) -> BranchCondition {
     match r {
