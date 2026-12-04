@@ -16,14 +16,16 @@ Compile a text schedule and its dependencies into a `.9t5c` calendar package:
 
 The entry schedule can select a memory profile in its `memory` header: `128`, `256`, `512`,
 `1k`, `2k`, `ram128`, `ram256`, `ram512`, `ram1k`, `ram2k`, `4k`, `8k`, `16k`, `32k`,
-`ram4k`, `ram8k`, `ram16k`, or `vec`. The default is `32k`. Base profiles allocate 80% of total storage to ROM and 20% to RAM;
+`ram4k`, `ram8k`, `ram16k`, `ram32k`, or `vec`. Without an explicit profile, SCK selects
+the smallest fixed profile that fits. Base profiles allocate 80% of total storage to ROM and 20% to RAM;
 `ram` profiles split memory evenly.
-`ram32k` is unavailable because its 16 KiB RAM would use the full U14 RAM
-address space. Every fixed profile supports at least one custom type and two
+`ram32k` uses 16 KiB RAM, the full U14 RAM address space. Every fixed profile supports at least one custom type and two
 labels. Type, label, and program sections are initialized as needed; unused
 words are zero-filled. `vec` grows
 its type, label, and program sections to fit the compiled program, up to 128
 type entries and U14-bounded label, ROM, and RAM addresses.
+If an explicit fixed profile is too small, `pack` prints its section usage
+against that profile's limits and highlights the overflowing sections.
 
 The `.9t5c` container starts with `9T5C`, a length-prefixed version string
 from `nineto5-lang`, and a calendar type ID. It then stores the complete

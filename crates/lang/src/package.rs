@@ -3,10 +3,9 @@
 use crate::calendar::Calendar;
 use crate::calendar::{
     Calendar128, Calendar16k, Calendar1k, Calendar256, Calendar2k, Calendar32k, Calendar4k,
-    Calendar512, Calendar64, Calendar8k, CalendarMetadata, CalendarRam128, CalendarRam16k,
-    CalendarRam1k, CalendarRam256, CalendarRam2k, CalendarRam4k, CalendarRam512, CalendarRam8k,
-    CalendarRom128, CalendarRom16k, CalendarRom1k, CalendarRom256, CalendarRom2k, CalendarRom4k,
-    CalendarRom512, CalendarRom8k, CalendarValueType,
+    Calendar512, Calendar8k, CalendarMetadata, CalendarRam128, CalendarRam16k,
+    CalendarRam1k, CalendarRam256, CalendarRam2k, CalendarRam32k, CalendarRam4k, CalendarRam512,
+    CalendarRam8k, CalendarValueType,
 };
 use crate::memory::{Memory, MemoryError};
 use crate::source_map::SourceMap;
@@ -68,35 +67,28 @@ impl From<postcard::Error> for PackageDecodeError {
 )]
 #[repr(u8)]
 pub enum CalendarType {
+    Calendar128 = 0,
+    CalendarRam128 = 1,
+    Calendar256 = 2,
+    CalendarRam256 = 3,
+    Calendar512 = 4,
+    CalendarRam512 = 5,
+    Calendar1k = 6,
+    CalendarRam1k = 7,
+    Calendar2k = 8,
+    CalendarRam2k = 9,
+    Calendar4k = 10,
+    CalendarRam4k = 11,
+    Calendar8k = 12,
+    CalendarRam8k = 13,
+    Calendar16k = 14,
+    CalendarRam16k = 15,
     #[default]
-    Calendar32k = 0,
-    Calendar16k = 1,
-    Calendar8k = 2,
-    Calendar4k = 3,
-    CalendarRom16k = 4,
-    CalendarRom8k = 5,
-    CalendarRom4k = 6,
-    CalendarRom2k = 7,
-    CalendarRam16k = 8,
-    CalendarRam8k = 9,
-    CalendarRam4k = 10,
+    Calendar32k = 16,
+    CalendarRam32k = 17,
     /// Dynamically sized calendar with U14-bounded ROM and RAM address spaces.
-    Vec = 11,
-    Calendar256 = 12,
-    Calendar512 = 13,
-    Calendar1k = 14,
-    Calendar2k = 15,
-    CalendarRom128 = 16,
-    CalendarRam256 = 17,
-    CalendarRom256 = 18,
-    CalendarRam512 = 19,
-    CalendarRom512 = 20,
-    CalendarRam1k = 21,
-    CalendarRom1k = 22,
-    CalendarRam2k = 23,
-    Calendar128 = 24,
-    Calendar64 = 25,
-    CalendarRam128 = 26,
+    Vec = 18,
+    // Profiles not listed in the memory model table follow the listed profiles.
 }
 
 impl CalendarType {
@@ -106,10 +98,6 @@ impl CalendarType {
             Self::Calendar16k => "16k",
             Self::Calendar8k => "8k",
             Self::Calendar4k => "4k",
-            Self::CalendarRom16k => "rom16k",
-            Self::CalendarRom8k => "rom8k",
-            Self::CalendarRom4k => "rom4k",
-            Self::CalendarRom2k => "rom2k",
             Self::CalendarRam16k => "ram16k",
             Self::CalendarRam8k => "ram8k",
             Self::CalendarRam4k => "ram4k",
@@ -118,17 +106,13 @@ impl CalendarType {
             Self::Calendar512 => "512",
             Self::Calendar1k => "1k",
             Self::Calendar2k => "2k",
-            Self::CalendarRom128 => "rom128",
             Self::CalendarRam256 => "ram256",
-            Self::CalendarRom256 => "rom256",
             Self::CalendarRam512 => "ram512",
-            Self::CalendarRom512 => "rom512",
             Self::CalendarRam1k => "ram1k",
-            Self::CalendarRom1k => "rom1k",
             Self::CalendarRam2k => "ram2k",
             Self::Calendar128 => "128",
-            Self::Calendar64 => "64",
             Self::CalendarRam128 => "ram128",
+            Self::CalendarRam32k => "ram32k",
         }
     }
 
@@ -140,15 +124,10 @@ impl CalendarType {
         match self {
             Self::Calendar32k => Calendar32k::MEMORY_WORDS,
             Self::Calendar128 => Calendar128::MEMORY_WORDS,
-            Self::Calendar64 => Calendar64::MEMORY_WORDS,
             Self::CalendarRam128 => CalendarRam128::MEMORY_WORDS,
             Self::Calendar16k => Calendar16k::MEMORY_WORDS,
             Self::Calendar8k => Calendar8k::MEMORY_WORDS,
             Self::Calendar4k => Calendar4k::MEMORY_WORDS,
-            Self::CalendarRom16k => CalendarRom16k::MEMORY_WORDS,
-            Self::CalendarRom8k => CalendarRom8k::MEMORY_WORDS,
-            Self::CalendarRom4k => CalendarRom4k::MEMORY_WORDS,
-            Self::CalendarRom2k => CalendarRom2k::MEMORY_WORDS,
             Self::CalendarRam16k => CalendarRam16k::MEMORY_WORDS,
             Self::CalendarRam8k => CalendarRam8k::MEMORY_WORDS,
             Self::CalendarRam4k => CalendarRam4k::MEMORY_WORDS,
@@ -157,14 +136,11 @@ impl CalendarType {
             Self::Calendar512 => Calendar512::MEMORY_WORDS,
             Self::Calendar1k => Calendar1k::MEMORY_WORDS,
             Self::Calendar2k => Calendar2k::MEMORY_WORDS,
-            Self::CalendarRom128 => CalendarRom128::MEMORY_WORDS,
             Self::CalendarRam256 => CalendarRam256::MEMORY_WORDS,
-            Self::CalendarRom256 => CalendarRom256::MEMORY_WORDS,
             Self::CalendarRam512 => CalendarRam512::MEMORY_WORDS,
-            Self::CalendarRom512 => CalendarRom512::MEMORY_WORDS,
             Self::CalendarRam1k => CalendarRam1k::MEMORY_WORDS,
-            Self::CalendarRom1k => CalendarRom1k::MEMORY_WORDS,
             Self::CalendarRam2k => CalendarRam2k::MEMORY_WORDS,
+            Self::CalendarRam32k => CalendarRam32k::MEMORY_WORDS,
         }
     }
 
@@ -173,15 +149,10 @@ impl CalendarType {
         match self {
             Self::Calendar32k => Calendar32k::RAM_CAPACITY,
             Self::Calendar128 => Calendar128::RAM_CAPACITY,
-            Self::Calendar64 => Calendar64::RAM_CAPACITY,
             Self::CalendarRam128 => CalendarRam128::RAM_CAPACITY,
             Self::Calendar16k => Calendar16k::RAM_CAPACITY,
             Self::Calendar8k => Calendar8k::RAM_CAPACITY,
             Self::Calendar4k => Calendar4k::RAM_CAPACITY,
-            Self::CalendarRom16k => CalendarRom16k::RAM_CAPACITY,
-            Self::CalendarRom8k => CalendarRom8k::RAM_CAPACITY,
-            Self::CalendarRom4k => CalendarRom4k::RAM_CAPACITY,
-            Self::CalendarRom2k => CalendarRom2k::RAM_CAPACITY,
             Self::CalendarRam16k => CalendarRam16k::RAM_CAPACITY,
             Self::CalendarRam8k => CalendarRam8k::RAM_CAPACITY,
             Self::CalendarRam4k => CalendarRam4k::RAM_CAPACITY,
@@ -190,14 +161,11 @@ impl CalendarType {
             Self::Calendar512 => Calendar512::RAM_CAPACITY,
             Self::Calendar1k => Calendar1k::RAM_CAPACITY,
             Self::Calendar2k => Calendar2k::RAM_CAPACITY,
-            Self::CalendarRom128 => CalendarRom128::RAM_CAPACITY,
             Self::CalendarRam256 => CalendarRam256::RAM_CAPACITY,
-            Self::CalendarRom256 => CalendarRom256::RAM_CAPACITY,
             Self::CalendarRam512 => CalendarRam512::RAM_CAPACITY,
-            Self::CalendarRom512 => CalendarRom512::RAM_CAPACITY,
             Self::CalendarRam1k => CalendarRam1k::RAM_CAPACITY,
-            Self::CalendarRom1k => CalendarRom1k::RAM_CAPACITY,
             Self::CalendarRam2k => CalendarRam2k::RAM_CAPACITY,
+            Self::CalendarRam32k => CalendarRam32k::RAM_CAPACITY,
         }
     }
 
@@ -205,15 +173,10 @@ impl CalendarType {
         match self {
             Self::Calendar32k => Calendar32k::TYPE_CAPACITY,
             Self::Calendar128 => Calendar128::TYPE_CAPACITY,
-            Self::Calendar64 => Calendar64::TYPE_CAPACITY,
             Self::CalendarRam128 => CalendarRam128::TYPE_CAPACITY,
             Self::Calendar16k => Calendar16k::TYPE_CAPACITY,
             Self::Calendar8k => Calendar8k::TYPE_CAPACITY,
             Self::Calendar4k => Calendar4k::TYPE_CAPACITY,
-            Self::CalendarRom16k => CalendarRom16k::TYPE_CAPACITY,
-            Self::CalendarRom8k => CalendarRom8k::TYPE_CAPACITY,
-            Self::CalendarRom4k => CalendarRom4k::TYPE_CAPACITY,
-            Self::CalendarRom2k => CalendarRom2k::TYPE_CAPACITY,
             Self::CalendarRam16k => CalendarRam16k::TYPE_CAPACITY,
             Self::CalendarRam8k => CalendarRam8k::TYPE_CAPACITY,
             Self::CalendarRam4k => CalendarRam4k::TYPE_CAPACITY,
@@ -222,14 +185,11 @@ impl CalendarType {
             Self::Calendar512 => Calendar512::TYPE_CAPACITY,
             Self::Calendar1k => Calendar1k::TYPE_CAPACITY,
             Self::Calendar2k => Calendar2k::TYPE_CAPACITY,
-            Self::CalendarRom128 => CalendarRom128::TYPE_CAPACITY,
             Self::CalendarRam256 => CalendarRam256::TYPE_CAPACITY,
-            Self::CalendarRom256 => CalendarRom256::TYPE_CAPACITY,
             Self::CalendarRam512 => CalendarRam512::TYPE_CAPACITY,
-            Self::CalendarRom512 => CalendarRom512::TYPE_CAPACITY,
             Self::CalendarRam1k => CalendarRam1k::TYPE_CAPACITY,
-            Self::CalendarRom1k => CalendarRom1k::TYPE_CAPACITY,
             Self::CalendarRam2k => CalendarRam2k::TYPE_CAPACITY,
+            Self::CalendarRam32k => CalendarRam32k::TYPE_CAPACITY,
         }
     }
 
@@ -237,15 +197,10 @@ impl CalendarType {
         match self {
             Self::Calendar32k => Calendar32k::LABEL_CAPACITY,
             Self::Calendar128 => Calendar128::LABEL_CAPACITY,
-            Self::Calendar64 => Calendar64::LABEL_CAPACITY,
             Self::CalendarRam128 => CalendarRam128::LABEL_CAPACITY,
             Self::Calendar16k => Calendar16k::LABEL_CAPACITY,
             Self::Calendar8k => Calendar8k::LABEL_CAPACITY,
             Self::Calendar4k => Calendar4k::LABEL_CAPACITY,
-            Self::CalendarRom16k => CalendarRom16k::LABEL_CAPACITY,
-            Self::CalendarRom8k => CalendarRom8k::LABEL_CAPACITY,
-            Self::CalendarRom4k => CalendarRom4k::LABEL_CAPACITY,
-            Self::CalendarRom2k => CalendarRom2k::LABEL_CAPACITY,
             Self::CalendarRam16k => CalendarRam16k::LABEL_CAPACITY,
             Self::CalendarRam8k => CalendarRam8k::LABEL_CAPACITY,
             Self::CalendarRam4k => CalendarRam4k::LABEL_CAPACITY,
@@ -254,14 +209,11 @@ impl CalendarType {
             Self::Calendar512 => Calendar512::LABEL_CAPACITY,
             Self::Calendar1k => Calendar1k::LABEL_CAPACITY,
             Self::Calendar2k => Calendar2k::LABEL_CAPACITY,
-            Self::CalendarRom128 => CalendarRom128::LABEL_CAPACITY,
             Self::CalendarRam256 => CalendarRam256::LABEL_CAPACITY,
-            Self::CalendarRom256 => CalendarRom256::LABEL_CAPACITY,
             Self::CalendarRam512 => CalendarRam512::LABEL_CAPACITY,
-            Self::CalendarRom512 => CalendarRom512::LABEL_CAPACITY,
             Self::CalendarRam1k => CalendarRam1k::LABEL_CAPACITY,
-            Self::CalendarRom1k => CalendarRom1k::LABEL_CAPACITY,
             Self::CalendarRam2k => CalendarRam2k::LABEL_CAPACITY,
+            Self::CalendarRam32k => CalendarRam32k::LABEL_CAPACITY,
         }
     }
 
@@ -305,6 +257,7 @@ impl CalendarType {
             "8k" => Some(Self::Calendar8k),
             "4k" => Some(Self::Calendar4k),
             "ram16k" => Some(Self::CalendarRam16k),
+            "ram32k" => Some(Self::CalendarRam32k),
             "ram8k" => Some(Self::CalendarRam8k),
             "ram4k" => Some(Self::CalendarRam4k),
             "vec" => Some(Self::Vec),
@@ -317,7 +270,6 @@ impl CalendarType {
             "ram1k" => Some(Self::CalendarRam1k),
             "ram2k" => Some(Self::CalendarRam2k),
             "128" => Some(Self::Calendar128),
-            "64" => Some(Self::Calendar64),
             "ram128" => Some(Self::CalendarRam128),
             _ => None,
         }

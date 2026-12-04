@@ -168,6 +168,7 @@ Every profile uses the same one-word metadata section after the program. Each pr
 | `16k` | 6,553 | 128 | 1,024 | 4,248 | 3,278 | 16 KiB |
 | `ram16k` | 4,096 | 128 | 512 | 2,815 | 8,192 | 16 KiB |
 | `32k` | 13,107 | 128 | 1,024 | 10,802 | 6,554 | 32 KiB |
+| `ram32k` | 8,192 | 128 | 1,024 | 6,911 | 16,384 | 32 KiB |
 | `vec` | Dynamic | 128 max | U14-bounded | U14-bounded | 16,384 max | Dynamic |
 
 The 64-byte profile leaves only one program word after its type and label tables
@@ -176,7 +177,7 @@ halt. This is why `16`, `32`, and `64` are unavailable. The half-ROM `ram16`,
 `ram32`, and `ram64` profiles are also unavailable because their ROM allocations
 cannot hold the required tables and an executable program.
 
-Every fixed profile supports at least one custom type and two labels. Type slots are shared by built-in and custom types, and only types used by the compiled calendar are emitted. Each ROM word uses two bytes, including table and program words. Type, label, and program limits are independent constraints: a calendar may exhaust one table while space remains in the others. `ram32k` is unavailable because a 50/50 split would require 16 KiB RAM, the full U14 RAM address range.
+Every fixed profile supports at least one custom type and two labels. Type slots are shared by built-in and custom types, and only types used by the compiled calendar are emitted. Each ROM word uses two bytes, including table and program words. Type, label, and program limits are independent constraints: a calendar may exhaust one table while space remains in the others. `ram32k` uses the full 16 KiB U14 RAM address range; the stack pointer is capped at the maximum U14 value.
 
 The `info` summary reports total memory use, ROM and RAM use, and type and
 label usage. It does not print the selected profile name.

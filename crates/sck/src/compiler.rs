@@ -495,7 +495,7 @@ impl Default for DraftDay {
 /// [`Self::packer`]. Finished calendars drop the session via
 /// [`Self::into_package`].
 ///
-/// The name→index maps live only on this session; the emitted [`Calendar32k`]
+/// The name→index maps live only on this session; the emitted calendar profile
 /// addresses schedules and labels by dense index.
 pub struct Compiler {
     pub schedules: Vec<Schedule>,
@@ -519,8 +519,12 @@ pub struct Compiler {
     pub data_start: i32,
     pub data_end: i32,
     pub entry: u32,
-    /// Runtime image format selected by the entry schedule header.
+    /// Requested runtime image format. `compile` stages through Vec before it
+    /// selects or validates the final output profile.
     pub calendar_type: CalendarType,
+    /// `Some(None)` selects the smallest fitting fixed profile; `Some(Some(..))`
+    /// records an explicit requested profile while compiling through Vec.
+    pub(crate) profile_selection: Option<Option<CalendarType>>,
     /// Compile-time schedule name → dense index (not serialized into the image).
     schedule_names: HashMap<String, u32>,
     /// Compile-time qualified label → dense index (not serialized into the image).
@@ -545,7 +549,7 @@ pub struct Compiler {
     /// Source syscall name to numeric dispatch ID mapping used during lowering.
     pub syscall_mapping: Option<SyscallMapping>,
     /// Provisional next free schedule day; final positions are assigned when
-    /// the accumulated drafts are converted into a [`Calendar32k`].
+    /// the accumulated drafts are converted into the selected calendar profile.
     pub layout_cursor: i32,
     /// Next address while allocating value labels in RAM.
     pub data_cursor: i32,
@@ -554,6 +558,139 @@ pub struct Compiler {
     pub(crate) pending_values: Vec<(String, SourceSchedule, Vec<u32>)>,
     pub(crate) values_finalized: bool,
     next_label_index: usize,
+}
+
+const FIXED_CALENDAR_TYPES: &[CalendarType] = &[
+    CalendarType::Calendar128,
+    CalendarType::CalendarRam128,
+    CalendarType::Calendar256,
+    CalendarType::Calendar512,
+    CalendarType::Calendar1k,
+    CalendarType::Calendar2k,
+    CalendarType::CalendarRam256,
+    CalendarType::CalendarRam512,
+    CalendarType::CalendarRam1k,
+    CalendarType::CalendarRam2k,
+    CalendarType::Calendar4k,
+    CalendarType::CalendarRam4k,
+    CalendarType::Calendar8k,
+    CalendarType::CalendarRam8k,
+    CalendarType::Calendar16k,
+    CalendarType::CalendarRam16k,
+    CalendarType::CalendarRam32k,
+    CalendarType::Calendar32k,
+];
+
+fn profile_fits(
+    profile: CalendarType,
+    type_count: usize,
+    label_count: usize,
+    program_count: usize,
+    ram_required: usize,
+) -> bool {
+    profile != CalendarType::Vec
+        && type_count <= profile.type_capacity()
+        && label_count <= profile.label_capacity()
+        && program_count <= profile.program_capacity()
+        && profile.program_start() + program_count + CalendarMetadata::WORD_COUNT
+            <= profile.memory_words()
+        && ram_required <= profile.ram_capacity()
+}
+
+fn best_fitting_profile(
+    type_count: usize,
+    label_count: usize,
+    program_count: usize,
+    ram_required: usize,
+) -> Option<CalendarType> {
+    FIXED_CALENDAR_TYPES
+        .iter()
+        .copied()
+        .filter(|profile| {
+            profile_fits(
+                *profile,
+                type_count,
+                label_count,
+                program_count,
+                ram_required,
+            )
+        })
+        .min_by_key(|profile| profile.memory_words() * 2 + profile.ram_capacity())
+}
+
+fn reprofile_vec_package(
+    package: Package,
+    target: CalendarType,
+    ram_used: usize,
+) -> anyhow::Result<Package> {
+    let old_type_count = package.type_count;
+    let old_label_count = package.label_count;
+    let old_program_count = package.program_count;
+    let old_program_start = package.program_start();
+    let old_program_end = package.program_end();
+    let old_metadata_start = old_program_end;
+    let old_labels_start = 2 * old_type_count;
+    let old_label_kinds_start = old_labels_start + old_label_count;
+    let words = package.rom;
+
+    let mut image = vec![0; target.memory_words()];
+    let new_types_start = target.types_start();
+    let new_spans_start = target.type_spans_start();
+    let new_labels_start = target.labels_start();
+    let new_label_kinds_start = target.label_kinds_start();
+    let new_program_start = target.program_start();
+    let new_metadata_start = target.metadata_start();
+
+    image[new_types_start..new_types_start + old_type_count]
+        .copy_from_slice(&words[..old_type_count]);
+    image[new_spans_start..new_spans_start + old_type_count]
+        .copy_from_slice(&words[old_type_count..2 * old_type_count]);
+    image[new_labels_start..new_labels_start + old_label_count]
+        .copy_from_slice(&words[old_labels_start..old_labels_start + old_label_count]);
+    image[new_label_kinds_start..new_label_kinds_start + old_label_count]
+        .copy_from_slice(&words[old_label_kinds_start..old_label_kinds_start + old_label_count]);
+    image[new_program_start..new_program_start + old_program_count]
+        .copy_from_slice(&words[old_program_start..old_program_start + old_program_count]);
+    image[new_metadata_start..new_metadata_start + CalendarMetadata::WORD_COUNT].copy_from_slice(
+        &words[old_metadata_start..old_metadata_start + CalendarMetadata::WORD_COUNT],
+    );
+
+    let relocate_pc = |address: U14| -> anyhow::Result<U14> {
+        let address = usize::from(address);
+        if (old_program_start..old_program_start + old_program_count).contains(&address) {
+            U14::try_from(new_program_start + address - old_program_start)
+                .context("relocated program address does not fit U14")
+        } else {
+            Ok(address as U14)
+        }
+    };
+
+    for index in 0..old_label_count {
+        let kind = usize::from(words[old_label_kinds_start + index]);
+        if CalendarValueType::from_word(words[kind]) == Some(CalendarValueType::Label) {
+            let address = words[old_labels_start + index];
+            image[new_labels_start + index] = relocate_pc(address)?;
+        }
+    }
+    image[new_metadata_start] = relocate_pc(image[new_metadata_start])?;
+
+    let mut source_map = package.source_map;
+    for day in source_map.days.values_mut() {
+        for slot in &mut day.slots {
+            slot.instruction = relocate_pc(slot.instruction)?;
+        }
+    }
+    for address in source_map.program_map.values_mut() {
+        *address = relocate_pc(*address)?;
+    }
+    source_map.program_to_compiled_day = source_map
+        .program_to_compiled_day
+        .into_iter()
+        .map(|(address, day)| Ok((relocate_pc(address)?, day)))
+        .collect::<anyhow::Result<_>>()?;
+
+    let ram = package.ram[..ram_used.min(package.ram.len())].to_vec();
+    Ok(Package::new_with_ram(target, image, ram, source_map))
 }
 
 impl Default for Compiler {
@@ -623,6 +760,7 @@ impl Compiler {
             data_end: 0,
             entry: 0,
             calendar_type: CalendarType::default(),
+            profile_selection: None,
             schedule_names: HashMap::new(),
             labels: HashMap::new(),
             global_labels: HashMap::new(),
@@ -661,6 +799,14 @@ impl Compiler {
         self
     }
 
+    /// Select a fixed output profile explicitly. Compilation still stages in
+    /// Vec so the completed image can be checked against the selected limits.
+    pub fn with_calendar_type(mut self, calendar_type: CalendarType) -> Self {
+        self.calendar_type = calendar_type;
+        self.profile_selection = Some(Some(calendar_type));
+        self
+    }
+
     /// Consume the session and return the finished package.
     pub fn into_package(self) -> Package {
         self.try_into_package()
@@ -670,6 +816,7 @@ impl Compiler {
     /// Consume the session, allocating deferred values after all instruction
     /// regions and returning an error if the complete layout exceeds memory.
     pub fn try_into_package(mut self) -> anyhow::Result<Package> {
+        let profile_selection = self.profile_selection;
         self.finalize_value_regions()?;
         if let Some(index) = self.label_targets.iter().position(Option::is_none) {
             anyhow::bail!("label index {index} was referenced but never defined");
@@ -884,25 +1031,29 @@ impl Compiler {
         let ram_bytes_len = data_end.saturating_sub(program_days);
         let opcode_end = opcode_words.len();
         let program_end = opcode_end;
-        anyhow::ensure!(
-            program_end <= program_capacity,
-            "compiled opcodes and ROM exceed the calendar program"
-        );
-        anyhow::ensure!(
-            ram_bytes_len.saturating_add(3)
-                <= if dynamic {
-                    usize::from(U14_MAX) + 1
-                } else {
-                    calendar_type.ram_capacity()
-                },
-            "compiled data leaves no space for the runtime stack in the selected RAM profile"
-        );
-        anyhow::ensure!(
-            program_start + program_end <= memory_words,
-            "compiled image does not fit calendar type {} ({} U14 words)",
-            self.calendar_type.name(),
-            memory_words
-        );
+        let rom_required_words = program_start
+            .saturating_add(program_end)
+            .saturating_add(CalendarMetadata::WORD_COUNT);
+        let ram_required_bytes = ram_bytes_len.saturating_add(3);
+        let ram_capacity = if dynamic {
+            usize::from(U14_MAX) + 1
+        } else {
+            calendar_type.ram_capacity()
+        };
+        let ram_storage_capacity = if dynamic {
+            usize::from(U14_MAX) + 1
+        } else {
+            ram_bytes_len
+        };
+        if program_end > program_capacity
+            || rom_required_words > memory_words
+            || ram_required_bytes > ram_capacity
+        {
+            anyhow::bail!(
+                "compiled image does not fit calendar type {}: ROM requires {rom_required_words}/{memory_words} words (program {program_end}/{program_capacity} words); RAM requires {ram_required_bytes}/{ram_capacity} bytes",
+                calendar_type.name(),
+            );
+        }
         source_map.opcode_end =
             U14::try_from(opcode_end).context("opcode end does not fit in U14")?;
         source_map.program_size =
@@ -920,12 +1071,7 @@ impl Compiler {
                 .context("program map opcode address overflow")?;
             source_map.program_map.insert(day, pc);
         }
-        let ram_capacity = if dynamic {
-            usize::from(U14_MAX) + 1
-        } else {
-            ram_bytes_len
-        };
-        let mut ram = vec![0u8; ram_capacity];
+        let mut ram = vec![0u8; ram_storage_capacity];
         let ram_byte_address = |logical_day: usize| -> Option<usize> {
             if (program_days..data_end).contains(&logical_day) {
                 Some(logical_day - program_days)
@@ -1046,18 +1192,44 @@ impl Compiler {
             .unwrap_or(empty_pc);
         metadata.start_address = explicit_main.unwrap_or(first_instruction);
         image[metadata_start] = metadata.start_address;
-        if dynamic {
-            Ok(Package::new_vec_with_ram(
+        let package = if dynamic {
+            Package::new_vec_with_ram(
                 type_capacity,
                 label_capacity,
                 program_end,
                 image,
                 ram,
                 source_map,
-            ))
+            )
         } else {
-            Ok(Package::new_with_ram(calendar_type, image, ram, source_map))
+            Package::new_with_ram(calendar_type, image, ram, source_map)
+        };
+        if dynamic {
+            if let Some(requested) = profile_selection {
+                let target = match requested {
+                    Some(CalendarType::Vec) => None,
+                    Some(profile) => Some(profile),
+                    None => best_fitting_profile(
+                        type_capacity,
+                        label_capacity,
+                        program_end,
+                        ram_bytes_len.saturating_add(3),
+                    ),
+                };
+                if let Some(target) = target.filter(|profile| {
+                    profile_fits(
+                        *profile,
+                        type_capacity,
+                        label_capacity,
+                        program_end,
+                        ram_bytes_len.saturating_add(3),
+                    )
+                }) {
+                    return reprofile_vec_package(package, target, ram_bytes_len);
+                }
+            }
         }
+        Ok(package)
     }
 
     fn intern_calendar_types(&mut self) -> anyhow::Result<()> {

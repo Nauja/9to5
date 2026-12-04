@@ -31,6 +31,11 @@ The language runner accepts source text and compiled `.9t5c` calendars. Use `--m
 
 By default, `pack` chooses the output format from the output extension or writes a `.9t5c` calendar. `--png` writes a calendar image with the compiled calendar embedded; `--png-single-month` limits the rendered image while keeping the embedded calendar complete. `--no-source` omits source text from the compiled calendar, while `--no-source-map` omits per-instruction source metadata. `info` reports entry metadata, total memory use, ROM and RAM use, type and label totals, and schedule details. `--schedules` adds per-schedule labels and optional metadata.
 
+When a source schedule does not specify `memory`, `pack` selects the smallest
+fixed profile that fits its ROM and RAM requirements. If an explicitly selected
+profile is too small, `pack` prints the concise memory report against that
+profile's limits, highlighting every section that exceeds its limit.
+
 The `.9t5c` package contains a compiled ROM image and dedicated RAM, with
 optional source-map data after them:
 

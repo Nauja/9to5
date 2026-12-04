@@ -315,30 +315,15 @@ pub type Calendar4k = CalendarRomRam<
     CalendarFixedRam<820>,
 >;
 
-/// ROM-heavy 16K profile: about 28.8 KiB ROM and 3.2 KiB RAM (32 KiB total).
-pub type CalendarRom16k = CalendarRomRam<
-    CalendarFixedRom<128, 1024, { 14_745 - (2 * 128 + 2 * 1024 + CalendarMetadata::WORD_COUNT) }>,
-    CalendarFixedRam<3_278>,
->;
-/// ROM-heavy 8K profile: 14,744 bytes ROM and 1,640 bytes RAM (16 KiB total).
-pub type CalendarRom8k = CalendarRomRam<
-    CalendarFixedRom<128, 1024, { 7_372 - (2 * 128 + 2 * 1024 + CalendarMetadata::WORD_COUNT) }>,
-    CalendarFixedRam<1_640>,
->;
-/// ROM-heavy 4K profile: 7,372 bytes ROM and 820 bytes RAM (8 KiB total).
-pub type CalendarRom4k = CalendarRomRam<
-    CalendarFixedRom<128, 512, { 3_686 - (2 * 128 + 2 * 512 + CalendarMetadata::WORD_COUNT) }>,
-    CalendarFixedRam<820>,
->;
-/// ROM-heavy 2K profile: 3,686 bytes ROM and 410 bytes RAM (4 KiB total).
-pub type CalendarRom2k = CalendarRomRam<
-    CalendarFixedRom<64, 256, { 1_843 - (2 * 64 + 2 * 256 + CalendarMetadata::WORD_COUNT) }>,
-    CalendarFixedRam<410>,
->;
 /// RAM-heavy 8K profile: 8 KiB ROM and 8 KiB RAM (16 KiB total).
 pub type CalendarRam16k = CalendarRomRam<
     CalendarFixedRom<128, 512, { 4_096 - (2 * 128 + 2 * 512 + CalendarMetadata::WORD_COUNT) }>,
     CalendarFixedRam<8_192>,
+>;
+/// RAM-heavy 32K profile: 16 KiB ROM and 16 KiB RAM.
+pub type CalendarRam32k = CalendarRomRam<
+    CalendarFixedRom<128, 1024, { 8_192 - (2 * 128 + 2 * 1024 + CalendarMetadata::WORD_COUNT) }>,
+    CalendarFixedRam<16_384>,
 >;
 /// RAM-heavy 4K profile: 4 KiB ROM and 4 KiB RAM (8 KiB total).
 pub type CalendarRam8k = CalendarRomRam<
@@ -355,11 +340,6 @@ pub type CalendarRam4k = CalendarRomRam<
 pub type Calendar128 = CalendarRomRam<
     CalendarFixedRom<6, 2, { 51 - (2 * 6 + 2 * 2 + CalendarMetadata::WORD_COUNT) }>,
     CalendarFixedRam<26>,
->;
-/// Smallest executable base profile: one custom type, two labels, and one program word.
-pub type Calendar64 = CalendarRomRam<
-    CalendarFixedRom<10, 2, { 26 - (2 * 10 + 2 * 2 + CalendarMetadata::WORD_COUNT) }>,
-    CalendarFixedRam<12>,
 >;
 /// 128-byte RAM profile with six type slots and two labels.
 pub type CalendarRam128 = CalendarRomRam<
@@ -387,40 +367,20 @@ pub type Calendar2k = CalendarRomRam<
     CalendarFixedRom<32, 64, { 819 - (2 * 32 + 2 * 64 + CalendarMetadata::WORD_COUNT) }>,
     CalendarFixedRam<410>,
 >;
-/// ROM-heavy 128 profile: 230-byte ROM and 26-byte RAM.
-pub type CalendarRom128 = CalendarRomRam<
-    CalendarFixedRom<10, 16, { 115 - (2 * 10 + 2 * 16 + CalendarMetadata::WORD_COUNT) }>,
-    CalendarFixedRam<26>,
->;
 /// RAM-heavy 128 profile: 128-byte ROM and 128-byte RAM.
 pub type CalendarRam256 = CalendarRomRam<
     CalendarFixedRom<10, 2, { 64 - (2 * 10 + 2 * 2 + CalendarMetadata::WORD_COUNT) }>,
     CalendarFixedRam<128>,
->;
-/// ROM-heavy 256 profile: 460-byte ROM and 52-byte RAM.
-pub type CalendarRom256 = CalendarRomRam<
-    CalendarFixedRom<16, 32, { 230 - (2 * 16 + 2 * 32 + CalendarMetadata::WORD_COUNT) }>,
-    CalendarFixedRam<52>,
 >;
 /// RAM-heavy 256 profile: 256-byte ROM and 256-byte RAM.
 pub type CalendarRam512 = CalendarRomRam<
     CalendarFixedRom<10, 8, { 128 - (2 * 10 + 2 * 8 + CalendarMetadata::WORD_COUNT) }>,
     CalendarFixedRam<256>,
 >;
-/// ROM-heavy 512 profile: 920-byte ROM and 104-byte RAM.
-pub type CalendarRom512 = CalendarRomRam<
-    CalendarFixedRom<32, 64, { 460 - (2 * 32 + 2 * 64 + CalendarMetadata::WORD_COUNT) }>,
-    CalendarFixedRam<104>,
->;
 /// RAM-heavy 512 profile: 512-byte ROM and 512-byte RAM.
 pub type CalendarRam1k = CalendarRomRam<
     CalendarFixedRom<16, 16, { 256 - (2 * 16 + 2 * 16 + CalendarMetadata::WORD_COUNT) }>,
     CalendarFixedRam<512>,
->;
-/// ROM-heavy 1-KiB profile: 1,842-byte ROM and 206-byte RAM.
-pub type CalendarRom1k = CalendarRomRam<
-    CalendarFixedRom<32, 64, { 921 - (2 * 32 + 2 * 64 + CalendarMetadata::WORD_COUNT) }>,
-    CalendarFixedRam<206>,
 >;
 /// RAM-heavy 1-KiB profile: 1-KiB ROM and 1-KiB RAM.
 pub type CalendarRam2k = CalendarRomRam<
@@ -430,8 +390,6 @@ pub type CalendarRam2k = CalendarRomRam<
 
 const _: [(); Calendar128::MEMORY_WORDS * 2 + Calendar128::RAM_CAPACITY] =
     [(); core::mem::size_of::<Calendar128>()];
-const _: [(); Calendar64::MEMORY_WORDS * 2 + Calendar64::RAM_CAPACITY] =
-    [(); core::mem::size_of::<Calendar64>()];
 const _: [(); CalendarRam128::MEMORY_WORDS * 2 + CalendarRam128::RAM_CAPACITY] =
     [(); core::mem::size_of::<CalendarRam128>()];
 const _: [(); Calendar32k::MEMORY_WORDS * core::mem::size_of::<U14>() + Calendar32k::RAM_CAPACITY] =
@@ -450,32 +408,18 @@ const _: [(); Calendar1k::MEMORY_WORDS * 2 + Calendar1k::RAM_CAPACITY] =
     [(); core::mem::size_of::<Calendar1k>()];
 const _: [(); Calendar2k::MEMORY_WORDS * 2 + Calendar2k::RAM_CAPACITY] =
     [(); core::mem::size_of::<Calendar2k>()];
-const _: [(); CalendarRom128::MEMORY_WORDS * 2 + CalendarRom128::RAM_CAPACITY] =
-    [(); core::mem::size_of::<CalendarRom128>()];
 const _: [(); CalendarRam256::MEMORY_WORDS * 2 + CalendarRam256::RAM_CAPACITY] =
     [(); core::mem::size_of::<CalendarRam256>()];
-const _: [(); CalendarRom256::MEMORY_WORDS * 2 + CalendarRom256::RAM_CAPACITY] =
-    [(); core::mem::size_of::<CalendarRom256>()];
 const _: [(); CalendarRam512::MEMORY_WORDS * 2 + CalendarRam512::RAM_CAPACITY] =
     [(); core::mem::size_of::<CalendarRam512>()];
-const _: [(); CalendarRom512::MEMORY_WORDS * 2 + CalendarRom512::RAM_CAPACITY] =
-    [(); core::mem::size_of::<CalendarRom512>()];
 const _: [(); CalendarRam1k::MEMORY_WORDS * 2 + CalendarRam1k::RAM_CAPACITY] =
     [(); core::mem::size_of::<CalendarRam1k>()];
-const _: [(); CalendarRom1k::MEMORY_WORDS * 2 + CalendarRom1k::RAM_CAPACITY] =
-    [(); core::mem::size_of::<CalendarRom1k>()];
 const _: [(); CalendarRam2k::MEMORY_WORDS * 2 + CalendarRam2k::RAM_CAPACITY] =
     [(); core::mem::size_of::<CalendarRam2k>()];
-const _: [(); CalendarRom16k::MEMORY_WORDS * 2 + CalendarRom16k::RAM_CAPACITY] =
-    [(); core::mem::size_of::<CalendarRom16k>()];
-const _: [(); CalendarRom8k::MEMORY_WORDS * 2 + CalendarRom8k::RAM_CAPACITY] =
-    [(); core::mem::size_of::<CalendarRom8k>()];
-const _: [(); CalendarRom4k::MEMORY_WORDS * 2 + CalendarRom4k::RAM_CAPACITY] =
-    [(); core::mem::size_of::<CalendarRom4k>()];
-const _: [(); CalendarRom2k::MEMORY_WORDS * 2 + CalendarRom2k::RAM_CAPACITY] =
-    [(); core::mem::size_of::<CalendarRom2k>()];
 const _: [(); CalendarRam16k::MEMORY_WORDS * 2 + CalendarRam16k::RAM_CAPACITY] =
     [(); core::mem::size_of::<CalendarRam16k>()];
+const _: [(); CalendarRam32k::MEMORY_WORDS * 2 + CalendarRam32k::RAM_CAPACITY] =
+    [(); core::mem::size_of::<CalendarRam32k>()];
 const _: [(); CalendarRam8k::MEMORY_WORDS * 2 + CalendarRam8k::RAM_CAPACITY] =
     [(); core::mem::size_of::<CalendarRam8k>()];
 const _: [(); CalendarRam4k::MEMORY_WORDS * 2 + CalendarRam4k::RAM_CAPACITY] =

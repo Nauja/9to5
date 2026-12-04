@@ -166,10 +166,8 @@ fn run(schedule: &Path, home: Option<&Path>, max_steps: u64) -> Result<()> {
                 let message = runtime_error_message(error, &package);
                 let mut report = String::from("Traceback (most recent call last):");
                 for (slot, instruction) in stack_trace(&machine, &package.source_map) {
-                    let location = format_source_slot(
-                        source_day_for_slot(&package.source_map, slot),
-                        slot.1,
-                    );
+                    let location =
+                        format_source_slot(source_day_for_slot(&package.source_map, slot), slot.1);
                     report.push_str(&format!("\n  at {location}"));
                     if let Some(instruction) = instruction {
                         report.push_str(": ");

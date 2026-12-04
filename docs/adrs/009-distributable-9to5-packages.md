@@ -28,7 +28,7 @@ offset  size      field
 0       4 bytes   magic: "9T5C"
 4       1 byte    `nineto5-lang` version string length (bytes)
 5       variable  `nineto5-lang` version string (UTF-8)
-...     1 byte    calendar type: 0 = Calendar16k, 1 = Calendar8k, 2 = Calendar4k, 3 = Calendar2k, 4 = CalendarRom16k, 5 = CalendarRom8k, 6 = CalendarRom4k, 7 = CalendarRom2k, 8 = CalendarRam8k, 9 = CalendarRam4k, 10 = CalendarRam2k, 11 = CalendarVec, 12 = Calendar128, 13 = Calendar256, 14 = Calendar512, 15 = Calendar1k, 16 = CalendarRom128, 17 = CalendarRam128, 18 = CalendarRom256, 19 = CalendarRam256, 20 = CalendarRom512, 21 = CalendarRam512, 22 = CalendarRom1k, 23 = CalendarRam1k
+...     1 byte    calendar type: 0 = Calendar128, 1 = CalendarRam128, 2 = Calendar256, 3 = CalendarRam256, 4 = Calendar512, 5 = CalendarRam512, 6 = Calendar1k, 7 = CalendarRam1k, 8 = Calendar2k, 9 = CalendarRam2k, 10 = Calendar4k, 11 = CalendarRam4k, 12 = Calendar8k, 13 = CalendarRam8k, 14 = Calendar16k, 15 = CalendarRam16k, 16 = Calendar32k, 17 = CalendarRam32k, 18 = CalendarVec
 ...     variable  ROM image: memory_words U14 words, little-endian
 ...     2 bytes    RAM byte length, unsigned little-endian
 ...     variable  dedicated RAM bytes (profile-sized)

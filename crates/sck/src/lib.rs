@@ -1,5 +1,6 @@
-//! Load schedule sources, resolve schedule dependencies, and compile them into a
-//! [`Calendar32k`]. The host loads that calendar into a `Machine`.
+//! Load schedule sources, resolve schedule dependencies, and compile them into
+//! the smallest fitting fixed profile or an explicitly requested profile. The
+//! host loads that package into a `Machine`.
 
 #[cfg(feature = "parser")]
 mod bytecode_slot;
@@ -435,6 +436,8 @@ pub fn load_calendar(calendar: Schedule) -> Package {
 #[cfg(feature = "parser")]
 pub fn load_calendar_named(entry_key: &str, calendar: Schedule) -> Package {
     let mut compiler = Compiler::new();
+    compiler.profile_selection = Some(calendar.header.calendar_type);
+    compiler.calendar_type = nineto5_lang::CalendarType::Vec;
     let mut entry_schedule = calendar;
     if entry_schedule.span == 0 {
         let base = compiler.layout_cursor.max(0);
@@ -883,7 +886,8 @@ impl Compiler {
     }
 }
 
-/// Compile sources into a [`Calendar32k`].
+/// Compile sources into the smallest fitting fixed profile unless the entry
+/// schedule explicitly selects a memory profile.
 ///
 /// Stores `loader` on a [`Compiler`] and walks dependencies depth-first,
 /// loading each `schedules:` name through [`Compiler::packer`]. Hosts may
@@ -1293,7 +1297,7 @@ impl Compiler {
                 .entry_schedule_name_hint()
                 .unwrap_or_else(|| "Schedule".to_string());
         }
-        if let Some(value) = loaded
+        let requested_profile = if let Some(value) = loaded
             .schedule
             .header
             .extra
@@ -1303,9 +1307,21 @@ impl Compiler {
             let name = value
                 .as_str()
                 .context("entry schedule header `memory` must be a string")?;
-            self.calendar_type = nineto5_lang::CalendarType::parse(name)
-                .with_context(|| format!("unsupported calendar type {name:?}"))?;
-        }
+            Some(
+                nineto5_lang::CalendarType::parse(name)
+                    .with_context(|| format!("unsupported calendar type {name:?}"))?,
+            )
+        } else if let Some(Some(profile)) = self.profile_selection {
+            Some(profile)
+        } else if self.calendar_type != nineto5_lang::CalendarType::default() {
+            Some(self.calendar_type)
+        } else {
+            None
+        };
+        self.profile_selection = Some(requested_profile);
+        // Compile in an unbounded Vec layout first. A concrete profile is
+        // selected only after the complete ROM and RAM requirements are known.
+        self.calendar_type = nineto5_lang::CalendarType::Vec;
         let entry_key = loaded.schedule.header.name.clone();
         validate_schedule_name(&entry_key)?;
         // Load the complete graph before assigning user label indices or

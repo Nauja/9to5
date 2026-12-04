@@ -9,10 +9,9 @@ The runtime and compiler need a compact, predictable memory image. Using
 growing vectors for type descriptors, type spans, and labels would make the
 image's size depend on allocation and add overhead. Const-generic capacities
 make the section sizes explicit for each calendar image. The `Calendar16k`
-layout uses 128 types and 1,024 labels. Original profiles divide their storage
-budget equally between the complete ROM image (tables, program, and metadata)
-and dedicated RAM. ROM-heavy and RAM-heavy variants allocate three quarters
-to the named side. These bounded layouts are useful for bare-metal targets,
+layout uses 128 types and 1,024 labels. Base profiles allocate 80% of storage
+to the complete ROM image (tables, program, and metadata) and 20% to dedicated
+RAM; RAM profiles split storage evenly. These bounded layouts are useful for bare-metal targets,
 where dynamic allocation and wasted space are costly.
 
 ## Decision
@@ -63,8 +62,8 @@ separate byte-addressed RAM
 ```
 
 The selected calendar profile sets the ROM word count, type/label capacities,
-and RAM byte capacity. Original profiles split total storage evenly; ROM-heavy
-and RAM-heavy variants assign three quarters to the named side. The SCK
+and RAM byte capacity. Base profiles allocate 80% to ROM and 20% to RAM, while
+RAM profiles split storage evenly. The SCK
 resolves code and value labels in their respective address spaces.
 
 ## Consequences

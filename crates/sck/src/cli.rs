@@ -450,7 +450,40 @@ impl InfoArgs {
                 labels_table,
                 group,
                 metadata,
+                match package
+                    .source_map
+                    .schedules
+                    .get(package.source_map.entry as usize)
+                    .and_then(|schedule| schedule.header.calendar_type)
+                {
+                    Some(nineto5_lang::CalendarType::Vec) => None,
+                    Some(calendar_type)
+                        if package.calendar_type == nineto5_lang::CalendarType::Vec =>
+                    {
+                        Some(CalendarLimits::for_type(calendar_type))
+                    }
+                    Some(_) => None,
+                    None if package.calendar_type == nineto5_lang::CalendarType::Vec => Some(
+                        CalendarLimits::for_type(nineto5_lang::CalendarType::Calendar32k),
+                    ),
+                    None => None,
+                },
             );
+            if package.calendar_type == nineto5_lang::CalendarType::Vec {
+                if let Some(calendar_type) = package
+                    .source_map
+                    .schedules
+                    .get(package.source_map.entry as usize)
+                    .and_then(|schedule| schedule.header.calendar_type)
+                    .filter(|calendar_type| *calendar_type != nineto5_lang::CalendarType::Vec)
+                {
+                    println!();
+                    bail!(
+                        "selected calendar type {} cannot fit this image; memory usage is shown above",
+                        calendar_type.name()
+                    );
+                }
+            }
             Ok(())
         } else {
             print_calendar_metadata_from_path(
@@ -493,6 +526,31 @@ enum LabelGroup {
     Ram,
 }
 
+/// Section limits for displaying a dynamically compiled calendar against a
+/// selected fixed profile.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CalendarLimits {
+    pub rom_words: usize,
+    pub type_slots: usize,
+    pub label_slots: usize,
+    pub program_words: usize,
+    pub program_start_words: usize,
+    pub ram_bytes: usize,
+}
+
+impl CalendarLimits {
+    pub fn for_type(calendar_type: nineto5_lang::CalendarType) -> Self {
+        Self {
+            rom_words: calendar_type.memory_words(),
+            type_slots: calendar_type.type_capacity(),
+            label_slots: calendar_type.label_capacity(),
+            program_words: calendar_type.program_capacity(),
+            program_start_words: calendar_type.program_start(),
+            ram_bytes: calendar_type.ram_capacity(),
+        }
+    }
+}
+
 fn print_calendar_metadata_from_path(
     path: &Path,
     include_schedules: bool,
@@ -519,6 +577,7 @@ fn print_calendar_metadata_from_path(
         include_label_table,
         group_by_schedule,
         include_metadata,
+        None,
     );
     Ok(())
 }
@@ -533,6 +592,23 @@ pub fn print_calendar_metadata(package: &Package, include_schedules: bool) {
         false,
         false,
         false,
+        None,
+    );
+}
+
+/// Print the concise calendar summary using the supplied profile limits.
+/// Sections that exceed a limit are highlighted in red.
+pub fn print_calendar_metadata_with_limits(package: &Package, limits: CalendarLimits) {
+    print_calendar_metadata_with_labels(
+        package,
+        false,
+        LabelDumpOptions::default(),
+        false,
+        false,
+        false,
+        false,
+        false,
+        Some(limits),
     );
 }
 
@@ -545,6 +621,7 @@ fn print_calendar_metadata_with_labels(
     include_label_table: bool,
     group_by_schedule: bool,
     include_metadata: bool,
+    limits: Option<CalendarLimits>,
 ) {
     let color = std::io::stdout().is_terminal();
     let schedule = &package.source_map.schedules[package.source_map.entry as usize];
@@ -559,66 +636,89 @@ fn print_calendar_metadata_with_labels(
         print_info_field("Mode:", mode, color);
     }
     let schedule_sizes = schedule_memory_sizes_bytes(package);
-    let calendar_used_rom_bytes = calendar_used_words(package).saturating_mul(2);
-    let calendar_used_ram_bytes = calendar_used_ram_bytes(package);
+    let program_words = usize::from(package.source_map.program_size);
+    let rom_capacity_words = limits.map_or(package.memory_words(), |limit| limit.rom_words);
+    let program_capacity_words =
+        limits.map_or(package.program_capacity(), |limit| limit.program_words);
+    let rom_used_words = limits.map_or_else(
+        || calendar_used_words(package),
+        |limit| {
+            limit
+                .program_start_words
+                .saturating_add(program_words)
+                .saturating_add(nineto5_lang::calendar::CalendarMetadata::WORD_COUNT)
+        },
+    );
+    let calendar_used_rom_bytes = rom_used_words.saturating_mul(2);
+    let calendar_used_ram_bytes =
+        calendar_used_ram_bytes(package).saturating_add(if limits.is_some() { 3 } else { 0 });
+    let ram_capacity_bytes = limits.map_or(package.ram.len(), |limit| limit.ram_bytes);
     let calendar_used_bytes = calendar_used_rom_bytes.saturating_add(calendar_used_ram_bytes);
-    let calendar_capacity_bytes = package
-        .memory_words()
+    let calendar_capacity_bytes = rom_capacity_words
         .saturating_mul(2)
-        .saturating_add(package.ram.len());
+        .saturating_add(ram_capacity_bytes);
     let calendar_used_percent = if calendar_capacity_bytes == 0 {
         0.0
     } else {
         calendar_used_bytes as f64 / calendar_capacity_bytes as f64 * 100.0
     };
     let total_labels = package.source_map.label_count();
-    let label_capacity = package.label_capacity();
+    let label_capacity = limits.map_or(package.label_capacity(), |limit| limit.label_slots);
     let total_label_percent = total_labels as f64 / label_capacity as f64 * 100.0;
-    print_info_field(
+    print_limited_info_field(
         "Memory:",
         &format!(
             "{calendar_used_bytes} / {calendar_capacity_bytes} B ({calendar_used_percent:.2}%)"
         ),
         color,
+        limits.is_some() && calendar_used_bytes > calendar_capacity_bytes,
     );
-    let rom_capacity_words = package.memory_words();
-    let rom_used_words = calendar_used_words(package);
     let rom_percent = if rom_capacity_words == 0 {
         0.0
     } else {
         rom_used_words as f64 / rom_capacity_words as f64 * 100.0
     };
-    print_info_field(
+    print_limited_info_field(
         "ROM:",
         &format!("{rom_used_words} / {rom_capacity_words} W ({rom_percent:.2}%)"),
         color,
+        limits.is_some()
+            && (rom_used_words > rom_capacity_words || program_words > program_capacity_words),
     );
-    let total_types = package.source_map.type_count.min(package.type_capacity());
-    let type_capacity = package.type_capacity();
+    let total_types = package.source_map.type_count;
+    let type_capacity = limits.map_or(package.type_capacity(), |limit| limit.type_slots);
     let total_type_percent = total_types as f64 / type_capacity as f64 * 100.0;
-    print_info_field(
+    print_limited_info_field(
         "Types:",
         &format!("{total_types} / {type_capacity} ({total_type_percent:.2}%)"),
         color,
+        limits.is_some() && total_types > type_capacity,
     );
-    print_info_field(
+    print_limited_info_field(
         "Labels:",
         &format!(
             "{total_labels} / {} ({total_label_percent:.2}%)",
             label_capacity
         ),
         color,
+        limits.is_some() && total_labels > label_capacity,
     );
-    let ram_capacity_bytes = package.ram.len();
     let ram_percent = if ram_capacity_bytes == 0 {
         0.0
     } else {
         calendar_used_ram_bytes as f64 / ram_capacity_bytes as f64 * 100.0
     };
-    print_info_field(
+    print_limited_info_field(
         "RAM:",
         &format!("{calendar_used_ram_bytes} / {ram_capacity_bytes} B ({ram_percent:.2}%)"),
         color,
+        limits.is_some() && calendar_used_ram_bytes > ram_capacity_bytes,
+    );
+    print_limited_info_field(
+        "Program:",
+        &format!("{program_words} / {program_capacity_words} W"),
+        color,
+        limits.is_some() && program_words > program_capacity_words,
     );
     println!("{}", info_paint("Schedules:", "1;36", color));
     for (index, schedule) in package.source_map.schedules.iter().enumerate() {
@@ -754,6 +854,7 @@ fn print_calendar_metadata_with_labels(
             include_label_table,
             group_by_schedule,
             include_metadata,
+            limits,
         );
     }
 }
@@ -767,6 +868,7 @@ fn print_program(
     include_labels: bool,
     group_by_schedule: bool,
     include_metadata: bool,
+    limits: Option<CalendarLimits>,
 ) {
     let program_start = package.program_start();
     let opcode_start = program_start;
@@ -791,15 +893,22 @@ fn print_program(
         .map(|slot| (slot.instruction, slot.source.raw.as_str()))
         .collect();
     let opcode_range = address_range(opcode_start as i32, opcode_end as i32);
-    let calendar_words = package.memory_words();
-    let max_program_words = package.program_capacity();
-    let program_words = data_end.min(max_program_words);
-    let memory_words =
-        program_start + program_words + nineto5_lang::calendar::CalendarMetadata::WORD_COUNT;
+    let calendar_words = limits.map_or(package.memory_words(), |limit| limit.rom_words);
+    let max_program_words = limits.map_or(package.program_capacity(), |limit| limit.program_words);
+    let program_words = data_end;
+    let memory_words = limits.map_or_else(
+        || program_start + program_words + nineto5_lang::calendar::CalendarMetadata::WORD_COUNT,
+        |limit| {
+            limit
+                .program_start_words
+                .saturating_add(program_words)
+                .saturating_add(nineto5_lang::calendar::CalendarMetadata::WORD_COUNT)
+        },
+    );
     let memory_percent = memory_words as f64 / calendar_words as f64 * 100.0;
-    let type_capacity = package.type_capacity();
-    let label_capacity = package.label_capacity();
-    let type_count = package.source_map.type_count.min(type_capacity);
+    let type_capacity = limits.map_or(package.type_capacity(), |limit| limit.type_slots);
+    let label_capacity = limits.map_or(package.label_capacity(), |limit| limit.label_slots);
+    let type_count = package.source_map.type_count;
     let type_percent = type_count as f64 / type_capacity as f64 * 100.0;
     let label_count = package.source_map.label_count();
     let label_percent = label_count as f64 / label_capacity as f64 * 100.0;
@@ -815,11 +924,25 @@ fn print_program(
                 "{memory_words} / {calendar_words} U14 words used ({memory_percent:.2}%; program {}/{max_program_words})",
                 package.source_map.program_size,
             ),
-            "39",
+            if limits.is_some()
+                && (memory_words > calendar_words || program_words > max_program_words)
+            {
+                "1;31"
+            } else {
+                "39"
+            },
             color
         ),
     );
-    let rom_used_words = calendar_used_words(package);
+    let rom_used_words = limits.map_or_else(
+        || calendar_used_words(package),
+        |limit| {
+            limit
+                .program_start_words
+                .saturating_add(program_words)
+                .saturating_add(nineto5_lang::calendar::CalendarMetadata::WORD_COUNT)
+        },
+    );
     let rom_percent = rom_used_words as f64 / calendar_words as f64 * 100.0;
     let has_rom_section =
         include_types || include_labels || include_program || label_dump.rom || include_metadata;
@@ -827,16 +950,40 @@ fn print_program(
         println!(
             "{}{} {} {}:",
             info_paint("├── ", "90", color),
-            info_paint(address_range(0, rom_used_words as i32), "1;34", color),
+            info_paint(
+                address_range(0, rom_used_words as i32),
+                if limits.is_some() && rom_used_words > calendar_words {
+                    "1;31"
+                } else {
+                    "1;34"
+                },
+                color,
+            ),
             info_paint("ROM", "33", color),
-            info_paint(format!("({rom_percent:.2}%)"), "39", color),
+            info_paint(
+                format!("({rom_percent:.2}%)"),
+                if limits.is_some() && rom_used_words > calendar_words {
+                    "1;31"
+                } else {
+                    "39"
+                },
+                color,
+            ),
         );
     }
     if include_types {
         println!(
             "{}{} {} {}:",
             info_paint("│   ├── ", "90", color),
-            info_paint(format!("{type_count}/{type_capacity}"), "1;34", color),
+            info_paint(
+                format!("{type_count}/{type_capacity}"),
+                if limits.is_some() && type_count > type_capacity {
+                    "1;31"
+                } else {
+                    "1;34"
+                },
+                color,
+            ),
             info_paint("Types", "33", color),
             info_paint(format!("({type_percent:.2}%)"), "39", color),
         );
@@ -954,7 +1101,15 @@ fn print_program(
         println!(
             "{}{} {} {}:",
             info_paint("│   ├── ", "90", color),
-            info_paint(format!("{label_count}/{label_capacity}"), "1;34", color),
+            info_paint(
+                format!("{label_count}/{label_capacity}"),
+                if limits.is_some() && label_count > label_capacity {
+                    "1;31"
+                } else {
+                    "1;34"
+                },
+                color,
+            ),
             info_paint("Labels", "33", color),
             info_paint(format!("({label_percent:.2}%)"), "39", color),
         );
@@ -1067,9 +1222,25 @@ fn print_program(
         println!(
             "{}{} {} {}:",
             info_paint("│   ├── ", "90", color),
-            info_paint(opcode_range, "1;34", color),
+            info_paint(
+                opcode_range,
+                if limits.is_some() && opcode_words > max_program_words {
+                    "1;31"
+                } else {
+                    "1;34"
+                },
+                color,
+            ),
             info_paint("Program", "33", color),
-            info_paint(format!("({opcode_percent:.2}%)"), "39", color),
+            info_paint(
+                format!("({opcode_percent:.2}%)"),
+                if limits.is_some() && opcode_words > max_program_words {
+                    "1;31"
+                } else {
+                    "39"
+                },
+                color,
+            ),
         );
         print_opcode_listing(
             package,
@@ -1142,14 +1313,33 @@ fn print_program(
             .map(|day| usize::from(*day - package.source_map.program_map_size) + 1)
             .max()
             .unwrap_or(0);
-        let ram_used = value_end.max(event_end).min(package.ram.len());
-        let ram_percent = ram_used as f64 / package.ram.len() as f64 * 100.0;
+        let ram_used = value_end
+            .max(event_end)
+            .saturating_add(if limits.is_some() { 3 } else { 0 });
+        let ram_limit = limits.map_or(package.ram.len(), |limit| limit.ram_bytes);
+        let ram_percent = ram_used as f64 / ram_limit as f64 * 100.0;
         println!(
             "{}{} {} ({}):",
             info_paint("├── ", "90", color),
-            info_paint(address_range(0, ram_used as i32), "1;34", color,),
+            info_paint(
+                address_range(0, ram_used as i32),
+                if limits.is_some() && ram_used > ram_limit {
+                    "1;31"
+                } else {
+                    "1;34"
+                },
+                color,
+            ),
             info_paint("RAM", "33", color),
-            info_paint(format!("{ram_percent:.2}%"), "39", color),
+            info_paint(
+                format!("{ram_percent:.2}%"),
+                if limits.is_some() && ram_used > ram_limit {
+                    "1;31"
+                } else {
+                    "39"
+                },
+                color,
+            ),
         );
         if label_dump.includes(LabelGroup::Ram) || label_dump.events {
             print_memory_group_labels(
@@ -1821,6 +2011,14 @@ fn read_record_path(package: &Package, cursor: &mut usize) -> Option<Vec<String>
 
 fn print_info_field(key: &str, value: &str, color: bool) {
     println!("{} {}", info_paint(key, "36;1", color), value);
+}
+
+fn print_limited_info_field(key: &str, value: &str, color: bool, exceeded: bool) {
+    println!(
+        "{} {}",
+        info_paint(key, "36;1", color),
+        info_paint(value, if exceeded { "1;31" } else { "39" }, color),
+    );
 }
 
 fn print_info_tree_field(indent: &str, branch: &str, key: &str, value: &str, color: bool) {

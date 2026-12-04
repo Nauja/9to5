@@ -4,6 +4,7 @@ use std::fs;
 use std::path::Path;
 
 use anyhow::{Context, Result};
+use nineto5_lang::Package;
 
 use crate::{
     compile_packer_with_setup, compile_path_with_source_options, loader, Compiler, SyscallMapping,
@@ -42,6 +43,7 @@ pub fn pack_path_with_source_options(
 ) -> Result<Vec<u8>> {
     let calendar =
         compile_path_with_source_options(input_path, home, include_source_map, include_source)?;
+    ensure_selected_profile_fits(&calendar)?;
     calendar.to_bytes().context("serializing Package")
 }
 
@@ -210,13 +212,15 @@ pub fn write_pack_with_source_options_and_png_month_limit_and_setup(
             } else {
                 let loader = loader::from_path_with_home(input_path, home)
                     .with_context(|| format!("opening {}", input_path.display()))?;
-                compile_packer_with_setup(
+                let calendar = compile_packer_with_setup(
                     loader,
                     include_source_map,
                     include_source,
                     syscalls.clone(),
                     setup,
-                )?
+                )?;
+                ensure_selected_profile_fits(&calendar)?;
+                calendar
             };
             let png_bytes = calendar_to_png_with_month_limit(&calendar, png_single_month)
                 .with_context(|| format!("rendering calendar for {}", input_path.display()))?;
@@ -243,9 +247,43 @@ pub fn write_pack_with_source_options_and_png_month_limit_and_setup(
             .with_context(|| format!("opening {}", input_path.display()))?;
         let calendar =
             compile_packer_with_setup(loader, include_source_map, include_source, syscalls, setup)?;
+        ensure_selected_profile_fits(&calendar)?;
         let bytes = calendar.to_bytes().context("serializing Package")?;
         write_bytes(output_path, &bytes)
     }
+}
+
+#[cfg(feature = "packer")]
+fn ensure_selected_profile_fits(package: &Package) -> Result<()> {
+    if package.calendar_type != nineto5_lang::CalendarType::Vec {
+        return Ok(());
+    }
+    let requested = package
+        .source_map
+        .schedules
+        .get(package.source_map.entry as usize)
+        .and_then(|schedule| schedule.header.calendar_type);
+    if requested == Some(nineto5_lang::CalendarType::Vec) {
+        return Ok(());
+    }
+    let target = requested.unwrap_or(nineto5_lang::CalendarType::Calendar32k);
+    crate::cli::print_calendar_metadata_with_limits(
+        package,
+        crate::cli::CalendarLimits::for_type(target),
+    );
+    println!();
+    let reason = if requested.is_some() {
+        format!(
+            "selected calendar type {} cannot fit this image",
+            target.name()
+        )
+    } else {
+        format!(
+            "no fixed calendar profile can fit this image (largest profile checked: {})",
+            target.name()
+        )
+    };
+    anyhow::bail!("{reason}; memory usage is shown above")
 }
 
 #[cfg(feature = "packer")]

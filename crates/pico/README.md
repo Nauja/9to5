@@ -32,8 +32,8 @@ To embed a calendar instead, set `NINETO5_PICO_EMBEDDED_CALENDAR` to either a
 `.9t5` source schedule or a `.9t5c` package, then enable `embedded-calendar`.
 Source schedules are compiled by SCK during the host build. The calendar type
 in the source header or package determines the runtime storage size. Select
-`64`, `128`, `256`, `512`, `1k`, `2k`, `ram128`, `ram256`, `ram512`, `ram1k`, `ram2k`, `4k`,
-`8k`, `16k`, `32k`, `ram4k`, `ram8k`, `ram16k`, or `vec` in the schedule header. The Pico
+`128`, `256`, `512`, `1k`, `2k`, `ram128`, `ram256`, `ram512`, `ram1k`, `ram2k`, `4k`,
+`8k`, `16k`, `32k`, `ram4k`, `ram8k`, `ram16k`, `ram32k`, or `vec` in the schedule header. The Pico
 firmware requires a fixed profile, so `vec` is not supported. Base profiles allocate 80% of total storage to ROM and 20% to RAM. `ram` profiles split memory evenly. Every fixed profile supports at least
 one custom type and two labels:
 

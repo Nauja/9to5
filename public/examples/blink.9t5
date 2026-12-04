@@ -1,6 +1,5 @@
 name: Blink
 blurb: Blink the Raspberry Pi Pico LED with GPIO
-memory: "128"
 ---
 record Data:
   u7 led

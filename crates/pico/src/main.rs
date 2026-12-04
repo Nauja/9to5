@@ -62,28 +62,14 @@ use nineto5_lang::CalendarRam1k as PicoCalendar;
 use nineto5_lang::CalendarRam256 as PicoCalendar;
 #[cfg(pico_calendar_ram1k)]
 use nineto5_lang::CalendarRam2k as PicoCalendar;
+#[cfg(pico_calendar_ram16k)]
+use nineto5_lang::CalendarRam32k as PicoCalendar;
 #[cfg(pico_calendar_ram2k)]
 use nineto5_lang::CalendarRam4k as PicoCalendar;
 #[cfg(pico_calendar_ram256)]
 use nineto5_lang::CalendarRam512 as PicoCalendar;
 #[cfg(pico_calendar_ram4k)]
 use nineto5_lang::CalendarRam8k as PicoCalendar;
-#[cfg(pico_calendar_rom128)]
-use nineto5_lang::CalendarRom128 as PicoCalendar;
-#[cfg(pico_calendar_rom16k)]
-use nineto5_lang::CalendarRom16k as PicoCalendar;
-#[cfg(pico_calendar_rom1k)]
-use nineto5_lang::CalendarRom1k as PicoCalendar;
-#[cfg(pico_calendar_rom256)]
-use nineto5_lang::CalendarRom256 as PicoCalendar;
-#[cfg(pico_calendar_rom2k)]
-use nineto5_lang::CalendarRom2k as PicoCalendar;
-#[cfg(pico_calendar_rom4k)]
-use nineto5_lang::CalendarRom4k as PicoCalendar;
-#[cfg(pico_calendar_rom512)]
-use nineto5_lang::CalendarRom512 as PicoCalendar;
-#[cfg(pico_calendar_rom8k)]
-use nineto5_lang::CalendarRom8k as PicoCalendar;
 
 const XOSC_CRYSTAL_HZ: u32 = 12_000_000;
 const HEAP_SIZE: usize = 128 * 1024;

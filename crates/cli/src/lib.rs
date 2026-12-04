@@ -58,7 +58,11 @@ pub fn source_day_for_slot(source_map: &SourceMap, slot: (U14, u8)) -> i64 {
     source_map
         .source_for_slot(slot.0, slot.1)
         .map(|source| i64::from(source.source_day))
-        .or_else(|| source_map.source_day_for_calendar_day(i32::from(slot.0)).map(i64::from))
+        .or_else(|| {
+            source_map
+                .source_day_for_calendar_day(i32::from(slot.0))
+                .map(i64::from)
+        })
         .unwrap_or(i64::from(slot.0))
 }
 
