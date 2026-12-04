@@ -20,8 +20,9 @@ pub trait TimeService {
     }
 }
 
-/// Standard host time service. On `std` non-wasm targets it provides wall
-/// clock, monotonic time, and sleeping; on other targets it reports no clock.
+/// Standard host time service. With `std` enabled it provides wall clock,
+/// monotonic time, and sleeping. Hosts that need platform-specific behavior
+/// should supply their own [`TimeService`] implementation.
 #[derive(Debug, Default, Clone, Copy)]
 pub struct StdTimeService;
 
@@ -34,21 +35,21 @@ impl TimeService for StdTimeService {
     }
 
     fn utc_seconds_since_midnight(&self) -> Option<u32> {
-        #[cfg(all(feature = "std", not(target_arch = "wasm32")))]
+        #[cfg(feature = "std")]
         {
             std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
                 .ok()
                 .map(|duration| (duration.as_secs() % 86_400) as u32)
         }
-        #[cfg(any(not(feature = "std"), target_arch = "wasm32"))]
+        #[cfg(not(feature = "std"))]
         {
             None
         }
     }
 
     fn monotonic_millis(&self) -> Option<u64> {
-        #[cfg(all(feature = "std", not(target_arch = "wasm32")))]
+        #[cfg(feature = "std")]
         {
             static ORIGIN: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
             Some(
@@ -58,7 +59,7 @@ impl TimeService for StdTimeService {
                     .as_millis() as u64,
             )
         }
-        #[cfg(any(not(feature = "std"), target_arch = "wasm32"))]
+        #[cfg(not(feature = "std"))]
         {
             None
         }

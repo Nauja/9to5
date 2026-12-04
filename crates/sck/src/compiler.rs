@@ -1,5 +1,6 @@
 //! Compile session: sparse schedule drafts, an instruction buffer, and label-index cursors.
 
+use crate::bytecode_slot::BytecodeSlot;
 use crate::loader::{MemPacker, Packer};
 use crate::SlotAddress;
 use crate::TypeExpr;
@@ -7,8 +8,8 @@ use nineto5_ast::SourceSchedule;
 use nineto5_core::{CalendarDay, U14, U14_MAX, U7};
 use nineto5_lang::bytecode::{encode_branch_expression, BranchExpression};
 use nineto5_lang::{
-    BytecodeSlot, CalendarMetadata, CalendarType, CalendarValueType, InstructionRef, Label,
-    Package, RecordField as CalendarRecordField, RecordPathItem, RecordPathStep,
+    CalendarMetadata, CalendarType, CalendarValueType, InstructionRef, Label, Package,
+    RecordField as CalendarRecordField, RecordPathItem, RecordPathStep,
     RecordType as CalendarRecordType, Schedule, SourceMap, SourceMapInstruction, SourceMapLabel,
     BITS_PER_DAY,
 };
@@ -1214,7 +1215,7 @@ impl Compiler {
         schedule: u32,
         day: i32,
         hour: usize,
-        slot: nineto5_lang::BytecodeSlot<crate::lower::PendingRecordPathItem>,
+        slot: BytecodeSlot<crate::lower::PendingRecordPathItem>,
         source: Option<SourceMapInstruction>,
         source_day: u32,
     ) {

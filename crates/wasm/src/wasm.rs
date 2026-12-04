@@ -7,11 +7,10 @@
 //! Schedules are supplied in-memory via [`MemPacker`]. PNG calendar
 //! embed/extract is provided by the Rust PNG codec; rendering stays native.
 
-use nineto5_core::U14;
 use nineto5_lang::{
     Calendar, IoReadError, IoService, Machine, MachineError, MachineOptions, MachineStatus, Memory,
-    NullGpioService, RecordType, SyscallFlow, SyscallHandler, SyscallHandlerBuilder, TimeService,
-    U14,
+    NullGpioService, RecordType, Syscall, SyscallFlow, SyscallHandler, SyscallHandlerBuilder,
+    TimeService, U14,
 };
 use nineto5_sck::{compile_packer, MemPacker, Package};
 use serde::de::DeserializeOwned;
@@ -153,6 +152,11 @@ extern "C" {
 struct BrowserTimeService;
 
 impl TimeService for BrowserTimeService {
+    fn sleep_ms(&self, _millis: U14) {
+        // Browser execution remains synchronous; the null behavior is the
+        // compatible choice for `sleep` in this host.
+    }
+
     fn monotonic_millis(&self) -> Option<u64> {
         let millis = performance_now();
         if millis.is_finite() && millis >= 0.0 {
@@ -321,6 +325,18 @@ impl WasmMachine {
         self.machine
             .complete_pending_syscall(id, result)
             .map_err(|error| err_js(error.message()))
+    }
+
+    #[wasm_bindgen(js_name = pendingSleepMillis)]
+    pub fn pending_sleep_millis(&self) -> Result<Option<u32>, JsValue> {
+        match self.machine.status {
+            MachineStatus::DispatchRequired(id) if id == Syscall::Sleep.id() => self
+                .machine
+                .peek_stack_integer_width(14)
+                .map(Some)
+                .map_err(|error| err_js(error.message())),
+            _ => Ok(None),
+        }
     }
 
     #[wasm_bindgen(js_name = completeTaskRootReturn)]

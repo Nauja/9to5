@@ -1,9 +1,9 @@
 use crate::bytecode::{
     branch_expression_operand_words, decode_branch_expression, decode_record_path_step,
     BranchArgKind, BranchCondition, BranchExpression, ImmediateArgKind, LabelBase, MergeMode,
-    RecordPathItem, RecordPathStep,
+    RecordPathStep,
 };
-use crate::bytecode::{Bytecode, BytecodeSlot, ExtendedArgKind};
+use crate::bytecode::{Bytecode, ExtendedArgKind};
 use crate::memory::MemoryError;
 use crate::syscall::{GpioService, IoService, SyscallHandler};
 use crate::ImmediateValue;
@@ -13,7 +13,7 @@ use alloc::vec;
 use alloc::vec::Vec;
 use nineto5_core::mask_for_width;
 use nineto5_core::{
-    cells_for_width, pack_u32_7, unpack_u32_7, CalendarDay, DataPointer, U14, U14_MAX, U7,
+    cells_for_width, pack_u32_7, unpack_u32_7, CalendarDay, DataPointer, F14, I14, U14, U14_MAX, U7,
 };
 
 /// A resolved label or record path, always pointing at a whole day.
@@ -24,6 +24,44 @@ struct Resolved {
     reference: bool,
     resolved_value: Option<u32>,
     payload_starts_high: bool,
+}
+
+/// Compact instruction decoded by the runtime. Compiler path collections live
+/// in SCK; runtime reads paths from ROM.
+#[derive(Debug, Clone, Copy)]
+struct RuntimeInstruction {
+    bytecode: Bytecode,
+    operand: Option<U14>,
+}
+
+impl RuntimeInstruction {
+    fn label_base(self) -> Option<LabelBase> {
+        (self.bytecode.immediate_kind() == Some(ImmediateArgKind::Label)
+            || self.bytecode.extended_kind() == Some(ExtendedArgKind::RecordField))
+        .then(|| self.operand.map(LabelBase::from_fields))?
+    }
+
+    fn immediate_value(self) -> Option<ImmediateValue> {
+        use Bytecode::*;
+        let small = match self.bytecode {
+            BookChar(v) | BookNotChar(v) | BookFlipChar(v) | FreeChar(v) | MergeChar(v)
+            | MergeOnlyOrChar(v) | MergeOnlyAndChar(v) | OverbookChar(v) | UnderbookChar(v)
+            | RecurChar(v) | AllotChar(v) | ShiftChar(v) | ShiftRollChar(v) | CompareChar(v)
+            | ShelveChar(v) => Some(v),
+            _ => None,
+        };
+        if let Some(value) = small {
+            return Some(ImmediateValue::Char(value));
+        }
+        let raw = self.operand?;
+        match self.bytecode.immediate_kind()? {
+            ImmediateArgKind::U14 => Some(ImmediateValue::U14(raw)),
+            ImmediateArgKind::Type => Some(ImmediateValue::Type(raw)),
+            ImmediateArgKind::I14 => Some(ImmediateValue::I14(I14::from_bits(raw))),
+            ImmediateArgKind::F14 => Some(ImmediateValue::F14(F14::from_bits(raw))),
+            ImmediateArgKind::Label => None,
+        }
+    }
 }
 
 fn truncate_u32(value: u32, width: u8) -> u32 {
@@ -342,10 +380,22 @@ impl<M: Memory> Machine<M> {
 
     /// Syscall at the current instruction when it has a statically encoded ID.
     pub fn next_static_syscall(&self) -> Option<U14> {
-        let (slot, _) = decode_instruction(&self.memory, self.instruction_pointer)?;
-        match slot.bytecode {
+        let mut cursor = usize::from(self.instruction_pointer);
+        let opcode_id = read_program_word(&self.memory, &mut cursor)?;
+        let opcode_argument = if Bytecode::opcode_has_argument(opcode_id) {
+            Some(read_program_word(&self.memory, &mut cursor)?)
+        } else {
+            None
+        };
+        let bytecode = Bytecode::from_opcode_words(opcode_id, opcode_argument)?;
+        let operand = if bytecode.has_operand() {
+            Some(read_program_word(&self.memory, &mut cursor)?)
+        } else {
+            None
+        };
+        match bytecode {
             Bytecode::DispatchSyscall(id) => Some(U14::from(id)),
-            Bytecode::DispatchImmediate(ImmediateArgKind::U14) => slot.operand,
+            Bytecode::DispatchImmediate(ImmediateArgKind::U14) => operand,
             _ => None,
         }
     }
@@ -441,6 +491,11 @@ impl<M: Memory> Machine<M> {
         self.instruction_pointer = pc;
         self.next_instruction_pointer = pc;
     }
+    fn set_next_instruction_pointer(&mut self, cursor: usize) -> Result<(), MachineError> {
+        self.next_instruction_pointer =
+            U14::try_from(cursor).map_err(|_| MachineError::InstructionAddressOverflow)?;
+        Ok(())
+    }
     fn halt(&mut self) {
         self.status = MachineStatus::Halted;
     }
@@ -449,9 +504,6 @@ impl<M: Memory> Machine<M> {
     }
     fn is_running(&self) -> bool {
         self.status == MachineStatus::Running
-    }
-    fn fetch_instruction(&self) -> Option<(BytecodeSlot, U14)> {
-        decode_instruction(&self.memory, self.instruction_pointer)
     }
     fn data_type_index(&self) -> U14 {
         self.data_pointer_kind.unwrap_or_else(|| {
@@ -1244,9 +1296,9 @@ impl<M: Memory> Machine<M> {
     fn record_path_target(
         &self,
         base: LabelBase,
-        path: &[RecordPathItem],
-        final_type: U14,
+        cursor: &mut usize,
     ) -> Result<Resolved, MachineError> {
+        const MAX_RECORD_PATH_ITEMS: usize = 256;
         let index = base.index();
         let label = self
             .memory
@@ -1259,71 +1311,91 @@ impl<M: Memory> Machine<M> {
             .ok_or(MachineError::RecordPathAddressOverflow)?;
         let mut referenced = false;
         let mut resolved_value = None;
-        for item in path {
-            match item.step {
-                RecordPathStep::Offset => {
-                    let offset = item.operand.ok_or_else(|| MachineError::Runtime)?;
-                    address = address
-                        .checked_add(i32::from(offset))
-                        .ok_or_else(|| MachineError::RecordPathAddressOverflow)?;
-                }
-                RecordPathStep::IndexLabel => {
-                    let label_index = item.operand.ok_or_else(|| MachineError::Runtime)?;
-                    let stride = item.scale.ok_or_else(|| MachineError::Runtime)?;
-                    let limit = item.limit.ok_or_else(|| MachineError::Runtime)?;
-                    let target = self
-                        .memory
-                        .get_label(label_index)
-                        .map_err(|_| MachineError::UnknownArrayIndexLabel)?;
-                    let index_kind =
-                        CalendarValueType::from_table(U14::from(target.kind), &mut |i| {
-                            self.memory.get_type(i).ok()
-                        })
-                        .ok_or_else(|| MachineError::Runtime)?;
-                    if !matches!(
-                        index_kind,
-                        CalendarValueType::U7
-                            | CalendarValueType::I7
-                            | CalendarValueType::U14
-                            | CalendarValueType::I14
-                    ) {
-                        return Err(MachineError::Runtime);
+        let final_type = 'path: {
+            for _ in 0..MAX_RECORD_PATH_ITEMS {
+                let word = read_program_word(&self.memory, cursor).ok_or(MachineError::Runtime)?;
+                let step = decode_record_path_step(word).ok_or(MachineError::Runtime)?;
+                match step {
+                    RecordPathStep::Offset => {
+                        let offset =
+                            read_program_word(&self.memory, cursor).ok_or(MachineError::Runtime)?;
+                        address = address
+                            .checked_add(i32::from(offset))
+                            .ok_or(MachineError::RecordPathAddressOverflow)?;
                     }
-                    let width = index_kind.width_bits().unwrap_or(14);
-                    // Value labels point to the type-index prefix. Array
-                    // indexing must read the index payload after that prefix.
-                    let index_payload = target.day.checked_add(1).ok_or(MachineError::Runtime)?;
-                    let raw = self.read_kind_u32_at(i32::from(index_payload), index_kind, false)?;
-                    let value = if index_kind.is_signed() {
-                        signed_by_width(raw, width)
-                    } else {
-                        raw as i32
-                    };
-                    if value < 0 || value >= i32::from(limit) {
-                        return Err(MachineError::Runtime);
+                    RecordPathStep::IndexLabel => {
+                        let label_index =
+                            read_program_word(&self.memory, cursor).ok_or(MachineError::Runtime)?;
+                        let stride =
+                            read_program_word(&self.memory, cursor).ok_or(MachineError::Runtime)?;
+                        let limit =
+                            read_program_word(&self.memory, cursor).ok_or(MachineError::Runtime)?;
+                        let target = self
+                            .memory
+                            .get_label(label_index)
+                            .map_err(|_| MachineError::UnknownArrayIndexLabel)?;
+                        let index_kind =
+                            CalendarValueType::from_table(U14::from(target.kind), &mut |i| {
+                                self.memory.get_type(i).ok()
+                            })
+                            .ok_or(MachineError::Runtime)?;
+                        if !matches!(
+                            index_kind,
+                            CalendarValueType::U7
+                                | CalendarValueType::I7
+                                | CalendarValueType::U14
+                                | CalendarValueType::I14
+                        ) {
+                            return Err(MachineError::Runtime);
+                        }
+                        let width = index_kind.width_bits().unwrap_or(14);
+                        // Value labels point to the type-index prefix. Array
+                        // indexing reads the index payload after that prefix.
+                        let index_payload =
+                            target.day.checked_add(1).ok_or(MachineError::Runtime)?;
+                        let raw =
+                            self.read_kind_u32_at(i32::from(index_payload), index_kind, false)?;
+                        let value = if index_kind.is_signed() {
+                            signed_by_width(raw, width)
+                        } else {
+                            raw as i32
+                        };
+                        if value < 0 || value >= i32::from(limit) {
+                            return Err(MachineError::Runtime);
+                        }
+                        let displacement = value
+                            .checked_mul(i32::from(stride))
+                            .ok_or(MachineError::RecordPathArrayOffsetOverflow)?;
+                        address = address
+                            .checked_add(displacement)
+                            .ok_or(MachineError::RecordPathAddressOverflow)?;
                     }
-                    let displacement = value
-                        .checked_mul(i32::from(stride))
-                        .ok_or_else(|| MachineError::RecordPathArrayOffsetOverflow)?;
-                    address = address
-                        .checked_add(displacement)
-                        .ok_or_else(|| MachineError::RecordPathAddressOverflow)?;
+                    RecordPathStep::Dereference => {
+                        address = self.read_kind_u32_at(
+                            address,
+                            CalendarValueType::U14,
+                            address == i32::from(label.day),
+                        )? as i32;
+                    }
+                    RecordPathStep::Reference => referenced = true,
+                    RecordPathStep::Length => {
+                        let length =
+                            read_program_word(&self.memory, cursor).ok_or(MachineError::Runtime)?;
+                        resolved_value = Some(u32::from(length));
+                        break 'path CalendarValueType::index_of_type_with(
+                            CalendarValueType::U14,
+                            &mut |index| self.memory.get_type(index).ok(),
+                        )
+                        .ok_or(MachineError::Runtime)?;
+                    }
+                    RecordPathStep::Stop => {
+                        break 'path read_program_word(&self.memory, cursor)
+                            .ok_or(MachineError::Runtime)?;
+                    }
                 }
-                RecordPathStep::Dereference => {
-                    address = self.read_kind_u32_at(
-                        address,
-                        CalendarValueType::U14,
-                        address == i32::from(label.day),
-                    )? as i32;
-                }
-                RecordPathStep::Reference => referenced = true,
-                RecordPathStep::Length => {
-                    let length = item.operand.ok_or_else(|| MachineError::Runtime)?;
-                    resolved_value = Some(u32::from(length));
-                }
-                RecordPathStep::Stop => break,
             }
-        }
+            return Err(MachineError::Runtime);
+        };
         let address =
             U14::try_from(address).map_err(|_| MachineError::RecordPathAddressOutsideMemory)?;
         let kind = CalendarValueType::from_table(final_type, &mut |index| {
@@ -1412,105 +1484,6 @@ fn read_branch_expression<M: Memory>(memory: &M, cursor: &mut usize) -> Option<B
         words[index] = read_program_word(memory, cursor)?;
     }
     decode_branch_expression(&words[..operand_words + 1]).map(|(expression, _)| expression)
-}
-
-fn read_record_path<M: Memory>(
-    memory: &M,
-    cursor: &mut usize,
-) -> Option<(smallvec::SmallVec<[RecordPathItem; 4]>, U14)> {
-    // A valid source path is normally only a few steps long. Bound malformed
-    // bytecode that contains no Stop marker so it cannot consume the whole
-    // heap while scanning zero-filled words that decode as Offset opcodes.
-    const MAX_RECORD_PATH_ITEMS: usize = 256;
-    let mut path = smallvec::SmallVec::new();
-    loop {
-        let step = decode_record_path_step(read_program_word(memory, cursor)?)?;
-        if matches!(step, RecordPathStep::Stop) {
-            return Some((path, read_program_word(memory, cursor)?));
-        }
-        let (operand, scale, limit) = match step {
-            RecordPathStep::Offset | RecordPathStep::Length => {
-                (Some(read_program_word(memory, cursor)?), None, None)
-            }
-            RecordPathStep::IndexLabel => (
-                Some(read_program_word(memory, cursor)?),
-                Some(read_program_word(memory, cursor)?),
-                Some(read_program_word(memory, cursor)?),
-            ),
-            RecordPathStep::Reference => (None, None, None),
-            _ => (None, None, None),
-        };
-        if path.len() >= MAX_RECORD_PATH_ITEMS {
-            return None;
-        }
-        // A malformed or truncated path must fail decoding instead of growing
-        // this Vec until the embedded host runs out of heap.
-        path.try_reserve(1).ok()?;
-        path.push(RecordPathItem {
-            step,
-            operand,
-            scale,
-            limit,
-        });
-        if matches!(step, RecordPathStep::Length) {
-            let type_index =
-                CalendarValueType::index_of_type_with(CalendarValueType::U14, &mut |index| {
-                    memory.get_type(index).ok()
-                })?;
-            return Some((path, type_index));
-        }
-    }
-}
-
-fn decode_instruction<M: Memory>(memory: &M, pc: U14) -> Option<(BytecodeSlot, U14)> {
-    let start = usize::from(pc);
-    let mut cursor = start;
-    let opcode_id = read_program_word(memory, &mut cursor)?;
-    let opcode_argument = if Bytecode::opcode_has_argument(opcode_id) {
-        Some(read_program_word(memory, &mut cursor)?)
-    } else {
-        None
-    };
-    let compact = Bytecode::from_opcode_words(opcode_id, opcode_argument)?;
-    let payload = if compact.has_operand() {
-        Some(read_program_word(memory, &mut cursor)?)
-    } else {
-        None
-    };
-    let (extra_args, extra_args_type) =
-        if compact.extended_kind() == Some(ExtendedArgKind::RecordField) {
-            read_record_path(memory, &mut cursor)?
-        } else {
-            (smallvec::SmallVec::new(), 0)
-        };
-    let branch_expression = if compact.has_branch_expression() {
-        Some(read_branch_expression(memory, &mut cursor)?)
-    } else {
-        None
-    };
-    let (branch_record_path, branch_record_path_type) = if branch_expression
-        .as_ref()
-        .is_some_and(BranchExpression::has_record_field)
-    {
-        read_record_path(memory, &mut cursor)?
-    } else {
-        (smallvec::SmallVec::new(), 0)
-    };
-    if compact.extended_kind() != Some(ExtendedArgKind::RecordField) && !extra_args.is_empty() {
-        return None;
-    }
-    let words = U14::try_from(cursor.checked_sub(start)?).ok()?;
-    let mut slot = BytecodeSlot::new(compact).with_extra_args(extra_args);
-    slot.extra_args_type =
-        (compact.extended_kind() == Some(ExtendedArgKind::RecordField)).then_some(extra_args_type);
-    slot.operand = payload;
-    slot.branch_expression = branch_expression;
-    slot.branch_record_path = branch_record_path;
-    slot.branch_record_path_type = branch_expression
-        .as_ref()
-        .is_some_and(BranchExpression::has_record_field)
-        .then_some(branch_record_path_type);
-    Some((slot, words))
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1678,6 +1651,47 @@ impl<M: Memory> Machine<M> {
             .read_serialized_value(self.stack_pointer)
             .map_err(|_| MachineError::Runtime)?;
         Ok((type_index, bytes))
+    }
+
+    /// Read the top stack value as an integer without consuming it.
+    ///
+    /// This is used by hosts that need to perform an asynchronous syscall
+    /// before asking the machine to consume its arguments and complete it.
+    pub fn peek_stack_integer_width(&self, width: u8) -> Result<u32, MachineError> {
+        if self.stack_is_empty() {
+            return Err(MachineError::Runtime);
+        }
+        let source = self.stack_pointer;
+        let type_index = U14::from(
+            self.memory
+                .read_ram_byte(source)
+                .map_err(|_| MachineError::Runtime)?,
+        );
+        let kind = self
+            .calendar_type(type_index)
+            .ok_or_else(|| MachineError::Runtime)?;
+        let span = self.type_span(type_index)?;
+        let Some(source_width) = kind.width_bits() else {
+            return Err(MachineError::Runtime);
+        };
+        let count = width_byte_count(source_width);
+        if kind.is_composite() || span != count || count > 4 {
+            return Err(MachineError::Runtime);
+        }
+        let mut bytes = [0; 4];
+        self.memory
+            .read_ram_bytes(
+                source.checked_add(1).ok_or(MachineError::Runtime)?,
+                &mut bytes[..count],
+            )
+            .map_err(|_| MachineError::Runtime)?;
+        let value = unpack_u32_7(&bytes[..count]) & mask_for_width(source_width);
+        let target = match width {
+            7 => CalendarValueType::U7,
+            14 => CalendarValueType::U14,
+            _ => return Err(MachineError::Runtime),
+        };
+        kind.cast_to(target, value).ok_or(MachineError::Runtime)
     }
 
     pub(crate) fn stack_value_address(&self) -> U14 {
@@ -1866,8 +1880,7 @@ impl<M: Memory> Machine<M> {
     fn branch_expression_taken(
         &mut self,
         expression: BranchExpression,
-        branch_record_path: &[RecordPathItem],
-        branch_path_type: Option<U14>,
+        branch_record_target: Option<Resolved>,
     ) -> Result<bool, MachineError> {
         let (relation, immediate, label, record_field) = match expression {
             BranchExpression::Equal(value) => {
@@ -1938,12 +1951,7 @@ impl<M: Memory> Machine<M> {
         } else {
             let base = label.expect("label expression has a label operand");
             let target = if record_field {
-                self.record_path_target(
-                    base,
-                    branch_record_path,
-                    // The decoded branch path stores its final type separately.
-                    branch_path_type.expect("record branch path type"),
-                )?
+                branch_record_target.ok_or(MachineError::Runtime)?
             } else {
                 self.resolve_target(base)?
             };
@@ -2070,25 +2078,30 @@ impl<M: Memory> Machine<M> {
         self.shift_events_hours(count, roll)
     }
 
-    fn execute_record_field(&mut self, slot: &BytecodeSlot, here: U14) -> Result<(), MachineError> {
+    fn execute_record_field(
+        &mut self,
+        slot: RuntimeInstruction,
+        here: U14,
+        cursor: &mut usize,
+    ) -> Result<(), MachineError> {
         let opcode = slot.bytecode;
         let base = slot.label_base().expect("record opcode has base operand");
-        let source = self.record_path_target(
-            base,
-            &slot.extra_args,
-            slot.extra_args_type.expect("record path type"),
-        )?;
+        let source = self.record_path_target(base, cursor)?;
         let day = i32::from(source.day);
 
         if opcode.has_branch_expression() {
-            let expression = slot
-                .branch_expression
-                .ok_or_else(|| MachineError::Runtime)?;
-            if !self.branch_expression_taken(
-                expression,
-                &slot.branch_record_path,
-                slot.branch_record_path_type,
-            )? {
+            let expression =
+                read_branch_expression(&self.memory, cursor).ok_or(MachineError::Runtime)?;
+            let branch_record_target = if expression.has_record_field() {
+                let base = expression
+                    .record_field_base()
+                    .ok_or(MachineError::Runtime)?;
+                Some(self.record_path_target(base, cursor)?)
+            } else {
+                None
+            };
+            self.set_next_instruction_pointer(*cursor)?;
+            if !self.branch_expression_taken(expression, branch_record_target)? {
                 self.commit();
                 return Ok(());
             }
@@ -2099,6 +2112,7 @@ impl<M: Memory> Machine<M> {
             self.run_control_transfer_target(source, BranchCond::Always, consult, here)?;
             return Ok(());
         }
+        self.set_next_instruction_pointer(*cursor)?;
         if let Some((condition, consult)) = opcode.branch_info() {
             let branch = if condition == BranchCondition::Always {
                 BranchCond::Always
@@ -2264,22 +2278,33 @@ impl<M: Memory> Machine<M> {
         Ok(())
     }
 
-    fn execute_inner(&mut self, slot: BytecodeSlot, here: U14) -> Result<(), MachineError> {
+    fn execute_inner(
+        &mut self,
+        slot: RuntimeInstruction,
+        here: U14,
+        cursor: &mut usize,
+    ) -> Result<(), MachineError> {
         use Bytecode as B;
         let mut opcode = slot.bytecode;
         let kind = opcode.extended_kind();
         let operand = slot.operand;
         if kind == Some(ExtendedArgKind::RecordField) {
-            return self.execute_record_field(&slot, here);
+            return self.execute_record_field(slot, here, cursor);
         }
 
         if opcode.has_branch_expression() {
-            let expression = slot.branch_expression.ok_or(MachineError::Runtime)?;
-            if !self.branch_expression_taken(
-                expression,
-                &slot.branch_record_path,
-                slot.branch_record_path_type,
-            )? {
+            let expression =
+                read_branch_expression(&self.memory, cursor).ok_or(MachineError::Runtime)?;
+            let branch_record_target = if expression.has_record_field() {
+                let base = expression
+                    .record_field_base()
+                    .ok_or(MachineError::Runtime)?;
+                Some(self.record_path_target(base, cursor)?)
+            } else {
+                None
+            };
+            self.set_next_instruction_pointer(*cursor)?;
+            if !self.branch_expression_taken(expression, branch_record_target)? {
                 self.commit();
                 return Ok(());
             }
@@ -2597,29 +2622,48 @@ impl<M: Memory> Machine<M> {
         let _ = operand;
         Ok(())
     }
-
-    fn execute_instruction(&mut self, slot: BytecodeSlot, pc: U14) -> Result<(), MachineError> {
-        self.execute_inner(slot, pc)
-    }
 }
 
-/// Execute one fetched instruction through the abstract machine interface.
+/// Read and execute one instruction directly from the program at the current PC.
 fn step_machine<M: Memory>(machine: &mut Machine<M>) {
     if !machine.is_running() {
         return;
     }
     let pc = machine.instruction_pointer;
-    let Some((slot, words)) = machine.fetch_instruction() else {
+    let mut cursor = usize::from(pc);
+    let Some(opcode_id) = read_program_word(&machine.memory, &mut cursor) else {
         machine.status = MachineStatus::Error(MachineError::InstructionMemoryEnded);
         return;
     };
-    machine.steps = machine.steps.saturating_add(1);
-    let Some(next_pc) = pc.checked_add(words) else {
-        machine.status = MachineStatus::Error(MachineError::InstructionAddressOverflow);
+    let opcode_argument = if Bytecode::opcode_has_argument(opcode_id) {
+        let Some(argument) = read_program_word(&machine.memory, &mut cursor) else {
+            machine.status = MachineStatus::Error(MachineError::InstructionMemoryEnded);
+            return;
+        };
+        Some(argument)
+    } else {
+        None
+    };
+    let Some(bytecode) = Bytecode::from_opcode_words(opcode_id, opcode_argument) else {
+        machine.status = MachineStatus::Error(MachineError::InstructionMemoryEnded);
         return;
     };
-    machine.next_instruction_pointer = next_pc;
-    if let Err(error) = machine.execute_instruction(slot, pc) {
+    let operand = if bytecode.has_operand() {
+        let Some(operand) = read_program_word(&machine.memory, &mut cursor) else {
+            machine.status = MachineStatus::Error(MachineError::InstructionMemoryEnded);
+            return;
+        };
+        Some(operand)
+    } else {
+        None
+    };
+    let slot = RuntimeInstruction { bytecode, operand };
+    machine.steps = machine.steps.saturating_add(1);
+    if let Err(error) = machine.set_next_instruction_pointer(cursor) {
+        machine.status = MachineStatus::Error(error);
+        return;
+    }
+    if let Err(error) = machine.execute_inner(slot, pc, &mut cursor) {
         machine.fail_at(pc, error);
     }
 }

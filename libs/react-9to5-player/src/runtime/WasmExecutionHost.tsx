@@ -169,7 +169,18 @@ export function WasmExecutionHost({
         setMachineGeneration((generation) => generation + 1);
         publish(created.snapshot(), calendar);
         for (const message of pendingOutbox.current.splice(0)) {
-          if (message.type === 'step') created.stepOnce();
+          if (message.type === 'step') {
+            created.stepOnce();
+            void (async () => {
+              if (created!.snapshot().status === 'dispatch-required') {
+                await created!.dispatchPendingSyscall();
+              }
+              if (created!.snapshot().status === 'task-root-return-required') {
+                created!.completeTaskRootReturn();
+              }
+              if (!cancelled) publish(created!.snapshot(), calendar);
+            })();
+          }
           if (message.type === 'submit-brief-input') created.pushInput(message.text);
         }
       } catch (error) {
@@ -191,6 +202,7 @@ export function WasmExecutionHost({
   // Drain step and input commands after the machine is ready.
   useEffect(() => {
     const box = state.workerOutbox;
+    const abortController = new AbortController();
     for (let i = outboxSeen.current; i < box.length; i++) {
       const message = box[i];
       if (!('runId' in message) || message.runId !== state.runId) continue;
@@ -200,14 +212,20 @@ export function WasmExecutionHost({
       } else if (message.type === 'step') {
         vm.stepOnce();
         const status = vm.snapshot().status;
-        if (status === 'dispatch-required') vm.dispatchPendingSyscall();
-        if (status === 'task-root-return-required') vm.completeTaskRootReturn();
-        if (calendar) publish(vm.snapshot(), calendar);
+        void (async () => {
+          if (status === 'dispatch-required') {
+            await vm.dispatchPendingSyscall(abortController.signal);
+          }
+          if (abortController.signal.aborted) return;
+          if (vm.snapshot().status === 'task-root-return-required') vm.completeTaskRootReturn();
+          if (calendar) publish(vm.snapshot(), calendar);
+        })();
       } else if (message.type === 'submit-brief-input') {
         vm.pushInput(message.text);
       }
     }
     outboxSeen.current = box.length;
+    return () => abortController.abort();
   }, [calendar, publish, state.workerOutbox, state.runId]);
 
   // Pace text schedules according to the player's speed setting.
@@ -215,10 +233,11 @@ export function WasmExecutionHost({
     const vm = vmRef.current;
     if (!vm || !calendar || state.mode !== 'run' || !state.ticking) return;
     let timer: ReturnType<typeof setTimeout> | undefined;
+    const abortController = new AbortController();
     let previousTime = 0;
     let lastPublished = 0;
     let accumulator = 0;
-    const tick = () => {
+    const tick = async () => {
       const time = performance.now();
       const elapsed = previousTime ? Math.min(time - previousTime, 250) : 0;
       previousTime = time;
@@ -234,7 +253,10 @@ export function WasmExecutionHost({
       if (count > 0) {
         vm.runBounded(count);
         const status = vm.snapshot().status;
-        if (status === 'dispatch-required') vm.dispatchPendingSyscall();
+        if (status === 'dispatch-required') {
+          await vm.dispatchPendingSyscall(abortController.signal);
+          if (abortController.signal.aborted) return;
+        }
         if (status === 'task-root-return-required') vm.completeTaskRootReturn();
       }
       const snapshot = vm.snapshot();
@@ -245,7 +267,10 @@ export function WasmExecutionHost({
       if (snapshot.status === 'running') timer = setTimeout(tick, 16);
     };
     timer = setTimeout(tick, 0);
-    return () => { if (timer !== undefined) clearTimeout(timer); };
+    return () => {
+      abortController.abort();
+      if (timer !== undefined) clearTimeout(timer);
+    };
   }, [calendar, machineGeneration, publish, state.mode, state.speedMs, state.ticking]);
 
   return null;

@@ -1298,7 +1298,7 @@ checksum = "650eef8c711430f1a879fdd01d4745a7deea475becfb90269c06775983bbf086"
 
 [[package]]
 name = "nineto5-ast"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "ariadne",
  "chumsky",
@@ -1315,14 +1315,14 @@ dependencies = [
 
 [[package]]
 name = "nineto5-bf"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "nineto5-core",
 ]
 
 [[package]]
 name = "nineto5-cli"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "clap",
@@ -1339,14 +1339,14 @@ dependencies = [
 
 [[package]]
 name = "nineto5-core"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "serde",
 ]
 
 [[package]]
 name = "nineto5-lang"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "derive_builder",
@@ -1358,13 +1358,12 @@ dependencies = [
  "num_enum",
  "postcard",
  "serde",
- "smallvec",
  "zerocopy",
 ]
 
 [[package]]
 name = "nineto5-pico"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "cortex-m",
  "cortex-m-rt",
@@ -1382,7 +1381,7 @@ dependencies = [
 
 [[package]]
 name = "nineto5-png"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "ab_glyph",
  "image",
@@ -1395,7 +1394,7 @@ dependencies = [
 
 [[package]]
 name = "nineto5-sck"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "clap",
@@ -1412,8 +1411,8 @@ dependencies = [
 ]
 
 [[package]]
-name = "nineto5-sck-wasm"
-version = "0.1.0"
+name = "nineto5-wasm"
+version = "0.2.0"
 dependencies = [
  "nineto5-core",
  "nineto5-lang",
@@ -2153,9 +2152,6 @@ name = "smallvec"
 version = "1.16.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "149309498a5f7334b12ddae0cad8aba81ce785fe91755068867e017cf98fee46"
-dependencies = [
- "serde",
-]
 
 [[package]]
 name = "stable_deref_trait"

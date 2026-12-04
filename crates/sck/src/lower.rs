@@ -1,12 +1,13 @@
 //! Lower parsed AST instructions directly into bytecode slots.
+use crate::bytecode_slot::BytecodeSlot;
 use nineto5_ast::{
     AddressExpr, BranchCondition as AstBranchCondition, CombineMode as AstCombineMode, Instruction,
     MergeSource, RecordPathStep as AstRecordPathStep, Relation, UnshelveAsOperand, ValueExpr,
 };
 use nineto5_core::{Char, U14, U7, U7_MAX};
 use nineto5_lang::bytecode::{
-    BranchArgKind, BranchCondition, BranchExpression, Bytecode as B, BytecodeSlot,
-    ExtendedArgKind as K, ImmediateArgKind as I, LabelBase, Offset,
+    BranchArgKind, BranchCondition, BranchExpression, Bytecode as B, ExtendedArgKind as K,
+    ImmediateArgKind as I, LabelBase, Offset,
 };
 use nineto5_lang::{ImmediateValue, Syscall, F14, I14};
 

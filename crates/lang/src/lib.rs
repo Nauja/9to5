@@ -48,8 +48,8 @@ pub use nineto5_core::std;
 
 #[cfg(feature = "alloc")]
 pub use bytecode::{
-    BranchArgKind, BranchCondition, BranchExpression, Bytecode, BytecodeSlot, ExtendedArgKind,
-    ImmediateArgKind, Offset, RecordPathItem, RecordPathStep, BYTECODE_OPCODE_COUNT,
+    BranchArgKind, BranchCondition, BranchExpression, Bytecode, ExtendedArgKind, ImmediateArgKind,
+    Offset, RecordPathItem, RecordPathStep, BYTECODE_OPCODE_COUNT,
 };
 #[cfg(feature = "alloc")]
 pub use calendar::{

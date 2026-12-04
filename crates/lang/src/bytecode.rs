@@ -5,7 +5,6 @@ use crate::ImmediateValue;
 use nineto5_core::{Char, F14, I14, I7, U14, U7};
 use serde::ser::SerializeTuple;
 use serde::{Deserialize, Serialize};
-use smallvec::SmallVec;
 
 /// One-byte relational condition used by control-flow instructions.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -71,6 +70,18 @@ impl BranchExpression {
                 | Self::LessEqualRecordField(_)
                 | Self::GreaterEqualRecordField(_)
         )
+    }
+
+    pub fn record_field_base(&self) -> Option<LabelBase> {
+        match *self {
+            Self::EqualRecordField(base)
+            | Self::NotEqualRecordField(base)
+            | Self::LessRecordField(base)
+            | Self::GreaterRecordField(base)
+            | Self::LessEqualRecordField(base)
+            | Self::GreaterEqualRecordField(base) => Some(base),
+            _ => None,
+        }
     }
 }
 
@@ -744,87 +755,6 @@ impl Bytecode {
 impl Default for Bytecode {
     fn default() -> Self {
         Self::Halt(BranchCondition::Always)
-    }
-}
-
-/// An instruction and its typed extension data decoded from program words.
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
-#[repr(C)]
-pub struct BytecodeSlot<P = RecordPathItem> {
-    pub bytecode: Bytecode,
-    #[serde(default)]
-    pub operand: Option<U14>,
-    #[serde(default)]
-    pub branch_expression: Option<BranchExpression>,
-    #[serde(default)]
-    pub branch_record_path: SmallVec<[P; 4]>,
-    #[serde(default)]
-    pub branch_record_path_type: Option<U14>,
-    #[serde(default)]
-    pub extra_args: SmallVec<[P; 4]>,
-    #[serde(default)]
-    pub extra_args_type: Option<U14>,
-}
-
-impl<P> BytecodeSlot<P> {
-    pub fn new(bytecode: Bytecode) -> Self {
-        Self {
-            bytecode,
-            operand: None,
-            branch_expression: None,
-            branch_record_path: SmallVec::new(),
-            branch_record_path_type: None,
-            extra_args: SmallVec::new(),
-            extra_args_type: None,
-        }
-    }
-    pub fn with_operand(mut self, operand: U14) -> Self {
-        self.operand = Some(operand);
-        self
-    }
-    pub fn with_branch_expression(mut self, expression: BranchExpression) -> Self {
-        self.branch_expression = Some(expression);
-        self
-    }
-    pub fn with_branch_record_path(mut self, path: impl IntoIterator<Item = P>) -> Self {
-        self.branch_record_path.extend(path);
-        self
-    }
-    pub fn with_extra_args(mut self, args: impl IntoIterator<Item = P>) -> Self {
-        self.extra_args.extend(args);
-        self
-    }
-
-    pub fn has_record_path(&self) -> bool {
-        self.bytecode.extended_kind() == Some(ExtendedArgKind::RecordField)
-    }
-
-    pub fn label_base(&self) -> Option<LabelBase> {
-        (self.bytecode.immediate_kind() == Some(ImmediateArgKind::Label)
-            || self.bytecode.extended_kind() == Some(ExtendedArgKind::RecordField))
-        .then(|| self.operand.map(LabelBase::from_fields))?
-    }
-
-    pub fn immediate_value(&self) -> Option<ImmediateValue> {
-        use Bytecode::*;
-        let small = match self.bytecode {
-            BookChar(v) | BookNotChar(v) | BookFlipChar(v) | FreeChar(v) | MergeChar(v)
-            | MergeOnlyOrChar(v) | MergeOnlyAndChar(v) | OverbookChar(v) | UnderbookChar(v)
-            | RecurChar(v) | AllotChar(v) | ShiftChar(v) | ShiftRollChar(v) | CompareChar(v)
-            | ShelveChar(v) => Some(v),
-            _ => None,
-        };
-        if let Some(value) = small {
-            return Some(ImmediateValue::Char(value));
-        }
-        let raw = self.operand?;
-        match self.bytecode.immediate_kind()? {
-            ImmediateArgKind::U14 => Some(ImmediateValue::U14(raw)),
-            ImmediateArgKind::Type => Some(ImmediateValue::Type(raw)),
-            ImmediateArgKind::I14 => Some(ImmediateValue::I14(I14::from_bits(raw))),
-            ImmediateArgKind::F14 => Some(ImmediateValue::F14(F14::from_bits(raw))),
-            ImmediateArgKind::Label => None,
-        }
     }
 }
 

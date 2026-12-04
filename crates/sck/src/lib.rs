@@ -2,6 +2,8 @@
 //! [`Calendar32k`]. The host loads that calendar into a `Machine`.
 
 #[cfg(feature = "parser")]
+mod bytecode_slot;
+#[cfg(feature = "parser")]
 mod c_string;
 #[cfg(feature = "parser")]
 mod compiler;
@@ -46,6 +48,8 @@ use nineto5_lang::{day_to_iso, ScheduleHeaderValue};
 #[cfg(feature = "parser")]
 use std::collections::{BTreeSet, HashMap};
 
+#[cfg(feature = "parser")]
+pub use bytecode_slot::BytecodeSlot;
 #[cfg(feature = "parser")]
 pub use compiler::Compiler;
 
@@ -454,7 +458,7 @@ impl Compiler {
         &mut self,
         owner: &str,
         instruction: nineto5_ast::Instruction,
-    ) -> Result<nineto5_lang::BytecodeSlot<PendingRecordPathItem>> {
+    ) -> Result<BytecodeSlot<PendingRecordPathItem>> {
         self.lower_instruction_entry(owner, instruction)
     }
 
@@ -463,7 +467,7 @@ impl Compiler {
         &mut self,
         owner: &str,
         instruction: nineto5_ast::Instruction,
-    ) -> Result<nineto5_lang::BytecodeSlot<PendingRecordPathItem>> {
+    ) -> Result<BytecodeSlot<PendingRecordPathItem>> {
         if let nineto5_ast::Instruction::UnshelveAs {
             operand: nineto5_ast::UnshelveAsOperand::Value(value),
         } = &instruction

@@ -15,7 +15,7 @@ if (spawnSync('wasm-bindgen', ['--version'], { stdio: 'ignore' }).error?.code ==
 
 const modules = [
   { crate: 'nineto5-ast', output: 'nineto5_ast', flags: [], command: 'build' },
-  { crate: 'nineto5-sck-wasm', output: 'nineto5_sck', flags: [], command: 'build' },
+  { crate: 'nineto5-wasm', output: 'nineto5_sck', flags: [], command: 'build' },
 ];
 
 mkdirSync(buildDir, { recursive: true });

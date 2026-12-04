@@ -19,7 +19,7 @@ fields are omitted when that feature is disabled. All ROM words are written,
 including zero-valued words.
 
 The serialized `Package` has a `version` string containing the producing
-`nineto5-lang` crate version (`CARGO_PKG_VERSION`, currently `0.1.0`). The
+`nineto5-lang` crate version (`CARGO_PKG_VERSION`, currently `0.2.0`). The
 header stores its UTF-8 byte length in one byte, so the string is limited to
 255 bytes.
 
