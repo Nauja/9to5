@@ -13,15 +13,14 @@ use alloc::vec;
 use alloc::vec::Vec;
 use nineto5_core::mask_for_width;
 use nineto5_core::{
-    cells_for_width, pack_u32_7, unpack_u32_7, ArenaIndex, ArenaWord, CalendarDay, DataPointer,
-    U14, U14_MAX, U7,
+    cells_for_width, pack_u32_7, unpack_u32_7, CalendarDay, DataPointer, U14, U14_MAX, U7,
 };
 
 /// A resolved label or record path, always pointing at a whole day.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Resolved {
     day: U14,
-    label_kind: Option<ArenaIndex>,
+    label_kind: Option<U14>,
     reference: bool,
     resolved_value: Option<u32>,
     payload_starts_high: bool,
@@ -66,7 +65,7 @@ pub enum MachineError {
     StackOverflow,
     StackUnderflow,
     UnshelveAsTypeTooLargeForStack {
-        type_index: ArenaIndex,
+        type_index: U14,
     },
     Syscall {
         id: U14,
@@ -76,12 +75,12 @@ pub enum MachineError {
     },
     ExpectedTypeOnStack {
         syscall_id: U14,
-        expected_type_index: ArenaIndex,
-        actual_type_index: ArenaIndex,
+        expected_type_index: U14,
+        actual_type_index: U14,
     },
     Memory(MemoryError),
     InvalidValueSize,
-    InvalidTypeIndex(ArenaIndex),
+    InvalidTypeIndex(U14),
     UnknownLabelIndex {
         index: U14,
     },
@@ -146,22 +145,22 @@ pub enum CombineOp {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ExecutionContextState {
-    pub pc: ArenaIndex,
+    pub pc: U14,
 }
 
 #[derive(Debug, Clone)]
 struct StackValue {
-    type_index: ArenaIndex,
+    type_index: U14,
     bytes: Vec<U7>,
 }
 
 #[derive(Debug, Clone, Copy, Default)]
 pub struct ReturnFrame {
-    pub instruction_pointer: ArenaIndex,
-    pub call_site: ArenaIndex,
+    pub instruction_pointer: U14,
+    pub call_site: U14,
     pub compare_value: Option<(i32, CalendarValueType)>,
     pub data_pointer: DataPointer,
-    pub data_pointer_kind: Option<ArenaIndex>,
+    pub data_pointer_kind: Option<U14>,
     pub data_pointer_payload_starts_high: bool,
 }
 
@@ -179,12 +178,12 @@ pub struct Machine<M: Memory> {
     /// even when decoding has nearly exhausted the allocator.
     /// Zero-based RAM byte address selected for data operations.
     pub data_pointer: DataPointer,
-    pub data_pointer_kind: Option<ArenaIndex>,
+    pub data_pointer_kind: Option<U14>,
     data_pointer_payload_starts_high: bool,
     pub compare_value: Option<(i32, CalendarValueType)>,
     pending_task_root_return: bool,
-    pub instruction_pointer: ArenaIndex,
-    next_instruction_pointer: ArenaIndex,
+    pub instruction_pointer: U14,
+    next_instruction_pointer: U14,
     /// Address of the first serialized value on the downward-growing stack.
     /// `U14_MAX` is the empty-stack boundary.
     pub stack_pointer: CalendarDay,
@@ -197,7 +196,7 @@ pub struct MachineOptions;
 
 impl<M: Memory> Machine<M> {
     pub fn from_bytecode_calendar(memory: M, _options: MachineOptions) -> Self {
-        let pc = ArenaIndex::from(memory.start_address());
+        let pc = U14::from(memory.start_address());
         let stack_pointer = memory.stack_pointer_start();
         Self {
             memory,
@@ -258,7 +257,7 @@ impl<M: Memory> Machine<M> {
     /// Call this after loading an image into `memory` created with
     /// [`Self::new_empty`].
     pub fn start(&mut self) {
-        let pc = ArenaIndex::from(self.memory.start_address());
+        let pc = U14::from(self.memory.start_address());
         self.instruction_pointer = pc;
         self.next_instruction_pointer = pc;
         self.status = MachineStatus::Running;
@@ -323,12 +322,10 @@ impl<M: Memory> Machine<M> {
             .memory
             .get_label(index)
             .map_err(|_| MachineError::Runtime)?;
-        if self.memory.get_type(ArenaIndex::from(target.kind)).ok()
-            != Some(CalendarValueType::Label)
-        {
+        if self.memory.get_type(U14::from(target.kind)).ok() != Some(CalendarValueType::Label) {
             return Err(MachineError::Runtime);
         }
-        let target_pc = ArenaIndex::from(target.day);
+        let target_pc = U14::from(target.day);
         self.push_return_frame(ReturnFrame {
             instruction_pointer: self.next_instruction_pointer,
             call_site: self.instruction_pointer,
@@ -440,23 +437,23 @@ impl<M: Memory> Machine<M> {
     fn commit(&mut self) {
         self.instruction_pointer = self.next_instruction_pointer;
     }
-    fn commit_pc(&mut self, pc: ArenaIndex) {
+    fn commit_pc(&mut self, pc: U14) {
         self.instruction_pointer = pc;
         self.next_instruction_pointer = pc;
     }
     fn halt(&mut self) {
         self.status = MachineStatus::Halted;
     }
-    fn fail_at(&mut self, _instruction_pointer: ArenaIndex, error: MachineError) {
+    fn fail_at(&mut self, _instruction_pointer: U14, error: MachineError) {
         self.status = MachineStatus::Error(error);
     }
     fn is_running(&self) -> bool {
         self.status == MachineStatus::Running
     }
-    fn fetch_instruction(&self) -> Option<(BytecodeSlot, ArenaIndex)> {
+    fn fetch_instruction(&self) -> Option<(BytecodeSlot, U14)> {
         decode_instruction(&self.memory, self.instruction_pointer)
     }
-    fn data_type_index(&self) -> ArenaIndex {
+    fn data_type_index(&self) -> U14 {
         self.data_pointer_kind.unwrap_or_else(|| {
             CalendarValueType::index_of_type_with(CalendarValueType::U7, &mut |index| {
                 self.memory.get_type(index).ok()
@@ -497,7 +494,7 @@ impl<M: Memory> Machine<M> {
         };
         Ok(Resolved {
             day: address,
-            label_kind: Some(ArenaIndex::from(label.kind)),
+            label_kind: Some(U14::from(label.kind)),
             reference: false,
             resolved_value: None,
             payload_starts_high: false,
@@ -529,18 +526,18 @@ impl<M: Memory> Machine<M> {
         Ok(unpack_u32_7(&cells[..count]) & mask_for_width(width))
     }
 
-    pub(crate) fn type_span(&self, type_index: ArenaIndex) -> Result<usize, MachineError> {
+    pub(crate) fn type_span(&self, type_index: U14) -> Result<usize, MachineError> {
         self.memory
             .get_type_span(type_index)
             .map(|span| usize::from(span.max(1)))
             .map_err(|_| MachineError::Runtime)
     }
 
-    fn calendar_type(&self, index: ArenaIndex) -> Option<CalendarValueType> {
+    fn calendar_type(&self, index: U14) -> Option<CalendarValueType> {
         CalendarValueType::from_table(index, &mut |index| self.memory.get_type(index).ok())
     }
 
-    fn memory_type_span(&self, type_index: ArenaIndex) -> Result<usize, MemoryOperationError> {
+    fn memory_type_span(&self, type_index: U14) -> Result<usize, MemoryOperationError> {
         self.memory
             .get_type_span(type_index)
             .map(|span| usize::from(span.max(1)))
@@ -628,7 +625,7 @@ impl<M: Memory> Machine<M> {
         &mut self,
         source: CalendarDay,
         destination: CalendarDay,
-        type_index: ArenaIndex,
+        type_index: U14,
         source_payload_high: bool,
     ) -> Result<(), MemoryOperationError> {
         self.calendar_type(type_index)
@@ -646,7 +643,7 @@ impl<M: Memory> Machine<M> {
     fn read_serialized_value(
         &self,
         source: CalendarDay,
-    ) -> Result<(ArenaIndex, Vec<U7>, usize), MemoryOperationError> {
+    ) -> Result<(U14, Vec<U7>, usize), MemoryOperationError> {
         let (type_index, payload_len) = self.serialized_value_layout(source)?;
         let mut payload = vec![0; payload_len];
         let payload_start = source.checked_add(1).ok_or(MemoryError::OutOfRange)?;
@@ -657,8 +654,8 @@ impl<M: Memory> Machine<M> {
     fn serialized_value_layout(
         &self,
         source: CalendarDay,
-    ) -> Result<(ArenaIndex, usize), MemoryOperationError> {
-        let type_index = self.memory.read_ram_byte(source)? as ArenaIndex;
+    ) -> Result<(U14, usize), MemoryOperationError> {
+        let type_index = U14::from(self.memory.read_ram_byte(source)?);
         self.calendar_type(type_index)
             .ok_or(MemoryOperationError::InvalidTypeIndex(type_index))?;
         let payload_len = self.memory_type_span(type_index)?;
@@ -669,7 +666,9 @@ impl<M: Memory> Machine<M> {
     }
 
     /// Return the RAM header address and type index of each operand, top first.
-    pub fn operand_stack_entries(&self) -> Result<Vec<(CalendarDay, ArenaIndex)>, MachineError> {
+    pub fn operand_stack_entries(
+        &self,
+    ) -> Result<Vec<(CalendarDay, U14)>, MachineError> {
         let end = self.memory.stack_pointer_start();
         let mut address = self.stack_pointer;
         if address > end {
@@ -693,14 +692,14 @@ impl<M: Memory> Machine<M> {
     fn deserialize_value(
         &mut self,
         destination: CalendarDay,
-        destination_type: ArenaIndex,
+        destination_type: U14,
         source: CalendarDay,
-        source_type_override: Option<ArenaIndex>,
+        source_type_override: Option<U14>,
         destination_payload_high: bool,
     ) -> Result<usize, MemoryOperationError> {
         let source_type = match source_type_override {
             Some(source_type) => source_type,
-            None => self.memory.read_ram_byte(source)? as ArenaIndex,
+            None => self.memory.read_ram_byte(source)? as U14,
         };
         let source_kind = self
             .calendar_type(source_type)
@@ -786,7 +785,7 @@ impl<M: Memory> Machine<M> {
     fn serialize_payload(
         &mut self,
         destination: CalendarDay,
-        type_index: ArenaIndex,
+        type_index: U14,
         payload: &[U7],
     ) -> Result<(), MemoryOperationError> {
         self.calendar_type(type_index)
@@ -826,7 +825,7 @@ impl<M: Memory> Machine<M> {
         self.write_bytes(destination, &snapshot)
     }
 
-    fn same_calendar_type(&self, left: ArenaIndex, right: ArenaIndex) -> bool {
+    fn same_calendar_type(&self, left: U14, right: U14) -> bool {
         let mut pending = alloc::vec![(left, right)];
         let mut checked = Vec::new();
 
@@ -849,11 +848,11 @@ impl<M: Memory> Machine<M> {
             if let (Some(left_inner), Some(right_inner)) =
                 (left_type.pointer_target(), right_type.pointer_target())
             {
-                pending.push((ArenaIndex::from(left_inner), ArenaIndex::from(right_inner)));
+                pending.push((U14::from(left_inner), U14::from(right_inner)));
             } else if let (Some(left_inner), Some(right_inner)) =
                 (left_type.array_element(), right_type.array_element())
             {
-                pending.push((ArenaIndex::from(left_inner), ArenaIndex::from(right_inner)));
+                pending.push((U14::from(left_inner), U14::from(right_inner)));
             } else if let (Some(left_record), Some(right_record)) =
                 (left_type.record_index(), right_type.record_index())
             {
@@ -1102,7 +1101,7 @@ impl<M: Memory> Machine<M> {
     fn shelve_range_typed(
         &mut self,
         day: i32,
-        type_index: ArenaIndex,
+        type_index: U14,
         source_payload_high: bool,
     ) -> Result<(), MachineError> {
         let span = self.type_span(type_index)?;
@@ -1117,8 +1116,8 @@ impl<M: Memory> Machine<M> {
     fn unshelve_range_typed(
         &mut self,
         day: i32,
-        destination_type: ArenaIndex,
-        source_type_override: Option<ArenaIndex>,
+        destination_type: U14,
+        source_type_override: Option<U14>,
         destination_payload_high: bool,
     ) -> Result<(), MachineError> {
         if self.stack_is_empty() {
@@ -1144,7 +1143,7 @@ impl<M: Memory> Machine<M> {
     fn check_unshelve_as_span(
         &self,
         source: CalendarDay,
-        source_type: ArenaIndex,
+        source_type: U14,
     ) -> Result<(), MachineError> {
         let span = self.type_span(source_type)? + 1;
         let top = usize::from(source);
@@ -1184,7 +1183,7 @@ impl<M: Memory> Machine<M> {
 
     fn push_stack_payload_index(
         &mut self,
-        type_index: ArenaIndex,
+        type_index: U14,
         bytes: &[U7],
     ) -> Result<(), MachineError> {
         let destination = self.reserve_stack_range(bytes.len() + 1)?;
@@ -1277,7 +1276,7 @@ impl<M: Memory> Machine<M> {
                         .get_label(label_index)
                         .map_err(|_| MachineError::UnknownArrayIndexLabel)?;
                     let index_kind =
-                        CalendarValueType::from_table(ArenaIndex::from(target.kind), &mut |i| {
+                        CalendarValueType::from_table(U14::from(target.kind), &mut |i| {
                             self.memory.get_type(i).ok()
                         })
                         .ok_or_else(|| MachineError::Runtime)?;
@@ -1348,7 +1347,7 @@ impl<M: Memory> Machine<M> {
         target: Resolved,
         branch: BranchCond,
         consult: bool,
-        here: ArenaIndex,
+        here: U14,
     ) -> Result<(), MachineError> {
         let taken = match branch {
             BranchCond::Always => true,
@@ -1366,7 +1365,7 @@ impl<M: Memory> Machine<M> {
         {
             return Err(MachineError::InvalidControlTransferTarget);
         }
-        let target_pc = ArenaIndex::from(day);
+        let target_pc = U14::from(day);
         if consult {
             self.push_return_frame(ReturnFrame {
                 instruction_pointer: self.next_instruction_pointer,
@@ -1394,7 +1393,7 @@ impl core::fmt::Display for MachineError {
 
 impl core::error::Error for MachineError {}
 
-fn read_arena_word<M: Memory>(memory: &M, cursor: &mut usize) -> Option<ArenaWord> {
+fn read_program_word<M: Memory>(memory: &M, cursor: &mut usize) -> Option<U14> {
     let index = U14::try_from(*cursor).ok()?;
     if index > U14_MAX {
         return None;
@@ -1405,12 +1404,12 @@ fn read_arena_word<M: Memory>(memory: &M, cursor: &mut usize) -> Option<ArenaWor
 }
 
 fn read_branch_expression<M: Memory>(memory: &M, cursor: &mut usize) -> Option<BranchExpression> {
-    let id = read_arena_word(memory, cursor)?;
+    let id = read_program_word(memory, cursor)?;
     let operand_words = branch_expression_operand_words(id)?;
     let mut words = [0; 3];
     words[0] = id;
     for index in 1..=operand_words {
-        words[index] = read_arena_word(memory, cursor)?;
+        words[index] = read_program_word(memory, cursor)?;
     }
     decode_branch_expression(&words[..operand_words + 1]).map(|(expression, _)| expression)
 }
@@ -1425,18 +1424,18 @@ fn read_record_path<M: Memory>(
     const MAX_RECORD_PATH_ITEMS: usize = 256;
     let mut path = smallvec::SmallVec::new();
     loop {
-        let step = decode_record_path_step(read_arena_word(memory, cursor)?)?;
+        let step = decode_record_path_step(read_program_word(memory, cursor)?)?;
         if matches!(step, RecordPathStep::Stop) {
-            return Some((path, read_arena_word(memory, cursor)?));
+            return Some((path, read_program_word(memory, cursor)?));
         }
         let (operand, scale, limit) = match step {
             RecordPathStep::Offset | RecordPathStep::Length => {
-                (Some(read_arena_word(memory, cursor)?), None, None)
+                (Some(read_program_word(memory, cursor)?), None, None)
             }
             RecordPathStep::IndexLabel => (
-                Some(read_arena_word(memory, cursor)?),
-                Some(read_arena_word(memory, cursor)?),
-                Some(read_arena_word(memory, cursor)?),
+                Some(read_program_word(memory, cursor)?),
+                Some(read_program_word(memory, cursor)?),
+                Some(read_program_word(memory, cursor)?),
             ),
             RecordPathStep::Reference => (None, None, None),
             _ => (None, None, None),
@@ -1463,18 +1462,18 @@ fn read_record_path<M: Memory>(
     }
 }
 
-fn decode_instruction<M: Memory>(memory: &M, pc: ArenaIndex) -> Option<(BytecodeSlot, ArenaIndex)> {
+fn decode_instruction<M: Memory>(memory: &M, pc: U14) -> Option<(BytecodeSlot, U14)> {
     let start = usize::from(pc);
     let mut cursor = start;
-    let opcode_id = read_arena_word(memory, &mut cursor)?;
+    let opcode_id = read_program_word(memory, &mut cursor)?;
     let opcode_argument = if Bytecode::opcode_has_argument(opcode_id) {
-        Some(read_arena_word(memory, &mut cursor)?)
+        Some(read_program_word(memory, &mut cursor)?)
     } else {
         None
     };
     let compact = Bytecode::from_opcode_words(opcode_id, opcode_argument)?;
     let payload = if compact.has_operand() {
-        Some(read_arena_word(memory, &mut cursor)?)
+        Some(read_program_word(memory, &mut cursor)?)
     } else {
         None
     };
@@ -1500,7 +1499,7 @@ fn decode_instruction<M: Memory>(memory: &M, pc: ArenaIndex) -> Option<(Bytecode
     if compact.extended_kind() != Some(ExtendedArgKind::RecordField) && !extra_args.is_empty() {
         return None;
     }
-    let words = ArenaIndex::try_from(cursor.checked_sub(start)?).ok()?;
+    let words = U14::try_from(cursor.checked_sub(start)?).ok()?;
     let mut slot = BytecodeSlot::new(compact).with_extra_args(extra_args);
     slot.extra_args_type =
         (compact.extended_kind() == Some(ExtendedArgKind::RecordField)).then_some(extra_args_type);
@@ -1518,7 +1517,7 @@ fn decode_instruction<M: Memory>(memory: &M, pc: ArenaIndex) -> Option<(Bytecode
 enum MemoryOperationError {
     Memory(MemoryError),
     InvalidValueSize,
-    InvalidTypeIndex(ArenaIndex),
+    InvalidTypeIndex(U14),
 }
 
 impl From<MemoryError> for MemoryOperationError {
@@ -1556,7 +1555,7 @@ fn is_aggregate_type(kind: CalendarValueType) -> bool {
     kind.is_composite()
 }
 
-fn aggregate_types_compatible(destination: ArenaIndex, source: ArenaIndex) -> bool {
+fn aggregate_types_compatible(destination: U14, source: U14) -> bool {
     destination == source
 }
 
@@ -1590,7 +1589,7 @@ fn encode_scalar(value: u32, kind: CalendarValueType) -> Result<Vec<U7>, MemoryO
 }
 
 impl<M: Memory> Machine<M> {
-    pub(crate) fn data_pointer_type_index(&self) -> ArenaIndex {
+    pub(crate) fn data_pointer_type_index(&self) -> U14 {
         self.data_type_index()
     }
 
@@ -1615,7 +1614,7 @@ impl<M: Memory> Machine<M> {
             return Err(MachineError::Runtime);
         }
         let source = self.stack_pointer;
-        let type_index = ArenaIndex::from(
+        let type_index = U14::from(
             self.memory
                 .read_ram_byte(source)
                 .map_err(|_| MachineError::Runtime)?,
@@ -1666,12 +1665,12 @@ impl<M: Memory> Machine<M> {
             .map_err(|_| MachineError::Runtime)
     }
 
-    pub(crate) fn pop_value(&mut self) -> Result<(ArenaIndex, Vec<U7>), MachineError> {
+    pub(crate) fn pop_value(&mut self) -> Result<(U14, Vec<U7>), MachineError> {
         let value = self.pop_stack_record().map_err(|_| MachineError::Runtime)?;
         Ok((value.type_index, value.bytes))
     }
 
-    pub(crate) fn stack_value(&self) -> Result<(ArenaIndex, Vec<U7>), MachineError> {
+    pub(crate) fn stack_value(&self) -> Result<(U14, Vec<U7>), MachineError> {
         if self.stack_is_empty() {
             return Err(MachineError::Runtime);
         }
@@ -1689,7 +1688,7 @@ impl<M: Memory> Machine<M> {
         &self.memory
     }
 
-    pub(crate) fn stack_trace(&self) -> Vec<ArenaIndex> {
+    pub(crate) fn stack_trace(&self) -> Vec<U14> {
         let mut trace = self
             .return_stack_frames()
             .iter()
@@ -1700,13 +1699,13 @@ impl<M: Memory> Machine<M> {
         trace
     }
 
-    pub(crate) fn syscall_type_span(&self, index: ArenaIndex) -> Result<U14, MachineError> {
+    pub(crate) fn syscall_type_span(&self, index: U14) -> Result<U14, MachineError> {
         self.memory
             .get_type_span(index)
             .map_err(|_| MachineError::Runtime)
     }
 
-    pub(crate) fn same_type(&self, left: ArenaIndex, right: ArenaIndex) -> bool {
+    pub(crate) fn same_type(&self, left: U14, right: U14) -> bool {
         self.same_calendar_type(left, right)
     }
 
@@ -1728,11 +1727,7 @@ fn integer_label_kind(width: u8, signed: bool) -> CalendarValueType {
     }
 }
 
-fn integer_label_type_index<M: Memory>(
-    machine: &Machine<M>,
-    width: u8,
-    signed: bool,
-) -> ArenaIndex {
+fn integer_label_type_index<M: Memory>(machine: &Machine<M>, width: u8, signed: bool) -> U14 {
     let kind = integer_label_kind(width, signed);
     CalendarValueType::index_of_type_with(kind, &mut |index| machine.memory.get_type(index).ok())
         .unwrap_or(nineto5_core::U7_MAX.into())
@@ -1847,7 +1842,7 @@ impl<M: Memory> Machine<M> {
                 (value, compare_type, condition)
             }
             CompareTrue | CompareFalse => unreachable!(),
-            CompareExpr => unreachable!("expression conditions use the arena operand"),
+            CompareExpr => unreachable!("expression conditions use the program operand"),
             Always => unreachable!(),
         };
         let rhs = if rhs_kind == CalendarValueType::F14 {
@@ -2042,7 +2037,7 @@ impl<M: Memory> Machine<M> {
             .unwrap_or_else(|| integer_label_type_index(self, self.int_width(), false));
         self.unshelve_range_typed(day, destination_type, None, target.payload_starts_high)
     }
-    fn unshelve_as_type_index(&mut self, source_type: ArenaIndex) -> Result<(), MachineError> {
+    fn unshelve_as_type_index(&mut self, source_type: U14) -> Result<(), MachineError> {
         let day = i32::from(self.data_pointer);
         let destination_type = self.data_type_index();
         self.unshelve_range_typed(
@@ -2061,7 +2056,7 @@ impl<M: Memory> Machine<M> {
             i32::from(source.day),
             CalendarValueType::Type,
             source.payload_starts_high,
-        )? as ArenaIndex;
+        )? as U14;
         self.unshelve_as_type_index(source_type)
     }
     fn shift_events_from_addr(
@@ -2075,11 +2070,7 @@ impl<M: Memory> Machine<M> {
         self.shift_events_hours(count, roll)
     }
 
-    fn execute_record_field(
-        &mut self,
-        slot: &BytecodeSlot,
-        here: ArenaIndex,
-    ) -> Result<(), MachineError> {
+    fn execute_record_field(&mut self, slot: &BytecodeSlot, here: U14) -> Result<(), MachineError> {
         let opcode = slot.bytecode;
         let base = slot.label_base().expect("record opcode has base operand");
         let source = self.record_path_target(
@@ -2273,7 +2264,7 @@ impl<M: Memory> Machine<M> {
         Ok(())
     }
 
-    fn execute_inner(&mut self, slot: BytecodeSlot, here: ArenaIndex) -> Result<(), MachineError> {
+    fn execute_inner(&mut self, slot: BytecodeSlot, here: U14) -> Result<(), MachineError> {
         use Bytecode as B;
         let mut opcode = slot.bytecode;
         let kind = opcode.extended_kind();
@@ -2487,7 +2478,7 @@ impl<M: Memory> Machine<M> {
                 match opcode {
                     B::UnshelveImmediate(ImmediateArgKind::Type)
                     | B::UnshelveAsImmediate(ImmediateArgKind::Type) => {
-                        self.unshelve_as_type_index(raw as ArenaIndex)?;
+                        self.unshelve_as_type_index(raw as U14)?;
                     }
                     B::BookChar(_)
                     | B::BookImmediate(
@@ -2607,11 +2598,7 @@ impl<M: Memory> Machine<M> {
         Ok(())
     }
 
-    fn execute_instruction(
-        &mut self,
-        slot: BytecodeSlot,
-        pc: ArenaIndex,
-    ) -> Result<(), MachineError> {
+    fn execute_instruction(&mut self, slot: BytecodeSlot, pc: U14) -> Result<(), MachineError> {
         self.execute_inner(slot, pc)
     }
 }
@@ -2811,7 +2798,7 @@ mod calendar_clear_tests {
     fn whole_day_clear_matches_slotwise_clear() {
         // Include busy no-ops, authored instructions/source metadata, and
         // dormant code on a zero-byte day, which must remain untouched.
-        let first = Calendar32k::ARENA_START + 10;
+        let first = Calendar32k::PROGRAM_START + 10;
         for bits in 0..=127 {
             let mut original = Calendar32k::new();
             set_byte(&mut original, first, bits);
@@ -2827,14 +2814,14 @@ mod calendar_clear_tests {
             for day in first..first + 3 {
                 assert_eq!(get_byte(&original, day), get_byte(&expected, day));
             }
-            assert_eq!(original.rom.arena, expected.rom.arena);
+            assert_eq!(original.rom.program, expected.rom.program);
         }
     }
 
     #[test]
     fn clear_days_clears_the_full_span() {
         let mut calendar = Calendar32k::new();
-        let first = Calendar32k::ARENA_START + 10;
+        let first = Calendar32k::PROGRAM_START + 10;
         set_byte(&mut calendar, first, 127);
         set_byte(&mut calendar, first + 1, 127);
         let mut machine = Machine::from_bytecode_calendar(calendar, MachineOptions);

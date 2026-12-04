@@ -17,13 +17,17 @@ lower addresses
 ├────────────────────────────────────┤
 │ Label types              L words   │  address-space/type for each label
 ├────────────────────────────────────┤
-│ Arena                              │
+│ Program                              │
 │   Opcode words                     │  compiled instructions
-│   Program map                      │  one word per logical program day
 ├────────────────────────────────────┤
 │ Metadata                 1 word    │  program start
 └────────────────────────────────────┘
 higher addresses
+
+Source map metadata
+┌────────────────────────────────────┐
+│ Program map                        │  logical day → first opcode address
+└────────────────────────────────────┘
 
 separate RAM, zero-based byte addresses
 ┌────────────────────────────────────┐
@@ -41,17 +45,17 @@ profiles; RAM offsets are independent of those addresses.
 
 ## Metadata
 
-The metadata section follows the ROM arena and stores the program start
+The metadata section follows the ROM program and stores the program start
 address. Keeping it at the end lets future metadata fields be added without
 shifting the type tables or code addresses. The compiler produces valid
-instruction addresses within the ROM arena, so the calendar does not need a
+instruction addresses within the ROM program, so the calendar does not need a
 runtime ROM boundary. Writable typed values live in the separate RAM buffer.
 
 The metadata section currently contains one word and does not grow with the
 program. Future metadata fields can be added after the existing section.
 
 ```text
-└── Metadata: start_address (after the arena)
+└── Metadata: start_address (after the program)
 ```
 
 ## Type descriptors
@@ -63,7 +67,7 @@ handlers consume or return. One slot represents one distinct type, so reusing
 a type does not need another entry. Unused capacity slots are marked empty.
 
 The profile sets a hard maximum on distinct types. Compilation can exceed this
-limit even if the label table and arena still have free space. Keeping this
+limit even if the label table and program still have free space. Keeping this
 table fixed avoids growing type metadata at runtime and makes the maximum
 lookup cost known in advance.
 
@@ -115,36 +119,37 @@ beneath the ROM subsection:
 │   └── Labels: code labels point into ROM; value labels point into RAM
 ```
 
-## Shared arena
+## Program
 
-The arena holds the variable-sized parts of the image in order: opcode words
-and the program map. Opcode words encode instructions and
+The program holds the executable opcode words. Opcode words encode instructions and
 their operands. As in bytecode-based runtimes such as Lua, execution uses
 compiled instructions instead of interpreting the source text or a syntax
 tree. This keeps the executable representation compact and practical to embed
-in a host program. The program map uses one word per logical program day and
-points each day to its first opcode. Together these form the program image.
+in a host program. Code labels point directly to their first opcode, so runtime
+execution does not need a program map. The SCK keeps the logical-day-to-opcode
+map in source metadata for display and tooling.
 
 Data labels reserve one type-index byte followed by their payload bytes.
 Payload bytes occupy consecutive U7 RAM elements. RAM addresses are zero-based
 and profile-specific. The stack grows down from the exclusive end of the RAM
 buffer and uses the same type-prefix encoding.
 
-Instructions and logical program days share the ROM arena capacity. Typed data
-and the stack use the separate RAM capacity.
+Instructions use the ROM program capacity. Logical program days and their
+opcode mapping use source metadata; typed data and the stack use the separate
+RAM capacity.
 
-The detailed `--full` output reports these ranges separately:
+The detailed `--full` output reports the ROM and RAM ranges separately:
 
 ```text
-├── ROM: program, program map, types, labels, and metadata
+├── ROM: program, types, labels, and metadata
 └── RAM: typed values and stack
 ```
 
 ## Calendar profile limits
 
-Every profile uses the same one-word metadata section after the arena. Each profile name gives the total ROM-plus-RAM capacity. Base profiles allocate 80% to ROM and 20% to RAM, and `ram` profiles split capacity evenly. ROM byte allocations are rounded down to an even number so they contain whole U14 words. ROM word counts include metadata, type and label tables, and the shared arena:
+Every profile uses the same one-word metadata section after the program. Each profile name gives the total ROM-plus-RAM capacity. Base profiles allocate 80% to ROM and 20% to RAM, and `ram` profiles split capacity evenly. ROM byte allocations are rounded down to an even number so they contain whole U14 words. ROM word counts include metadata, type and label tables, and the program:
 
-| Calendar type | ROM U14 words | Type slots | Label slots | Shared arena words | RAM bytes | Total storage |
+| Calendar type | ROM U14 words | Type slots | Label slots | Program words | RAM bytes | Total storage |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
 | `128` | 51 | 6 | 2 | 34 | 26 | 128 B |
 | `ram128` | 32 | 6 | 2 | 15 | 64 | 128 B |
@@ -165,25 +170,23 @@ Every profile uses the same one-word metadata section after the arena. Each prof
 | `32k` | 13,107 | 128 | 1,024 | 10,802 | 6,554 | 32 KiB |
 | `vec` | Dynamic | 128 max | U14-bounded | U14-bounded | 16,384 max | Dynamic |
 
-The smallest profiles are omitted when their ROM allocation cannot hold the
-required metadata and tables. Even the minimum profile needs 50 bytes of ROM
-for the metadata, nine built-in types, one custom type, and two labels; a fixed
-executable profile also needs at least one arena word. This is why `16`, `32`,
-and `64` are unavailable: the 64-byte profile leaves room for only one
-instruction. The half-ROM `ram16`, `ram32`, and `ram64` profiles are also
-unavailable because their ROM allocations cannot hold the minimum tables.
+The 64-byte profile leaves only one program word after its type and label tables
+and metadata, so it cannot fit a source instruction alongside the terminal
+halt. This is why `16`, `32`, and `64` are unavailable. The half-ROM `ram16`,
+`ram32`, and `ram64` profiles are also unavailable because their ROM allocations
+cannot hold the required tables and an executable program.
 
-Every fixed profile supports at least one custom type and two labels. Type slots are shared by built-in and custom types, and only types used by the compiled calendar are emitted. Each ROM word uses two bytes, including table and arena words. Type, label, and arena limits are independent constraints: a calendar may exhaust one table while space remains in the others. `ram32k` is unavailable because a 50/50 split would require 16 KiB RAM, the full U14 RAM address range.
+Every fixed profile supports at least one custom type and two labels. Type slots are shared by built-in and custom types, and only types used by the compiled calendar are emitted. Each ROM word uses two bytes, including table and program words. Type, label, and program limits are independent constraints: a calendar may exhaust one table while space remains in the others. `ram32k` is unavailable because a 50/50 split would require 16 KiB RAM, the full U14 RAM address range.
 
 The `info` summary reports total memory use, ROM and RAM use, and type and
 label usage. It does not print the selected profile name.
 
-The table includes `vec`, which allocates type, label, and arena sections dynamically for a
+The table includes `vec`, which allocates type, label, and program sections dynamically for a
 compiled package. It supports 128 type entries maximum, and U14 bounds on label indexes and
 ROM/RAM addresses. Its ROM and total storage depend on the compiled program;
 it does not reserve a fixed-capacity profile split.
 
-Each profile divides its fixed budget among the tables and shared arena. A
+Each profile divides its fixed budget among the tables and program. A
 smaller profile uses less fixed memory and can suit a small embedded target,
 but allows fewer types, labels, instructions, program days, and data values. A
 larger profile reserves more memory and raises those limits. Because the

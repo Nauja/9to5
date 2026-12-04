@@ -13,7 +13,6 @@ use crate::source_map::SourceMap;
 use crate::std::string::String;
 use crate::std::vec;
 use crate::std::vec::Vec;
-use crate::ArenaWord;
 use crate::{U14, U14_MAX, U7, U7_MAX};
 use serde::{Deserialize, Serialize};
 use zerocopy::{AsBytes, FromBytes};
@@ -256,20 +255,20 @@ impl CalendarType {
         }
     }
 
-    pub const fn arena_start(self) -> usize {
+    pub const fn program_start(self) -> usize {
         2 * self.type_capacity() + 2 * self.label_capacity()
     }
 
-    pub const fn arena_capacity(self) -> usize {
+    pub const fn program_capacity(self) -> usize {
         if matches!(self, Self::Vec) {
             U14_MAX as usize + 1
         } else {
-            self.memory_words() - self.arena_start() - CalendarMetadata::WORD_COUNT
+            self.memory_words() - self.program_start() - CalendarMetadata::WORD_COUNT
         }
     }
 
     pub const fn metadata_start(self) -> usize {
-        self.arena_start() + self.arena_capacity()
+        self.program_start() + self.program_capacity()
     }
 
     pub const fn types_start(self) -> usize {
@@ -329,11 +328,11 @@ pub struct Package {
     /// Actual label table size for dynamically sized `vec` calendars.
     #[serde(default)]
     pub label_count: usize,
-    /// Actual ROM arena size for dynamically sized `vec` calendars.
+    /// Actual ROM program size for dynamically sized `vec` calendars.
     #[serde(default)]
-    pub arena_count: usize,
+    pub program_count: usize,
     pub rom: Vec<U14>,
-    /// Dedicated RAM bytes; indexed independently from the calendar arena.
+    /// Dedicated RAM bytes; indexed independently from the calendar program.
     pub ram: Vec<U7>,
     pub source_map: SourceMap,
 }
@@ -359,7 +358,7 @@ impl Default for Package {
             calendar_type,
             type_count: calendar_type.type_capacity(),
             label_count: calendar_type.label_capacity(),
-            arena_count: calendar_type.arena_capacity(),
+            program_count: calendar_type.program_capacity(),
             rom: calendar,
             ram: vec![0; calendar_type.ram_capacity()],
             source_map: SourceMap::default(),
@@ -388,17 +387,17 @@ impl Package {
         if calendar_type == CalendarType::Vec {
             let type_count = source_map.type_count;
             let label_count = source_map.label_count();
-            let arena_count = if source_map.arena_size == 0 {
+            let program_count = if source_map.program_size == 0 {
                 calendar
                     .len()
                     .saturating_sub(2 * type_count + 2 * label_count + CalendarMetadata::WORD_COUNT)
             } else {
-                usize::from(source_map.arena_size)
+                usize::from(source_map.program_size)
             };
             return Self::new_vec_with_ram(
                 type_count,
                 label_count,
-                arena_count,
+                program_count,
                 calendar,
                 ram,
                 source_map,
@@ -412,7 +411,7 @@ impl Package {
             calendar_type,
             type_count: calendar_type.type_capacity(),
             label_count: calendar_type.label_capacity(),
-            arena_count: calendar_type.arena_capacity(),
+            program_count: calendar_type.program_capacity(),
             rom: words,
             ram: {
                 let mut ram = ram;
@@ -428,7 +427,7 @@ impl Package {
     pub fn new_vec_with_ram(
         type_count: usize,
         label_count: usize,
-        arena_count: usize,
+        program_count: usize,
         calendar: Vec<U14>,
         ram: Vec<U7>,
         source_map: SourceMap,
@@ -438,7 +437,7 @@ impl Package {
             calendar_type: CalendarType::Vec,
             type_count,
             label_count,
-            arena_count,
+            program_count,
             rom: calendar,
             ram,
             source_map,
@@ -449,7 +448,7 @@ impl Package {
     #[cfg(feature = "alloc")]
     pub fn into_calendar_vec(self) -> Option<crate::calendar::CalendarVec> {
         if self.calendar_type != CalendarType::Vec
-            || self.rom.len() != self.arena_end() + CalendarMetadata::WORD_COUNT
+            || self.rom.len() != self.program_end() + CalendarMetadata::WORD_COUNT
             || self.ram.len() > usize::from(U14_MAX) + 1
         {
             return None;
@@ -458,7 +457,7 @@ impl Package {
             crate::calendar::CalendarRom::from_words(
                 self.type_count,
                 self.label_count,
-                self.arena_count,
+                self.program_count,
                 self.rom,
             ),
             crate::calendar::CalendarRam { bytes: self.ram },
@@ -489,11 +488,11 @@ impl Package {
         }
     }
 
-    pub const fn arena_capacity(&self) -> usize {
+    pub const fn program_capacity(&self) -> usize {
         if matches!(self.calendar_type, CalendarType::Vec) {
-            (U14_MAX as usize + 1).saturating_sub(self.arena_start())
+            (U14_MAX as usize + 1).saturating_sub(self.program_start())
         } else {
-            self.calendar_type.arena_capacity()
+            self.calendar_type.program_capacity()
         }
     }
 
@@ -540,21 +539,21 @@ impl Package {
             .and_then(|index| self.get_label(index).ok())
     }
 
-    pub const fn arena_start(&self) -> usize {
+    pub const fn program_start(&self) -> usize {
         2 * self.type_capacity() + 2 * self.label_capacity()
     }
 
-    pub const fn arena_end(&self) -> usize {
-        self.arena_start()
+    pub const fn program_end(&self) -> usize {
+        self.program_start()
             + if matches!(self.calendar_type, CalendarType::Vec) {
-                self.arena_count
+                self.program_count
             } else {
-                self.arena_capacity()
+                self.program_capacity()
             }
     }
 
     pub const fn metadata_start(&self) -> usize {
-        self.arena_end()
+        self.program_end()
     }
 
     pub const fn types_start(&self) -> usize {
@@ -585,8 +584,8 @@ impl Package {
             || self.calendar_type == CalendarType::Vec
                 && (self.type_count > CalendarType::Vec.type_capacity()
                     || self.label_count > CalendarType::Vec.label_capacity()
-                    || self.arena_start() + self.arena_count > usize::from(U14_MAX) + 1
-                    || self.rom.len() != self.arena_end() + CalendarMetadata::WORD_COUNT))
+                    || self.program_start() + self.program_count > usize::from(U14_MAX) + 1
+                    || self.rom.len() != self.program_end() + CalendarMetadata::WORD_COUNT))
             || self.rom.iter().any(|word| *word > U14_MAX)
             || (self.calendar_type != CalendarType::Vec
                 && self.ram.len() != self.calendar_type.ram_capacity())
@@ -615,7 +614,7 @@ impl Package {
         bytes.extend_from_slice(self.version.as_bytes());
         bytes.push(self.calendar_type as u8);
         if self.calendar_type == CalendarType::Vec {
-            for count in [self.type_count, self.label_count, self.arena_count] {
+            for count in [self.type_count, self.label_count, self.program_count] {
                 let count = u16::try_from(count).map_err(|_| postcard::Error::SerdeSerCustom)?;
                 bytes.extend_from_slice(&count.to_le_bytes());
             }
@@ -703,7 +702,7 @@ impl Package {
             26 => CalendarType::CalendarRam128,
             _ => return Err(invalid()),
         };
-        let (type_count, label_count, arena_count, image_start) =
+        let (type_count, label_count, program_count, image_start) =
             if calendar_type == CalendarType::Vec {
                 let counts_end = image_start.checked_add(6).ok_or_else(invalid)?;
                 let counts = bytes.get(image_start..counts_end).ok_or_else(|| {
@@ -714,24 +713,24 @@ impl Package {
                 };
                 let type_count = count(0);
                 let label_count = count(2);
-                let arena_count = count(4);
+                let program_count = count(4);
                 if type_count > CalendarType::Vec.type_capacity()
                     || label_count > CalendarType::Vec.label_capacity()
-                    || 2 * type_count + 2 * label_count + arena_count > usize::from(U14_MAX) + 1
+                    || 2 * type_count + 2 * label_count + program_count > usize::from(U14_MAX) + 1
                 {
                     return Err(invalid());
                 }
-                (type_count, label_count, arena_count, counts_end)
+                (type_count, label_count, program_count, counts_end)
             } else {
                 (
                     calendar_type.type_capacity(),
                     calendar_type.label_capacity(),
-                    calendar_type.arena_capacity(),
+                    calendar_type.program_capacity(),
                     image_start,
                 )
             };
         let memory_words = if calendar_type == CalendarType::Vec {
-            2 * type_count + 2 * label_count + arena_count + CalendarMetadata::WORD_COUNT
+            2 * type_count + 2 * label_count + program_count + CalendarMetadata::WORD_COUNT
         } else {
             calendar_type.memory_words()
         };
@@ -805,7 +804,14 @@ impl Package {
                 postcard::from_bytes(&bytes[_source_start.._source_end])?
             };
             let mut package = if calendar_type == CalendarType::Vec {
-                Self::new_vec_with_ram(type_count, label_count, arena_count, words, ram, source_map)
+                Self::new_vec_with_ram(
+                    type_count,
+                    label_count,
+                    program_count,
+                    words,
+                    ram,
+                    source_map,
+                )
             } else {
                 Self::new_with_ram(calendar_type, words, ram, source_map)
             };
@@ -820,7 +826,7 @@ impl Package {
                 Self::new_vec_with_ram(
                     type_count,
                     label_count,
-                    arena_count,
+                    program_count,
                     words,
                     ram,
                     SourceMap::default(),
@@ -849,8 +855,8 @@ impl Calendar for Package {
         &self.rom[start..start + capacity]
     }
 
-    fn arena_words(&self) -> &[ArenaWord] {
-        &self.rom[self.arena_start()..self.metadata_start()]
+    fn program_words(&self) -> &[U14] {
+        &self.rom[self.program_start()..self.metadata_start()]
     }
 
     fn ram_bytes_mut(&mut self) -> &mut [U7] {
@@ -908,9 +914,9 @@ impl Memory for Package {
             .rom
             .get(self.label_kinds_start() + label_index)
             .ok_or(MemoryError::OutOfRange)? as U7;
-        let arena_end = self.metadata_start();
+        let program_end = self.metadata_start();
         if self.get_type(kind.into()).ok() == Some(CalendarValueType::Label)
-            && usize::from(day) >= arena_end
+            && usize::from(day) >= program_end
         {
             return Err(MemoryError::OutOfRange);
         }
@@ -924,7 +930,7 @@ impl Memory for Package {
 
     fn read_rom_word(&self, index: U14) -> Result<U14, MemoryError> {
         let address = usize::from(index);
-        if !(self.arena_start()..self.metadata_start()).contains(&address) {
+        if !(self.program_start()..self.metadata_start()).contains(&address) {
             return Err(MemoryError::OutOfRange);
         }
         self.rom

@@ -1,10 +1,10 @@
-//! Compile session: sparse schedule drafts, a shared instruction arena, and label-index cursors.
+//! Compile session: sparse schedule drafts, an instruction buffer, and label-index cursors.
 
 use crate::loader::{MemPacker, Packer};
 use crate::SlotAddress;
 use crate::TypeExpr;
 use nineto5_ast::SourceSchedule;
-use nineto5_core::{ArenaIndex, ArenaWord, CalendarDay, U14, U14_MAX, U7};
+use nineto5_core::{CalendarDay, U14, U14_MAX, U7};
 use nineto5_lang::bytecode::{encode_branch_expression, BranchExpression};
 use nineto5_lang::{
     BytecodeSlot, CalendarMetadata, CalendarType, CalendarValueType, InstructionRef, Label,
@@ -18,15 +18,15 @@ use std::collections::{BTreeMap, HashMap};
 use crate::SyscallMapping;
 use anyhow::Context;
 
-/// Compile-time staging arena shared by schedules before final calendar layout.
+/// Compile-time staging program shared by schedules before final calendar layout.
 /// It stores pending SCK paths separately from the runtime path encoding.
 #[derive(Debug, Clone)]
-pub(crate) struct InstructionArena {
+pub(crate) struct InstructionBuffer {
     next_offset: usize,
-    instructions: HashMap<ArenaIndex, BytecodeSlot<crate::lower::PendingRecordPathItem>>,
+    instructions: HashMap<U14, BytecodeSlot<crate::lower::PendingRecordPathItem>>,
 }
 
-impl Default for InstructionArena {
+impl Default for InstructionBuffer {
     fn default() -> Self {
         Self {
             next_offset: 1,
@@ -35,13 +35,13 @@ impl Default for InstructionArena {
     }
 }
 
-impl InstructionArena {
+impl InstructionBuffer {
     pub fn intern(
         &mut self,
         slot: &BytecodeSlot<crate::lower::PendingRecordPathItem>,
     ) -> InstructionRef {
-        let word_offset = ArenaIndex::try_from(self.next_offset)
-            .expect("instruction arena exceeds U14 word offsets");
+        let word_offset =
+            U14::try_from(self.next_offset).expect("instruction buffer exceeds U14 word offsets");
         assert!(self.next_offset <= usize::from(U14_MAX));
         self.next_offset += 1;
         self.instructions.insert(word_offset, slot.clone());
@@ -52,7 +52,7 @@ impl InstructionArena {
 
     pub fn instruction_at(
         &self,
-        offset: ArenaIndex,
+        offset: U14,
     ) -> Option<&BytecodeSlot<crate::lower::PendingRecordPathItem>> {
         self.instructions.get(&offset)
     }
@@ -61,7 +61,7 @@ impl InstructionArena {
 fn absolute_label_index(index: U14, label_start: usize) -> anyhow::Result<U14> {
     let absolute = label_start
         .checked_add(usize::from(index))
-        .context("label arena index overflow")?;
+        .context("label index overflow")?;
     U14::try_from(absolute).context("absolute label index exceeds U14")
 }
 
@@ -132,7 +132,7 @@ fn compact_slot_paths(
             .get(usize::from(base.index()))
             .context("record path base label is missing")?
             .kind;
-        let root = ArenaIndex::from(root);
+        let root = U14::from(root);
         let (path, type_index) =
             compact_record_path(&slot.extra_args, root, labels, types, type_spans, records)
                 .with_context(|| {
@@ -160,7 +160,7 @@ fn compact_slot_paths(
             .get(usize::from(base.index()))
             .context("branch record path base label is missing")?
             .kind;
-        let root = ArenaIndex::from(root);
+        let root = U14::from(root);
         let (path, type_index) = compact_record_path(
             &slot.branch_record_path,
             root,
@@ -183,18 +183,18 @@ fn compact_slot_paths(
 
 fn compact_record_path(
     path: &[crate::lower::PendingRecordPathItem],
-    root_type: ArenaIndex,
+    root_type: U14,
     labels: &[Label],
     types: &[CalendarValueType],
     type_spans: &[U14],
     records: &[CalendarRecordType],
-) -> anyhow::Result<(Vec<RecordPathItem>, ArenaIndex)> {
+) -> anyhow::Result<(Vec<RecordPathItem>, U14)> {
     use crate::lower::PendingRecordPathStep as Pending;
-    let decode = |index: ArenaIndex| {
+    let decode = |index: U14| {
         CalendarValueType::from_slice(index, types)
             .ok_or_else(|| anyhow::anyhow!("invalid type index {index} in record path"))
     };
-    let span = |index: ArenaIndex| {
+    let span = |index: U14| {
         CalendarValueType::span_at(index, type_spans)
             .map(|span| usize::from(span.max(1)))
             .ok_or_else(|| anyhow::anyhow!("invalid element span for type {index}"))
@@ -250,11 +250,11 @@ fn compact_record_path(
                 offset = offset
                     .checked_add(
                         usize::from(index)
-                            .checked_mul(span(ArenaIndex::from(element))?)
+                            .checked_mul(span(U14::from(element))?)
                             .context("array offset overflow")?,
                     )
                     .context("record path offset overflow")?;
-                kind_index = ArenaIndex::from(element);
+                kind_index = U14::from(element);
                 kind = decode(kind_index)?;
             }
             Pending::LabelIndex(label_index) => {
@@ -268,7 +268,7 @@ fn compact_record_path(
                     .context("unknown label used as a record array index")?;
                 anyhow::ensure!(
                     matches!(
-                        decode(ArenaIndex::from(target.kind))?,
+                        decode(U14::from(target.kind))?,
                         CalendarValueType::U7
                             | CalendarValueType::I7
                             | CalendarValueType::U14
@@ -278,11 +278,10 @@ fn compact_record_path(
                 );
                 output.push(RecordPathItem::index_label(
                     label_index,
-                    U14::try_from(span(ArenaIndex::from(element))?)
-                        .context("array stride exceeds U14")?,
+                    U14::try_from(span(U14::from(element))?).context("array stride exceeds U14")?,
                     count,
                 ));
-                kind_index = ArenaIndex::from(element);
+                kind_index = U14::from(element);
                 kind = decode(kind_index)?;
             }
             Pending::Dereference => {
@@ -291,7 +290,7 @@ fn compact_record_path(
                     anyhow::bail!("dereference in record path requires a pointer")
                 };
                 output.push(RecordPathItem::new(RecordPathStep::Dereference));
-                kind_index = ArenaIndex::from(target);
+                kind_index = U14::from(target);
                 kind = decode(kind_index)?;
             }
             Pending::Reference => {
@@ -322,7 +321,7 @@ fn compact_record_path(
 }
 
 fn array_length(
-    type_index: ArenaIndex,
+    type_index: U14,
     types: &[CalendarValueType],
     type_spans: &[U14],
 ) -> anyhow::Result<U14> {
@@ -335,20 +334,20 @@ fn array_length(
     };
     let array_span = CalendarValueType::span_at(type_index, type_spans)
         .context("array type has no span entry")?;
-    let element_span = CalendarValueType::span_at(ArenaIndex::from(element), type_spans)
+    let element_span = CalendarValueType::span_at(U14::from(element), type_spans)
         .context("array element type has no span entry")?
         .max(1);
     Ok(array_span / element_span)
 }
 
-fn encode_path(words: &mut Vec<ArenaWord>, path: &[RecordPathItem], type_index: ArenaIndex) {
+fn encode_path(words: &mut Vec<U14>, path: &[RecordPathItem], type_index: U14) {
     assert!(
         path.iter()
             .all(|item| !matches!(item.step, RecordPathStep::Stop)),
-        "Stop is an arena terminator and is not encoded in record paths"
+        "Stop is a record-path terminator and is not encoded in record paths"
     );
     for item in path {
-        words.push(item.step as u8 as ArenaWord);
+        words.push(item.step as u8 as U14);
         match item.step {
             RecordPathStep::Offset | RecordPathStep::Length => {
                 words.push(item.operand.expect("record path payload is missing"));
@@ -368,12 +367,12 @@ fn encode_path(words: &mut Vec<ArenaWord>, path: &[RecordPathItem], type_index: 
         path.last().map(|item| item.step),
         Some(RecordPathStep::Length)
     ) {
-        words.push(RecordPathStep::Stop as u8 as ArenaWord);
+        words.push(RecordPathStep::Stop as u8 as U14);
         words.push(type_index);
     }
 }
 
-fn encode_instruction_words(slot: &BytecodeSlot) -> Vec<ArenaWord> {
+fn encode_instruction_words(slot: &BytecodeSlot) -> Vec<U14> {
     let mut words = vec![slot.bytecode.opcode_id()];
     if let Some(argument) = slot.bytecode.opcode_argument() {
         words.push(argument);
@@ -417,7 +416,7 @@ fn encode_instruction_words(slot: &BytecodeSlot) -> Vec<ArenaWord> {
 struct DraftDay {
     byte: U7,
     source_day: Option<u32>,
-    slots: [ArenaIndex; BITS_PER_DAY as usize],
+    slots: [U14; BITS_PER_DAY as usize],
     sources: [Option<SourceMapInstruction>; BITS_PER_DAY as usize],
 }
 
@@ -450,7 +449,7 @@ pub struct Compiler {
     /// Deduplicated type table under construction, populated on demand.
     types: Vec<CalendarValueType>,
     type_spans: Vec<U14>,
-    type_indices: HashMap<TypeExpr, ArenaIndex>,
+    type_indices: HashMap<TypeExpr, U14>,
     /// Sparse bytes for deferred value labels.
     data_days: BTreeMap<i32, DraftDay>,
     /// Sparse day maps, one per schedule. Keys are day offsets from that
@@ -458,7 +457,7 @@ pub struct Compiler {
     schedule_days: Vec<BTreeMap<i32, DraftDay>>,
     pub(crate) schedule_origins: Vec<i32>,
     /// Shared sparse instruction stream. Slot maps only retain references into it.
-    pub(crate) instruction_words: InstructionArena,
+    pub(crate) instruction_words: InstructionBuffer,
     pub data_start: i32,
     pub data_end: i32,
     pub entry: u32,
@@ -561,7 +560,7 @@ impl Compiler {
             data_days: BTreeMap::new(),
             schedule_days: Vec::new(),
             schedule_origins: Vec::new(),
-            instruction_words: InstructionArena::default(),
+            instruction_words: InstructionBuffer::default(),
             data_start: 0,
             data_end: 0,
             entry: 0,
@@ -648,7 +647,7 @@ impl Compiler {
         }
         // Assemble the selected profile directly. The fixed Calendar32k type
         // has different table boundaries from Calendar8k, so using it as an
-        // intermediate silently shifts the smaller profile's arena.
+        // intermediate silently shifts the smaller profile's program.
         let calendar_type = self.calendar_type;
         let label_count = compiled_labels.len();
         let dynamic = calendar_type == CalendarType::Vec;
@@ -662,16 +661,16 @@ impl Compiler {
         } else {
             calendar_type.label_capacity()
         };
-        let arena_start = 2 * type_capacity + 2 * label_capacity;
+        let program_start = 2 * type_capacity + 2 * label_capacity;
         let memory_words = if dynamic {
             usize::from(U14_MAX) + 1
         } else {
             calendar_type.memory_words()
         };
-        let arena_capacity = if dynamic {
-            memory_words.saturating_sub(arena_start)
+        let program_capacity = if dynamic {
+            memory_words.saturating_sub(program_start)
         } else {
-            calendar_type.arena_capacity()
+            calendar_type.program_capacity()
         };
         let mut type_table = vec![CalendarValueType::EMPTY; type_capacity];
         type_table[..self.types.len()].copy_from_slice(&self.types);
@@ -698,7 +697,7 @@ impl Compiler {
             "calendar has more than {} labels",
             label_capacity
         );
-        let staged_arena = self.instruction_words;
+        let staged_program = self.instruction_words;
         anyhow::ensure!(
             self.types.len() <= type_capacity,
             "calendar has more than {} types",
@@ -707,7 +706,7 @@ impl Compiler {
         source_map.type_count = self.types.len();
         let program_days = self.data_start.clamp(0, memory_words as i32) as usize;
         source_map.program_map_size =
-            U14::try_from(program_days).context("program map size does not fit the source map")?;
+            U14::try_from(program_days).context("program day count does not fit the source map")?;
         anyhow::ensure!(
             compiled_labels.is_empty()
                 || label_start + compiled_labels.len() - 1 <= usize::from(U14_MAX),
@@ -746,7 +745,7 @@ impl Compiler {
                 if staged_offset == 0 {
                     continue;
                 }
-                let Some(slot) = staged_arena.instruction_at(staged_offset).cloned() else {
+                let Some(slot) = staged_program.instruction_at(staged_offset).cloned() else {
                     anyhow::bail!("invalid staged instruction offset {staged_offset}");
                 };
                 let mut slot = compact_slot_paths(
@@ -758,27 +757,27 @@ impl Compiler {
                 )?;
                 relocate_slot_labels(&mut slot, label_start)?;
                 let words = encode_instruction_words(&slot);
-                let offset = ArenaIndex::try_from(opcode_words.len())
-                    .context("opcode arena exceeds U14 addresses")?;
+                let offset = U14::try_from(opcode_words.len())
+                    .context("opcode program exceeds U14 addresses")?;
                 let end = opcode_words
                     .len()
                     .checked_add(words.len())
-                    .ok_or_else(|| anyhow::anyhow!("instruction arena length overflow"))?;
+                    .ok_or_else(|| anyhow::anyhow!("instruction buffer length overflow"))?;
                 anyhow::ensure!(
                     end <= usize::from(U14_MAX),
-                    "opcode arena exceeds U14 addresses"
+                    "opcode program exceeds U14 addresses"
                 );
                 opcode_words.extend_from_slice(&words);
                 let slot_address = SlotAddress::at_index(day as i32, hour as u8);
                 let source_slot =
                     &mut source_map.days.entry(slot_address.day).or_default().slots[hour];
-                let instruction_address = arena_start
+                let instruction_address = program_start
                     .checked_add(usize::from(offset))
                     .context("instruction address overflow")?;
-                source_slot.instruction = ArenaIndex::try_from(instruction_address)
+                source_slot.instruction = U14::try_from(instruction_address)
                     .context("instruction address does not fit U14")?;
                 source_map
-                    .arena_to_compiled_day
+                    .program_to_compiled_day
                     .insert(source_slot.instruction, day as U14);
                 source_slot.source = draft.sources[hour].clone().unwrap_or_default();
             }
@@ -789,9 +788,8 @@ impl Compiler {
             }
         }
         // Keep a real halt at the end of executable ROM so falling through
-        // the final authored instruction halts instead of decoding the
-        // program map as another opcode. It belongs to opcode/ROM size, but
-        // has no source slot or program-map entry.
+        // the final authored instruction halts. It has no source slot or
+        // program-map entry.
         let terminal_halt_pc = opcode_words.len();
         opcode_words.extend(encode_instruction_words(&BytecodeSlot::new(
             nineto5_lang::Bytecode::default(),
@@ -804,7 +802,7 @@ impl Compiler {
             if type_table[usize::from(label.kind)] == CalendarValueType::Label {
                 continue;
             }
-            let span = CalendarValueType::span_at(ArenaIndex::from(label.kind), &type_spans)
+            let span = CalendarValueType::span_at(U14::from(label.kind), &type_spans)
                 .context("label has an invalid data type")?;
             data_end = data_end.max(
                 usize::from(label.day)
@@ -827,14 +825,10 @@ impl Compiler {
         );
         let ram_bytes_len = data_end.saturating_sub(program_days);
         let opcode_end = opcode_words.len();
-        let program_map_start = opcode_end;
-        let ram_data_start = program_map_start
-            .checked_add(program_days)
-            .context("program map end overflow")?;
-        let arena_end = ram_data_start;
+        let program_end = opcode_end;
         anyhow::ensure!(
-            arena_end <= arena_capacity,
-            "compiled opcodes and ROM exceed the calendar arena"
+            program_end <= program_capacity,
+            "compiled opcodes and ROM exceed the calendar program"
         );
         anyhow::ensure!(
             ram_bytes_len.saturating_add(3)
@@ -846,25 +840,28 @@ impl Compiler {
             "compiled data leaves no space for the runtime stack in the selected RAM profile"
         );
         anyhow::ensure!(
-            arena_start + arena_end <= memory_words,
+            program_start + program_end <= memory_words,
             "compiled image does not fit calendar type {} ({} U14 words)",
             self.calendar_type.name(),
             memory_words
         );
         source_map.opcode_end =
             U14::try_from(opcode_end).context("opcode end does not fit in U14")?;
-        source_map.arena_size =
-            U14::try_from(arena_end).context("arena size does not fit in U14")?;
+        source_map.program_size =
+            U14::try_from(program_end).context("program size does not fit in U14")?;
 
-        let empty_pc = U14::try_from(arena_start + terminal_halt_pc)
+        let empty_pc = U14::try_from(program_start + terminal_halt_pc)
             .context("empty program PC does not fit U14")?;
-        let mut program_map = program_map
-            .into_iter()
-            .map(|pc| {
-                pc.map(|pc| pc.saturating_add(arena_start as U14))
-                    .unwrap_or(empty_pc)
-            })
-            .collect::<Vec<_>>();
+        for (day, pc) in program_map.into_iter().enumerate() {
+            let Some(pc) = pc else {
+                continue;
+            };
+            let day = U14::try_from(day).context("program map day does not fit in U14")?;
+            let pc = pc
+                .checked_add(program_start as U14)
+                .context("program map opcode address overflow")?;
+            source_map.program_map.insert(day, pc);
+        }
         let ram_capacity = if dynamic {
             usize::from(U14_MAX) + 1
         } else {
@@ -913,7 +910,7 @@ impl Compiler {
                     .with_context(|| {
                         format!("instruction label has no instruction on day {logical_day}")
                     })?;
-                arena_start
+                program_start
                     .checked_add(usize::from(pc))
                     .context("instruction label address overflow")?
             } else {
@@ -922,18 +919,17 @@ impl Compiler {
             };
             if type_table[usize::from(label.kind)] == CalendarValueType::Label {
                 anyhow::ensure!(
-                    day < arena_start + arena_capacity,
-                    "code label address exceeds calendar arena"
+                    day < program_start + program_capacity,
+                    "code label address exceeds calendar program"
                 );
             } else {
                 anyhow::ensure!(day < ram.len(), "value label address exceeds RAM");
             }
             *destination = U14::try_from(day).context("label address does not fit in U14")?;
         }
-        let mut arena_words = opcode_words;
-        arena_words.append(&mut program_map);
+        let program_words = opcode_words;
         let metadata_start = if dynamic {
-            arena_start + arena_end
+            program_start + program_end
         } else {
             calendar_type.metadata_start()
         };
@@ -952,7 +948,7 @@ impl Compiler {
         image[labels_start..labels_start + label_capacity].copy_from_slice(&labels);
         let label_kinds_start = labels_start + label_capacity;
         image[label_kinds_start..label_kinds_start + label_capacity].copy_from_slice(&label_kinds);
-        image[arena_start..arena_start + arena_words.len()].copy_from_slice(&arena_words);
+        image[program_start..program_start + program_words.len()].copy_from_slice(&program_words);
         let entry_name = self
             .schedule_names
             .iter()
@@ -969,11 +965,10 @@ impl Compiler {
             .and_then(|name| self.schedule_first_instructions.get(name))
             .and_then(|(day, _)| usize::try_from(*day).ok())
             .and_then(|day| code_day_to_pc.get(day).copied().flatten())
-            .map(|pc| pc.saturating_add(arena_start as U14))
+            .map(|pc| pc.saturating_add(program_start as U14))
             .or_else(|| {
-                // The finalized program map fills empty days with the
-                // terminal halt address. Search the unfilled map instead so
-                // an entry with gaps starts at its first real instruction.
+                // Search only populated days so an entry with gaps starts at
+                // its first real instruction.
                 let schedule = source_map.schedules.get(self.entry as usize)?;
                 let start = usize::from(schedule.start);
                 let end = start
@@ -988,7 +983,7 @@ impl Compiler {
                     .get(day)
                     .copied()
                     .flatten()
-                    .map(|pc| pc.saturating_add(arena_start as U14))
+                    .map(|pc| pc.saturating_add(program_start as U14))
             })
             .unwrap_or(empty_pc);
         metadata.start_address = explicit_main.unwrap_or(first_instruction);
@@ -997,7 +992,7 @@ impl Compiler {
             Ok(Package::new_vec_with_ram(
                 type_capacity,
                 label_capacity,
-                arena_end,
+                program_end,
                 image,
                 ram,
                 source_map,
@@ -1036,7 +1031,7 @@ impl Compiler {
         key: TypeExpr,
         descriptor: CalendarValueType,
         span: U14,
-    ) -> anyhow::Result<ArenaIndex> {
+    ) -> anyhow::Result<U14> {
         if let Some(&index) = self.type_indices.get(&key) {
             return Ok(index);
         }
@@ -1045,7 +1040,7 @@ impl Compiler {
             "calendar supports at most {} types",
             self.calendar_type.type_capacity()
         );
-        let index = ArenaIndex::try_from(self.types.len())?;
+        let index = U14::try_from(self.types.len())?;
         self.types.push(descriptor);
         self.type_spans.push(span);
         self.type_indices.insert(key, index);
@@ -1057,7 +1052,7 @@ impl Compiler {
         key: TypeExpr,
         element: TypeExpr,
         size: U14,
-    ) -> anyhow::Result<ArenaIndex> {
+    ) -> anyhow::Result<U14> {
         if let Some(&index) = self.type_indices.get(&key) {
             return Ok(index);
         }
@@ -1080,11 +1075,7 @@ impl Compiler {
         )
     }
 
-    fn intern_pointer_type(
-        &mut self,
-        key: TypeExpr,
-        target: TypeExpr,
-    ) -> anyhow::Result<ArenaIndex> {
+    fn intern_pointer_type(&mut self, key: TypeExpr, target: TypeExpr) -> anyhow::Result<U14> {
         if let Some(&index) = self.type_indices.get(&key) {
             return Ok(index);
         }
@@ -1099,7 +1090,7 @@ impl Compiler {
         )
     }
 
-    pub(crate) fn intern_kind(&mut self, kind: TypeExpr) -> anyhow::Result<ArenaIndex> {
+    pub(crate) fn intern_kind(&mut self, kind: TypeExpr) -> anyhow::Result<U14> {
         use TypeExpr as Kind;
 
         if let Some(&index) = self.type_indices.get(&kind) {

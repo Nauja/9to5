@@ -87,7 +87,7 @@ pub struct SdMemory<
     DEVICE,
     const TYPE_CAPACITY: usize = { Calendar32k::TYPE_CAPACITY },
     const LABEL_CAPACITY: usize = { Calendar32k::LABEL_CAPACITY },
-    const ARENA_CAPACITY: usize = { Calendar32k::ARENA_CAPACITY },
+    const PROGRAM_CAPACITY: usize = { Calendar32k::PROGRAM_CAPACITY },
 > {
     device: RefCell<DEVICE>,
     cache: RefCell<BlockCache>,
@@ -99,7 +99,7 @@ pub struct SdMemory<
         fn() -> (
             [(); TYPE_CAPACITY],
             [(); LABEL_CAPACITY],
-            [(); ARENA_CAPACITY],
+            [(); PROGRAM_CAPACITY],
         ),
     >,
 }
@@ -108,8 +108,8 @@ impl<
         DEVICE,
         const TYPE_CAPACITY: usize,
         const LABEL_CAPACITY: usize,
-        const ARENA_CAPACITY: usize,
-    > SdMemory<DEVICE, TYPE_CAPACITY, LABEL_CAPACITY, ARENA_CAPACITY>
+        const PROGRAM_CAPACITY: usize,
+    > SdMemory<DEVICE, TYPE_CAPACITY, LABEL_CAPACITY, PROGRAM_CAPACITY>
 where
     DEVICE: SdBlockDevice,
 {
@@ -117,9 +117,9 @@ where
     const TYPE_SPANS_START: usize = TYPE_CAPACITY;
     const LABELS_START: usize = 2 * TYPE_CAPACITY;
     const LABEL_KINDS_START: usize = Self::LABELS_START + LABEL_CAPACITY;
-    const ARENA_START: usize = 2 * TYPE_CAPACITY + 2 * LABEL_CAPACITY;
-    const ARENA_END: usize = Self::ARENA_START + ARENA_CAPACITY;
-    const METADATA_START: usize = Self::ARENA_END;
+    const PROGRAM_START: usize = 2 * TYPE_CAPACITY + 2 * LABEL_CAPACITY;
+    const PROGRAM_END: usize = Self::PROGRAM_START + PROGRAM_CAPACITY;
+    const METADATA_START: usize = Self::PROGRAM_END;
     const IMAGE_WORDS: usize = Self::METADATA_START + Calendar32k::METADATA_WORDS;
 
     /// Create a view over a calendar image stored in consecutive SD blocks.
@@ -146,7 +146,7 @@ where
         spi: SPI,
         delay: DELAYER,
         base_block: u32,
-    ) -> SdMemory<SdCard<SPI, DELAYER>, TYPE_CAPACITY, LABEL_CAPACITY, ARENA_CAPACITY>
+    ) -> SdMemory<SdCard<SPI, DELAYER>, TYPE_CAPACITY, LABEL_CAPACITY, PROGRAM_CAPACITY>
     where
         SPI: SpiDevice<u8>,
         DELAYER: DelayNs,
@@ -203,10 +203,10 @@ where
         Ok((block, byte_offset % SD_BLOCK_SIZE))
     }
 
-    fn arena_limit(&self) -> usize {
+    fn program_limit(&self) -> usize {
         self.memory_end
             .saturating_sub(Calendar32k::METADATA_WORDS)
-            .min(Self::ARENA_END)
+            .min(Self::PROGRAM_END)
     }
 
     fn with_block<R>(
@@ -243,8 +243,8 @@ impl<
         DEVICE,
         const TYPE_CAPACITY: usize,
         const LABEL_CAPACITY: usize,
-        const ARENA_CAPACITY: usize,
-    > Memory for SdMemory<DEVICE, TYPE_CAPACITY, LABEL_CAPACITY, ARENA_CAPACITY>
+        const PROGRAM_CAPACITY: usize,
+    > Memory for SdMemory<DEVICE, TYPE_CAPACITY, LABEL_CAPACITY, PROGRAM_CAPACITY>
 where
     DEVICE: SdBlockDevice,
 {
@@ -319,7 +319,7 @@ where
         let day = self.read_image_word(Self::LABELS_START + index)?;
         let kind = self.read_image_word(Self::LABEL_KINDS_START + index)? as u8;
         if self.get_type(kind.into()).ok() == Some(CalendarValueType::Label)
-            && usize::from(day) >= self.arena_limit()
+            && usize::from(day) >= self.program_limit()
         {
             return Err(MemoryError::OutOfRange);
         }
@@ -333,7 +333,7 @@ where
 
     fn read_rom_word(&self, index: U14) -> Result<U14, MemoryError> {
         let address = usize::from(index);
-        if !(Self::ARENA_START..self.arena_limit()).contains(&address) {
+        if !(Self::PROGRAM_START..self.program_limit()).contains(&address) {
             return Err(MemoryError::OutOfRange);
         }
         self.read_image_word(usize::from(index))

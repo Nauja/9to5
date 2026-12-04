@@ -52,7 +52,7 @@ lower addresses
 ├───────────────────────────────────┤
 │ Label type table                  │  address-space/type for each label
 ├───────────────────────────────────┤
-│ Shared arena                      │  opcodes and program map
+│ Program                           │  executable opcodes
 ├───────────────────────────────────┤
 │ Calendar metadata  1 word         │  start_address
 └───────────────────────────────────┘

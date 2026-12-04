@@ -1,7 +1,7 @@
 //! Host-side character and value I/O services.
 
 use crate::machine::MachineError;
-use crate::{ArenaIndex, Memory, U14};
+use crate::{Memory, U14};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum IoReadError {
@@ -15,16 +15,16 @@ pub trait IoService {
     fn print_value(
         &self,
         _day_index: U14,
-        _type_index: ArenaIndex,
+        _type_index: U14,
         _memory: &dyn Memory,
         _newline: bool,
     ) -> Result<(), MachineError> {
         Ok(())
     }
-    fn print_trace(&self, _instruction_pointers: &[ArenaIndex]) {}
+    fn print_trace(&self, _instruction_pointers: &[U14]) {}
     /// Report a failed machine execution. Hosts may print the address-only
     /// trace and error to a diagnostic console.
-    fn report_machine_error(&self, _instruction_pointers: &[ArenaIndex], _error: MachineError) {}
+    fn report_machine_error(&self, _instruction_pointers: &[U14], _error: MachineError) {}
     fn read(&self) -> Result<char, IoReadError>;
     fn unread(&self, character: char);
     fn flush(&self) {}

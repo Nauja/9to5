@@ -13,22 +13,23 @@ small host.
 ## Decision
 
 Compile parsed instructions into a finite bytecode instruction set. Store the
-bytecode and its operands as consecutive U14 words in the calendar arena. Each
+bytecode and its operands as consecutive U14 words in the calendar program. Each
 instruction starts with an opcode ID; opcode arguments and any record-path
 extension words follow it. A terminal halt is included at the end of the ROM
 instruction stream.
 
-The arena also contains a program map from logical program days to instruction
-addresses. The map lets the source map and tools relate authored calendar days
-to compiled code. The machine executes the linear instruction stream from its
-entry address; branch and call instructions jump directly to code-label
-addresses. Source dates and hour slots do not control run-time stepping.
+The source map stores a program map from logical program days to instruction
+addresses. This lets tools relate authored calendar days to compiled code. The
+machine executes the linear instruction stream from its entry address; branch
+and call instructions jump directly to code-label addresses. Source dates and
+hour slots do not control run-time stepping.
 
-The SCK lays out the type descriptors and spans, label table, and arena in the
-calendar image. The arena contains the instruction stream, program map, and
-writable data. Labels resolve to either instruction addresses or writable
-data addresses. Source maps retain optional source positions for tools and
-diagnostics; they are not required to decode or execute bytecode.
+The SCK lays out the type descriptors and spans, label table, and program in the
+calendar image. The program contains the instruction stream, while writable
+data and the stack occupy separate RAM. Labels resolve to either instruction
+addresses or writable data addresses. Source maps retain optional source
+positions for tools and diagnostics; they are not required to decode or execute
+bytecode.
 
 Record paths are lowered at compile time. Field selections and literal array
 indices become offsets; dynamic label indices retain their label address,
@@ -36,7 +37,7 @@ element stride, and array bound. Pointer dereferences remain explicit runtime
 steps. A path ends with its final type-table index, except a length operation,
 whose result is always U14.
 
-Each arena word stores one U14 value. Opcode IDs, path-step IDs, and operands
+Each program word stores one U14 value. Opcode IDs, path-step IDs, and operands
 are not packed together into a smaller byte representation.
 
 ## Consequences

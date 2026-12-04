@@ -1,11 +1,11 @@
 //! Host-side formatting for values printed from calendar memory.
 
-use nineto5_core::{ArenaIndex, U14};
+use nineto5_core::U14;
 use nineto5_lang::{day_to_iso, CalendarValueType, MachineError, Memory, RecordType};
 
 pub fn format_value_at(
     day: U14,
-    type_index: ArenaIndex,
+    type_index: U14,
     memory: &dyn Memory,
     records: &[RecordType],
 ) -> Result<String, MachineError> {
@@ -18,7 +18,7 @@ pub fn format_value_at(
     Ok(format_value(type_index, &bytes, memory, records, 0))
 }
 
-fn get_kind(index: ArenaIndex, memory: &dyn Memory) -> Option<CalendarValueType> {
+fn get_kind(index: U14, memory: &dyn Memory) -> Option<CalendarValueType> {
     CalendarValueType::from_table(index, &mut |type_index| memory.get_type(type_index).ok())
 }
 
@@ -31,7 +31,7 @@ fn read_bytes(day: U14, span: U14, memory: &dyn Memory) -> Result<Vec<u8>, Machi
 }
 
 fn format_value(
-    type_index: ArenaIndex,
+    type_index: U14,
     bytes: &[u8],
     memory: &dyn Memory,
     records: &[RecordType],
@@ -45,7 +45,7 @@ fn format_value(
     };
     if let Some(target_type) = kind.pointer_target() {
         let day = decode_unsigned(bytes, 14) as U14;
-        let actual_type = ArenaIndex::from(target_type);
+        let actual_type = U14::from(target_type);
         let Some(target_kind) = get_kind(actual_type, memory) else {
             return day_to_iso(i32::from(day));
         };
@@ -64,10 +64,10 @@ fn format_value(
         return format_value(actual_type, &target_bytes, memory, records, depth + 1);
     }
     if kind == CalendarValueType::Type {
-        return format_type_name(decode_unsigned(bytes, 14) as ArenaIndex, memory, records, 0);
+        return format_type_name(decode_unsigned(bytes, 14) as U14, memory, records, 0);
     }
     if let Some(element_type) = kind.array_element() {
-        let element_type = ArenaIndex::from(element_type);
+        let element_type = U14::from(element_type);
         let Some(element_kind) = get_kind(element_type, memory) else {
             return "[]".to_owned();
         };
@@ -94,19 +94,13 @@ fn format_value(
         return format!("[{}]", values.join(", "));
     }
     if let Some(record_id) = kind.record_index() {
-        return format_record(
-            ArenaIndex::from(record_id),
-            bytes,
-            memory,
-            records,
-            depth + 1,
-        );
+        return format_record(U14::from(record_id), bytes, memory, records, depth + 1);
     }
     format_scalar(kind, bytes)
 }
 
 fn format_type_name(
-    type_index: ArenaIndex,
+    type_index: U14,
     memory: &dyn Memory,
     records: &[RecordType],
     depth: usize,
@@ -128,13 +122,10 @@ fn format_type_name(
             let element = kind.array_element().unwrap_or_default();
             format!(
                 "{}[{length}]",
-                format_type_name(ArenaIndex::from(element), memory, records, depth + 1),
+                format_type_name(U14::from(element), memory, records, depth + 1),
                 length = {
                     let total = memory.get_type_span(type_index).unwrap_or(0);
-                    let stride = memory
-                        .get_type_span(ArenaIndex::from(element))
-                        .unwrap_or(0)
-                        .max(1);
+                    let stride = memory.get_type_span(U14::from(element)).unwrap_or(0).max(1);
                     total / stride
                 }
             )
@@ -143,7 +134,7 @@ fn format_type_name(
             let target = kind.pointer_target().unwrap_or_default();
             format!(
                 "{}*",
-                format_type_name(ArenaIndex::from(target), memory, records, depth + 1)
+                format_type_name(U14::from(target), memory, records, depth + 1)
             )
         }
         Some(kind) if kind.is_record() => records
@@ -155,7 +146,7 @@ fn format_type_name(
 }
 
 fn format_record(
-    record_id: ArenaIndex,
+    record_id: U14,
     bytes: &[u8],
     memory: &dyn Memory,
     records: &[RecordType],

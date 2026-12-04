@@ -2,7 +2,7 @@
 
 use crate::std::vec::Vec;
 use crate::ImmediateValue;
-use nineto5_core::{ArenaWord, Char, F14, I14, I7, U14, U7};
+use nineto5_core::{Char, F14, I14, I7, U14, U7};
 use serde::ser::SerializeTuple;
 use serde::{Deserialize, Serialize};
 use smallvec::SmallVec;
@@ -22,7 +22,7 @@ pub enum BranchCondition {
     CompareGe = 6,
     CompareTrue = 7,
     CompareFalse = 8,
-    /// Read a typed condition expression from the next word in the instruction arena.
+    /// Read a typed condition expression from the next word in the instruction program.
     CompareExpr = 9,
 }
 
@@ -37,7 +37,7 @@ pub enum MergeMode {
 
 /// Expression operand attached to a dynamic handoff/consult opcode.
 ///
-/// This is stored as its own typed arena word, before any record-path steps.
+/// This is stored as its own typed program word, before any record-path steps.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub enum BranchExpression {
     Equal(ImmediateValue),
@@ -193,16 +193,16 @@ pub enum RecordPathStep {
     /// Follow a pointer at the current path location.
     Dereference,
     /// Resolve the path to its global day number instead of reading its value.
-    /// The following arena word is the type-table index for a pointer to the
+    /// The following program word is the type-table index for a pointer to the
     /// resolved value, and this step terminates the path.
     Reference,
     /// Resolve to the declared array length; this also terminates the path.
     Length,
-    /// Ends a variable-length record path in the instruction word arena.
+    /// Ends a variable-length record path in the instruction word program.
     Stop,
 }
 
-/// A record-path operation and its optional arena payloads.
+/// A record-path operation and its optional program payloads.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RecordPathItem {
     pub step: RecordPathStep,
@@ -244,8 +244,8 @@ impl RecordPathItem {
 
 const _: [(); 1] = [(); core::mem::size_of::<RecordPathStep>()];
 
-/// Decode a record-path step stored as its direct arena opcode.
-pub fn decode_record_path_step(word: ArenaWord) -> Option<RecordPathStep> {
+/// Decode a record-path step stored as its direct program opcode.
+pub fn decode_record_path_step(word: U14) -> Option<RecordPathStep> {
     match word {
         0 => Some(RecordPathStep::Offset),
         1 => Some(RecordPathStep::IndexLabel),
@@ -259,7 +259,7 @@ pub fn decode_record_path_step(word: ArenaWord) -> Option<RecordPathStep> {
 
 /// Encode a branch expression as a direct expression ID followed by its
 /// separately stored operand words.
-pub fn encode_branch_expression(value: &BranchExpression) -> Vec<ArenaWord> {
+pub fn encode_branch_expression(value: &BranchExpression) -> Vec<U14> {
     use BranchExpression as E;
     enum Operand {
         Immediate(ImmediateValue),
@@ -290,13 +290,13 @@ pub fn encode_branch_expression(value: &BranchExpression) -> Vec<ArenaWord> {
     match operand {
         Operand::Immediate(value) => {
             let (kind, bits) = match value {
-                ImmediateValue::U7(bits) => (0, ArenaWord::from(bits)),
-                ImmediateValue::I7(bits) => (1, ArenaWord::from(bits.bits())),
+                ImmediateValue::U7(bits) => (0, U14::from(bits)),
+                ImmediateValue::I7(bits) => (1, U14::from(bits.bits())),
                 ImmediateValue::U14(bits) => (2, bits),
                 ImmediateValue::Type(bits) => (3, bits),
                 ImmediateValue::I14(bits) => (4, bits.bits()),
                 ImmediateValue::F14(bits) => (5, bits.bits()),
-                ImmediateValue::Char(bits) => (6, ArenaWord::from(bits)),
+                ImmediateValue::Char(bits) => (6, U14::from(bits)),
             };
             words.push(kind);
             words.push(bits);
@@ -307,7 +307,7 @@ pub fn encode_branch_expression(value: &BranchExpression) -> Vec<ArenaWord> {
 }
 
 /// Number of operand words following a direct branch-expression ID.
-pub fn branch_expression_operand_words(id: ArenaWord) -> Option<usize> {
+pub fn branch_expression_operand_words(id: U14) -> Option<usize> {
     match id {
         0..=5 => Some(2),
         6..=17 => Some(1),
@@ -317,7 +317,7 @@ pub fn branch_expression_operand_words(id: ArenaWord) -> Option<usize> {
 
 /// Decode a direct branch-expression ID and its operand words, returning the
 /// expression and total number of words consumed.
-pub fn decode_branch_expression(words: &[ArenaWord]) -> Option<(BranchExpression, usize)> {
+pub fn decode_branch_expression(words: &[U14]) -> Option<(BranchExpression, usize)> {
     use BranchExpression as E;
     let id = *words.first()?;
     let operand = match id {
@@ -363,8 +363,8 @@ pub fn decode_branch_expression(words: &[ArenaWord]) -> Option<(BranchExpression
     Some((expression, if id <= 5 { 3 } else { 2 }))
 }
 
-/// Arena opcode. Its ID and any small enum/character argument are stored in
-/// separate U14 arena words; the in-memory representation is exactly two bytes.
+/// Program opcode. Its ID and any small enum/character argument are stored in
+/// separate U14 program words; the in-memory representation is exactly two bytes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[repr(u8)]
 pub enum Bytecode {
@@ -462,7 +462,7 @@ pub enum Bytecode {
     UnshelveAsData = 90,
 }
 
-/// Kind of payload stored in the arena word following an `Extended` opcode.
+/// Kind of payload stored in the program word following an `Extended` opcode.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[repr(u8)]
 pub enum ExtendedArgKind {
@@ -499,22 +499,22 @@ const _: [(); 2] = [(); core::mem::size_of::<Bytecode>()];
 impl Bytecode {
     /// Read the explicit `repr(u8)` discriminant. The payload types are all
     /// one-byte values, and the size assertion below guarantees this layout.
-    pub fn opcode_id(self) -> ArenaWord {
+    pub fn opcode_id(self) -> U14 {
         // SAFETY: `Bytecode` is `repr(u8)`, so its discriminant is the first
         // byte. The value is initialized because `self` is a valid enum.
-        unsafe { core::ptr::addr_of!(self).cast::<u8>().read() as ArenaWord }
+        unsafe { core::ptr::addr_of!(self).cast::<u8>().read() as U14 }
     }
 
     /// Return the enum/character argument stored after this opcode, if any.
-    pub fn opcode_argument(self) -> Option<ArenaWord> {
+    pub fn opcode_argument(self) -> Option<U14> {
         Self::opcode_has_argument(self.opcode_id()).then(|| {
             // SAFETY: every argument-bearing variant has one initialized
             // `u8`-sized payload immediately after the `repr(u8)` tag.
-            unsafe { core::ptr::addr_of!(self).cast::<u8>().add(1).read() as ArenaWord }
+            unsafe { core::ptr::addr_of!(self).cast::<u8>().add(1).read() as U14 }
         })
     }
 
-    pub fn opcode_has_argument(id: ArenaWord) -> bool {
+    pub fn opcode_has_argument(id: U14) -> bool {
         matches!(
             id,
             0..=7
@@ -527,7 +527,7 @@ impl Bytecode {
     }
 
     /// Rebuild an opcode from its direct U14 ID and optional separate argument.
-    pub fn from_opcode_words(id: ArenaWord, argument: Option<ArenaWord>) -> Option<Self> {
+    pub fn from_opcode_words(id: U14, argument: Option<U14>) -> Option<Self> {
         let tag = u8::try_from(id).ok()?;
         let has_argument = Self::opcode_has_argument(id);
         let value = match (has_argument, argument) {
@@ -747,7 +747,7 @@ impl Default for Bytecode {
     }
 }
 
-/// An instruction and its typed extension data decoded from arena words.
+/// An instruction and its typed extension data decoded from program words.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[repr(C)]
 pub struct BytecodeSlot<P = RecordPathItem> {

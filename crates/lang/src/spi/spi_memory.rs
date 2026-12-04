@@ -24,7 +24,7 @@ pub struct SpiMemory<
     SPI,
     const TYPE_CAPACITY: usize = { Calendar32k::TYPE_CAPACITY },
     const LABEL_CAPACITY: usize = { Calendar32k::LABEL_CAPACITY },
-    const ARENA_CAPACITY: usize = { Calendar32k::ARENA_CAPACITY },
+    const PROGRAM_CAPACITY: usize = { Calendar32k::PROGRAM_CAPACITY },
 > {
     spi: RefCell<SPI>,
     start_address: U14,
@@ -45,7 +45,7 @@ pub struct SpiZeroMemory<
     SPI,
     const TYPE_CAPACITY: usize = { Calendar32k::TYPE_CAPACITY },
     const LABEL_CAPACITY: usize = { Calendar32k::LABEL_CAPACITY },
-    const ARENA_CAPACITY: usize = { Calendar32k::ARENA_CAPACITY },
+    const PROGRAM_CAPACITY: usize = { Calendar32k::PROGRAM_CAPACITY },
 > {
     spi: RefCell<SPI>,
     ram: Vec<U7>,
@@ -53,13 +53,17 @@ pub struct SpiZeroMemory<
         fn() -> (
             [(); TYPE_CAPACITY],
             [(); LABEL_CAPACITY],
-            [(); ARENA_CAPACITY],
+            [(); PROGRAM_CAPACITY],
         ),
     >,
 }
 
-impl<SPI, const TYPE_CAPACITY: usize, const LABEL_CAPACITY: usize, const ARENA_CAPACITY: usize>
-    SpiZeroMemory<SPI, TYPE_CAPACITY, LABEL_CAPACITY, ARENA_CAPACITY>
+impl<
+        SPI,
+        const TYPE_CAPACITY: usize,
+        const LABEL_CAPACITY: usize,
+        const PROGRAM_CAPACITY: usize,
+    > SpiZeroMemory<SPI, TYPE_CAPACITY, LABEL_CAPACITY, PROGRAM_CAPACITY>
 where
     SPI: SpiDevice<u8>,
 {
@@ -67,8 +71,8 @@ where
     const TYPE_SPANS_START: usize = TYPE_CAPACITY;
     const LABELS_START: usize = 2 * TYPE_CAPACITY;
     const LABEL_KINDS_START: usize = Self::LABELS_START + LABEL_CAPACITY;
-    const ARENA_START: usize = 2 * TYPE_CAPACITY + 2 * LABEL_CAPACITY;
-    const METADATA_START: usize = Self::ARENA_START + ARENA_CAPACITY;
+    const PROGRAM_START: usize = 2 * TYPE_CAPACITY + 2 * LABEL_CAPACITY;
+    const METADATA_START: usize = Self::PROGRAM_START + PROGRAM_CAPACITY;
 
     /// Create a runtime view over an already populated SPI calendar image.
     /// This does not read or cache any part of the image.
@@ -85,8 +89,8 @@ where
         self.spi.into_inner()
     }
 
-    fn arena_end() -> usize {
-        Self::ARENA_START + ARENA_CAPACITY
+    fn program_end() -> usize {
+        Self::PROGRAM_START + PROGRAM_CAPACITY
     }
 
     fn byte_address(index: U14) -> Result<u16, MemoryError> {
@@ -113,8 +117,12 @@ where
     }
 }
 
-impl<SPI, const TYPE_CAPACITY: usize, const LABEL_CAPACITY: usize, const ARENA_CAPACITY: usize>
-    Memory for SpiZeroMemory<SPI, TYPE_CAPACITY, LABEL_CAPACITY, ARENA_CAPACITY>
+impl<
+        SPI,
+        const TYPE_CAPACITY: usize,
+        const LABEL_CAPACITY: usize,
+        const PROGRAM_CAPACITY: usize,
+    > Memory for SpiZeroMemory<SPI, TYPE_CAPACITY, LABEL_CAPACITY, PROGRAM_CAPACITY>
 where
     SPI: SpiDevice<u8>,
 {
@@ -189,7 +197,7 @@ where
         let day = self.read_image_word(Self::LABELS_START + index)?;
         let kind = self.read_image_word(Self::LABEL_KINDS_START + index)? as u8;
         if self.get_type(kind.into()).ok() == Some(CalendarValueType::Label)
-            && usize::from(day) >= Self::arena_end()
+            && usize::from(day) >= Self::program_end()
         {
             return Err(MemoryError::OutOfRange);
         }
@@ -203,15 +211,19 @@ where
 
     fn read_rom_word(&self, index: U14) -> Result<U14, MemoryError> {
         let address = usize::from(index);
-        if !(Self::ARENA_START..Self::arena_end()).contains(&address) {
+        if !(Self::PROGRAM_START..Self::program_end()).contains(&address) {
             return Err(MemoryError::OutOfRange);
         }
         self.read_image_word(usize::from(index))
     }
 }
 
-impl<SPI, const TYPE_CAPACITY: usize, const LABEL_CAPACITY: usize, const ARENA_CAPACITY: usize>
-    SpiMemory<SPI, TYPE_CAPACITY, LABEL_CAPACITY, ARENA_CAPACITY>
+impl<
+        SPI,
+        const TYPE_CAPACITY: usize,
+        const LABEL_CAPACITY: usize,
+        const PROGRAM_CAPACITY: usize,
+    > SpiMemory<SPI, TYPE_CAPACITY, LABEL_CAPACITY, PROGRAM_CAPACITY>
 where
     SPI: SpiDevice<u8>,
 {
@@ -219,13 +231,13 @@ where
     const TYPE_SPANS_START: usize = TYPE_CAPACITY;
     const LABELS_START: usize = 2 * TYPE_CAPACITY;
     const LABEL_KINDS_START: usize = Self::LABELS_START + LABEL_CAPACITY;
-    const ARENA_START: usize = 2 * TYPE_CAPACITY + 2 * LABEL_CAPACITY;
-    const METADATA_START: usize = Self::ARENA_START + ARENA_CAPACITY;
+    const PROGRAM_START: usize = 2 * TYPE_CAPACITY + 2 * LABEL_CAPACITY;
+    const METADATA_START: usize = Self::PROGRAM_START + PROGRAM_CAPACITY;
 
     /// Read calendar metadata from an SPI RAM image and prepare a runtime view.
     ///
     /// The device must contain the fixed type and label tables and the
-    /// configured arena, with each U14 word stored little-endian at byte
+    /// configured program, with each U14 word stored little-endian at byte
     /// address `word_index * 2`.
     pub fn load(spi: SPI) -> Result<Self, MemoryError> {
         let mut memory = Self {
@@ -270,8 +282,8 @@ where
         u16::try_from(offset).map_err(|_| MemoryError::OutOfRange)
     }
 
-    fn arena_end() -> usize {
-        Self::ARENA_START + ARENA_CAPACITY
+    fn program_end() -> usize {
+        Self::PROGRAM_START + PROGRAM_CAPACITY
     }
 
     fn read_image_word(&self, index: U14) -> Result<U14, MemoryError> {
@@ -289,8 +301,12 @@ where
     }
 }
 
-impl<SPI, const TYPE_CAPACITY: usize, const LABEL_CAPACITY: usize, const ARENA_CAPACITY: usize>
-    Memory for SpiMemory<SPI, TYPE_CAPACITY, LABEL_CAPACITY, ARENA_CAPACITY>
+impl<
+        SPI,
+        const TYPE_CAPACITY: usize,
+        const LABEL_CAPACITY: usize,
+        const PROGRAM_CAPACITY: usize,
+    > Memory for SpiMemory<SPI, TYPE_CAPACITY, LABEL_CAPACITY, PROGRAM_CAPACITY>
 where
     SPI: SpiDevice<u8>,
 {
@@ -359,7 +375,7 @@ where
             .ok_or(MemoryError::OutOfRange)?;
         let kind = self.label_kinds[usize::from(index)] as u8;
         if self.get_type(kind.into()).ok() == Some(CalendarValueType::Label)
-            && usize::from(day) >= Self::arena_end()
+            && usize::from(day) >= Self::program_end()
         {
             return Err(MemoryError::OutOfRange);
         }
@@ -373,7 +389,7 @@ where
 
     fn read_rom_word(&self, index: U14) -> Result<U14, MemoryError> {
         let address = usize::from(index);
-        if !(Self::ARENA_START..Self::arena_end()).contains(&address) {
+        if !(Self::PROGRAM_START..Self::program_end()).contains(&address) {
             return Err(MemoryError::OutOfRange);
         }
         self.read_image_word(index)

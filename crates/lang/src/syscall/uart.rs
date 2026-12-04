@@ -1,4 +1,4 @@
-use crate::{ArenaIndex, CalendarValueType, IoReadError, IoService, MachineError, Memory, U14};
+use crate::{CalendarValueType, IoReadError, IoService, MachineError, Memory, U14};
 use core::cell::Cell;
 use core::fmt::{self, Write as FmtWrite};
 use embedded_io::{Read, ReadReady, Write};
@@ -64,7 +64,7 @@ fn write_uart_value<U: Write>(
     writer: &mut UartTextWriter<'_, U>,
     memory: &dyn Memory,
     address: U14,
-    type_index: ArenaIndex,
+    type_index: U14,
     depth: usize,
     first_payload_high: bool,
 ) -> Result<(), MachineError> {
@@ -77,7 +77,7 @@ fn write_uart_value<U: Write>(
 
     if let Some(target_index) = kind.pointer_target() {
         let pointer = read_value_bits(memory, address, 14, first_payload_high)? as U14;
-        let actual_index = ArenaIndex::from(target_index);
+        let actual_index = U14::from(target_index);
         let actual_kind = memory
             .get_type(actual_index)
             .map_err(|_| MachineError::Runtime)?;
@@ -88,7 +88,7 @@ fn write_uart_value<U: Write>(
     }
 
     if let Some(element_index) = kind.array_element() {
-        let element_index = ArenaIndex::from(element_index);
+        let element_index = U14::from(element_index);
         let element_kind = memory
             .get_type(element_index)
             .map_err(|_| MachineError::Runtime)?;
@@ -192,7 +192,7 @@ impl<U> IoService for UartIoService<U>
 where
     U: ReadReady + Read + Write,
 {
-    fn print_trace(&self, instruction_pointers: &[ArenaIndex]) {
+    fn print_trace(&self, instruction_pointers: &[U14]) {
         let mut uart = self.uart.borrow_mut();
         let mut writer = UartTextWriter(&mut *uart);
         let _ = writer.write_str("Traceback (most recent call last):");
@@ -202,7 +202,7 @@ where
         let _ = writer.write_char('\n');
     }
 
-    fn report_machine_error(&self, instruction_pointers: &[ArenaIndex], error: MachineError) {
+    fn report_machine_error(&self, instruction_pointers: &[U14], error: MachineError) {
         let mut uart = self.uart.borrow_mut();
         let mut writer = UartTextWriter(&mut *uart);
         let _ = writer.write_str("Traceback (most recent call last):");
@@ -215,7 +215,7 @@ where
     fn print_value(
         &self,
         day_index: U14,
-        type_index: ArenaIndex,
+        type_index: U14,
         memory: &dyn Memory,
         newline: bool,
     ) -> Result<(), MachineError> {

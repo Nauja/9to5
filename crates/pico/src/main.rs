@@ -195,7 +195,7 @@ where
             (kind[0], calendar_type_offset + 1)
         };
         // The SD startup path uses the configured Pico calendar layout;
-        // smaller profiles have different type/label/arena boundaries.
+        // smaller profiles have different type/label/program boundaries.
         if calendar_type != 0 {
             return None;
         }
@@ -679,7 +679,7 @@ fn main() -> ! {
             _,
             { PicoCalendar::TYPES_CAPACITY },
             { PicoCalendar::LABELS_CAPACITY },
-            { PicoCalendar::ARENA_WORD_CAPACITY },
+            { PicoCalendar::PROGRAM_WORD_CAPACITY },
         >::new(EmbeddedCalendar(EMBEDDED_IMAGE), 0);
         memory.copy_to_calendar(&mut machine.memory).unwrap();
     }
@@ -713,7 +713,7 @@ fn main() -> ! {
             _,
             { PicoCalendar::TYPES_CAPACITY },
             { PicoCalendar::LABELS_CAPACITY },
-            { PicoCalendar::ARENA_WORD_CAPACITY },
+            { PicoCalendar::PROGRAM_WORD_CAPACITY },
         >::new(calendar_file, 0);
 
         // SdMemory is only used here as the startup image loader; runtime reads

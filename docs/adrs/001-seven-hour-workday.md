@@ -20,11 +20,11 @@ Compiled instructions now execute from the bytecode stream described in
 [ADR 004](004-execute-bytecode-not-ast.md); source-hour slots are not the
 runtime instruction addresses.
 
-Store writable day values in the shared arena after the instruction stream
-and program map. Each address occupies one arena word, with its low seven bits
-used as the value cell. The SCK allocates the range required by program data
-and declared labels; runtime stack storage uses the memory above the
-configured stack boundary. Runtime writes do not change compiled instructions.
+Store writable day values in the separate RAM section. Each address occupies
+one byte, with its low seven bits used as the value cell. The SCK allocates the
+range required by program data and declared labels; runtime stack storage uses
+the memory above the configured stack boundary. Runtime writes do not change
+compiled instructions.
 
 ## Consequences
 
@@ -34,4 +34,4 @@ configured stack boundary. Runtime writes do not change compiled instructions.
 - Runtime data operations update writable values; compiled instructions stay
   fixed in the separate bytecode stream.
 - The seven-hour workday preserves the 9-to-5 framing while making lunch a reserved break in the calendar.
-- Arena words use fourteen bits, but day reads and writes preserve the seven-bit calendar value.
+- Program words use fourteen bits, but day reads and writes preserve the seven-bit calendar value.

@@ -14,7 +14,7 @@ This extension provides language-server features, syntax highlighting, formattin
 - **9to5: Pack Schedule as PNG** writes a calendar PNG with the package embedded from an active `.9t5`, `.bf`, `.ook`, or `.9t5c` file, using the same filename slug.
 - **9to5: BF to 9to5** converts an active `.bf` or `.ook` file to `<filename-slug>.9t5` and opens the result.
 - **9to5: Schedule Info** displays the normal CLI info report for a source schedule or calendar.
-- **9to5: Schedule Info (Full)** displays the expanded report, including program, arena, types, labels, metadata, and events.
+- **9to5: Schedule Info (Full)** displays the expanded report, including the program, types, labels, metadata, and events.
 - **9to5: Unpack Calendar** extracts `.9t5` source files from a `.9t5c` package or PNG calendar.
 - **9to5: Format Schedule** formats the active saved schedule and updates the editor buffer.
 - **9to5: Update CLI** downloads the latest CLI release when the extension manages the executable.

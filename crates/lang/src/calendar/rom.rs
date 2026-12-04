@@ -6,19 +6,19 @@ use super::{
 };
 use crate::memory::{Memory, MemoryError};
 use crate::std::vec::Vec;
-use nineto5_core::{ArenaWord, CalendarDay, U14, U7};
+use nineto5_core::{CalendarDay, U14, U7};
 use serde::{Deserialize, Serialize};
 use zerocopy::{FromBytes, FromZeroes};
 
-/// Fixed-capacity ROM image: descriptors, labels, arena, and entry metadata.
+/// Fixed-capacity ROM image: descriptors, labels, program, and entry metadata.
 #[derive(Debug, Clone, Serialize, Deserialize, FromZeroes, FromBytes)]
 #[repr(C)]
 pub struct CalendarFixedRom<
     const TYPE_COUNT: usize = 128,
     const LABEL_COUNT: usize = 1024,
-    const ARENA_COUNT: usize = { 8_192 - (2 * 128 + 2 * 1024 + CalendarMetadata::WORD_COUNT) },
+    const PROGRAM_COUNT: usize = { 8_192 - (2 * 128 + 2 * 1024 + CalendarMetadata::WORD_COUNT) },
 > {
-    /// Type descriptors, separate from the ROM arena.
+    /// Type descriptors, separate from the ROM program.
     #[serde(default = "default_types", with = "calendar_type_array_serde")]
     pub types: [CalendarValueType; TYPE_COUNT],
     /// Storage span for each type entry, at the matching index in `types`.
@@ -33,9 +33,9 @@ pub struct CalendarFixedRom<
     /// Type index for each label. This disambiguates the word and byte address spaces.
     #[serde(default = "default_label_kinds", with = "calendar_label_array_serde")]
     pub label_kinds: [U14; LABEL_COUNT],
-    /// ROM arena of 14-bit words containing opcodes and the program map.
-    #[serde(with = "calendar_arena_serde")]
-    pub arena: [ArenaWord; ARENA_COUNT],
+    /// ROM program of 14-bit words containing executable opcodes.
+    #[serde(with = "calendar_program_serde")]
+    pub program: [U14; PROGRAM_COUNT],
     /// Entry metadata follows ROM so future fields do not shift code or tables.
     #[serde(default)]
     pub metadata: CalendarMetadata,
@@ -44,22 +44,22 @@ pub struct CalendarFixedRom<
 /// Dynamically sized ROM image stored as one contiguous vector of U14 words.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct CalendarRom {
-    /// Complete ROM section sequence: types, spans, labels, kinds, arena, metadata.
+    /// Complete ROM section sequence: types, spans, labels, kinds, program, metadata.
     pub words: Vec<U14>,
     type_count: usize,
     label_count: usize,
-    arena_count: usize,
+    program_count: usize,
 }
 
 impl CalendarRom {
     /// Create a ROM image with the requested section capacities.
-    pub fn new(type_count: usize, label_count: usize, arena_count: usize) -> Self {
+    pub fn new(type_count: usize, label_count: usize, program_count: usize) -> Self {
         let metadata_words = CalendarMetadata::WORD_COUNT;
         let type_spans_start = type_count;
         let labels_start = type_spans_start + type_count;
         let label_kinds_start = labels_start + label_count;
-        let arena_start = label_kinds_start + label_count;
-        let metadata_start = arena_start + arena_count;
+        let program_start = label_kinds_start + label_count;
+        let metadata_start = program_start + program_count;
         let word_count = metadata_start + metadata_words;
         let mut words = Vec::new();
         words.resize(word_count, 0);
@@ -82,7 +82,7 @@ impl CalendarRom {
             words,
             type_count,
             label_count,
-            arena_count,
+            program_count,
         }
     }
 
@@ -90,14 +90,14 @@ impl CalendarRom {
     pub fn from_words(
         type_count: usize,
         label_count: usize,
-        arena_count: usize,
+        program_count: usize,
         words: Vec<U14>,
     ) -> Self {
         Self {
             words,
             type_count,
             label_count,
-            arena_count,
+            program_count,
         }
     }
 
@@ -117,8 +117,8 @@ impl CalendarRom {
         self.label_count
     }
 
-    pub const fn arena_capacity(&self) -> usize {
-        self.arena_count
+    pub const fn program_capacity(&self) -> usize {
+        self.program_count
     }
 
     pub const fn types_start(&self) -> usize {
@@ -137,16 +137,16 @@ impl CalendarRom {
         self.labels_start() + self.label_count
     }
 
-    pub const fn arena_start(&self) -> usize {
+    pub const fn program_start(&self) -> usize {
         self.label_kinds_start() + self.label_count
     }
 
-    pub const fn arena_end(&self) -> usize {
-        self.arena_start() + self.arena_count
+    pub const fn program_end(&self) -> usize {
+        self.program_start() + self.program_count
     }
 
     pub const fn metadata_start(&self) -> usize {
-        self.arena_end()
+        self.program_end()
     }
 
     fn type_at(&self, index: usize) -> Option<CalendarValueType> {
@@ -208,7 +208,7 @@ impl Memory for CalendarRom {
         let day = self.label_at(index).ok_or(MemoryError::OutOfRange)?;
         let kind = self.label_kind_at(index).ok_or(MemoryError::OutOfRange)? as U7;
         if self.get_type(kind.into()).ok() == Some(CalendarValueType::Label)
-            && usize::from(day) >= self.arena_end()
+            && usize::from(day) >= self.program_end()
         {
             return Err(MemoryError::OutOfRange);
         }
@@ -217,7 +217,7 @@ impl Memory for CalendarRom {
 
     fn read_rom_word(&self, index: U14) -> Result<U14, MemoryError> {
         let address = usize::from(index);
-        if !(self.arena_start()..self.arena_end()).contains(&address) {
+        if !(self.program_start()..self.program_end()).contains(&address) {
             return Err(MemoryError::OutOfRange);
         }
         self.words
@@ -243,8 +243,8 @@ impl Memory for CalendarRom {
     }
 }
 
-impl<const TYPE_COUNT: usize, const LABEL_COUNT: usize, const ARENA_COUNT: usize> Default
-    for CalendarFixedRom<TYPE_COUNT, LABEL_COUNT, ARENA_COUNT>
+impl<const TYPE_COUNT: usize, const LABEL_COUNT: usize, const PROGRAM_COUNT: usize> Default
+    for CalendarFixedRom<TYPE_COUNT, LABEL_COUNT, PROGRAM_COUNT>
 {
     fn default() -> Self {
         let mut types = [CalendarValueType::EMPTY; TYPE_COUNT];
@@ -260,26 +260,26 @@ impl<const TYPE_COUNT: usize, const LABEL_COUNT: usize, const ARENA_COUNT: usize
             type_spans,
             labels: [0; LABEL_COUNT],
             label_kinds: [0; LABEL_COUNT],
-            arena: [0; ARENA_COUNT],
+            program: [0; PROGRAM_COUNT],
             metadata: CalendarMetadata::default(),
         }
     }
 }
 
-impl<const TYPE_COUNT: usize, const LABEL_COUNT: usize, const ARENA_COUNT: usize>
-    CalendarFixedRom<TYPE_COUNT, LABEL_COUNT, ARENA_COUNT>
+impl<const TYPE_COUNT: usize, const LABEL_COUNT: usize, const PROGRAM_COUNT: usize>
+    CalendarFixedRom<TYPE_COUNT, LABEL_COUNT, PROGRAM_COUNT>
 {
     pub const TYPE_CAPACITY: usize = TYPE_COUNT;
     pub const LABEL_CAPACITY: usize = LABEL_COUNT;
-    pub const ARENA_CAPACITY: usize = ARENA_COUNT;
+    pub const PROGRAM_CAPACITY: usize = PROGRAM_COUNT;
     pub const METADATA_WORDS: usize = CalendarMetadata::WORD_COUNT;
     pub const TYPES_START: usize = 0;
     pub const TYPE_SPANS_START: usize = Self::TYPES_START + TYPE_COUNT;
     pub const LABELS_START: usize = Self::TYPE_SPANS_START + TYPE_COUNT;
     pub const LABEL_KINDS_START: usize = Self::LABELS_START + LABEL_COUNT;
-    pub const ARENA_START: usize = Self::LABEL_KINDS_START + LABEL_COUNT;
-    pub const ARENA_END: usize = Self::ARENA_START + ARENA_COUNT;
-    pub const METADATA_START: usize = Self::ARENA_END;
+    pub const PROGRAM_START: usize = Self::LABEL_KINDS_START + LABEL_COUNT;
+    pub const PROGRAM_END: usize = Self::PROGRAM_START + PROGRAM_COUNT;
+    pub const METADATA_START: usize = Self::PROGRAM_END;
     pub const MEMORY_WORDS: usize = Self::METADATA_START + Self::METADATA_WORDS;
 
     /// View the fixed ROM image as its U14 word-address space.
@@ -302,8 +302,8 @@ impl<const TYPE_COUNT: usize, const LABEL_COUNT: usize, const ARENA_COUNT: usize
     }
 }
 
-impl<const TYPE_COUNT: usize, const LABEL_COUNT: usize, const ARENA_COUNT: usize> Memory
-    for CalendarFixedRom<TYPE_COUNT, LABEL_COUNT, ARENA_COUNT>
+impl<const TYPE_COUNT: usize, const LABEL_COUNT: usize, const PROGRAM_COUNT: usize> Memory
+    for CalendarFixedRom<TYPE_COUNT, LABEL_COUNT, PROGRAM_COUNT>
 {
     fn start_address(&self) -> U14 {
         self.metadata.start_address
@@ -338,7 +338,7 @@ impl<const TYPE_COUNT: usize, const LABEL_COUNT: usize, const ARENA_COUNT: usize
             .get(usize::from(index))
             .ok_or(MemoryError::OutOfRange)? as U7;
         if self.get_type(kind.into()).ok() == Some(CalendarValueType::Label)
-            && usize::from(day) >= Self::ARENA_END
+            && usize::from(day) >= Self::PROGRAM_END
         {
             return Err(MemoryError::OutOfRange);
         }
@@ -347,7 +347,7 @@ impl<const TYPE_COUNT: usize, const LABEL_COUNT: usize, const ARENA_COUNT: usize
 
     fn read_rom_word(&self, index: U14) -> Result<U14, MemoryError> {
         let address = usize::from(index);
-        if !(Self::ARENA_START..Self::ARENA_END).contains(&address) {
+        if !(Self::PROGRAM_START..Self::PROGRAM_END).contains(&address) {
             return Err(MemoryError::OutOfRange);
         }
         self.as_u14_words()
@@ -494,34 +494,34 @@ mod calendar_type_span_array_serde {
     }
 }
 
-mod calendar_arena_serde {
+mod calendar_program_serde {
     use crate::std::vec::Vec;
-    use nineto5_core::ArenaWord;
+    use nineto5_core::U14;
     use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
     pub fn serialize<S, const N: usize>(
-        arena: &[ArenaWord; N],
+        program: &[U14; N],
         serializer: S,
     ) -> Result<S::Ok, S::Error>
     where
         S: Serializer,
     {
-        arena.as_slice().serialize(serializer)
+        program.as_slice().serialize(serializer)
     }
 
-    pub fn deserialize<'de, D, const N: usize>(deserializer: D) -> Result<[ArenaWord; N], D::Error>
+    pub fn deserialize<'de, D, const N: usize>(deserializer: D) -> Result<[U14; N], D::Error>
     where
         D: Deserializer<'de>,
     {
-        let values = Vec::<ArenaWord>::deserialize(deserializer)?;
+        let values = Vec::<U14>::deserialize(deserializer)?;
         if values.len() != N {
             return Err(serde::de::Error::invalid_length(
                 values.len(),
-                &"the declared calendar arena capacity",
+                &"the declared calendar program capacity",
             ));
         }
-        let mut arena = [0; N];
-        arena.copy_from_slice(&values);
-        Ok(arena)
+        let mut program = [0; N];
+        program.copy_from_slice(&values);
+        Ok(program)
     }
 }

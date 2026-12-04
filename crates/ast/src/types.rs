@@ -170,7 +170,7 @@ pub enum AddressExpr {
         offset: Option<RelativeOffset>,
     },
     /// A record path. Its base label and steps compile into one opcode plus
-    /// arena extra arguments.
+    /// instruction extension arguments.
     RecordPath {
         base: LabelExpr,
         steps: Vec<RecordPathStep>,

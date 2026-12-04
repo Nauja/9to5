@@ -10,7 +10,7 @@ growing vectors for type descriptors, type spans, and labels would make the
 image's size depend on allocation and add overhead. Const-generic capacities
 make the section sizes explicit for each calendar image. The `Calendar16k`
 layout uses 128 types and 1,024 labels. Original profiles divide their storage
-budget equally between the complete ROM image (tables, arena, and metadata)
+budget equally between the complete ROM image (tables, program, and metadata)
 and dedicated RAM. ROM-heavy and RAM-heavy variants allocate three quarters
 to the named side. These bounded layouts are useful for bare-metal targets,
 where dynamic allocation and wasted space are costly.
@@ -19,15 +19,14 @@ where dynamic allocation and wasted space are costly.
 
 Lay out the calendar in sections whose sizes follow its const parameters.
 Store type descriptors and their spans first, then parallel label-address and
-label-type tables, then the ROM arena, and finally the metadata section. The
+label-type tables, then the ROM program, and finally the metadata section. The
 metadata stores the entry instruction address (`start_address`). Keeping it
 last allows future metadata words to be appended without shifting tables or
 code addresses.
-The arena contains opcode words and the program map. The program map contains
-one calendar address per logical program day and points to that day's first
-opcode when it has instructions. A separate const-sized `[U7]` RAM buffer
-follows the ROM image in the calendar object, but has an independent address
-space.
+The program contains opcode words. The source map contains one calendar address
+per logical program day and points to that day's first opcode when it has
+instructions. A separate const-sized `[U7]` RAM buffer follows the ROM image in
+the calendar object, but has an independent address space.
 
 Code labels contain U14 calendar-word addresses. Value labels contain U14
 offsets into the zero-based RAM byte address space. The parallel label-type
@@ -51,9 +50,7 @@ low addresses
 ├────────────────────────────────────┤
 │ Label types 1,024 words            │  address-space/type discriminator
 ├────────────────────────────────────┤
-│ Arena                              │
-│   Opcode words                     │  executable instructions
-│   Program map                      │  logical day → first opcode address
+│ Program                            │  executable opcode words
 ├────────────────────────────────────┤
 │ Metadata  1 word                   │  start_address
 └────────────────────────────────────┘

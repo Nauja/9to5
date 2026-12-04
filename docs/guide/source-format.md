@@ -17,7 +17,7 @@ The toolchain recognizes these header fields:
 
 Each profile name is the total ROM-plus-RAM capacity. Base profiles assign 80% to ROM and 20% to RAM; `ram` profiles split memory evenly. ROM byte allocations are rounded down to whole U14 words. For example, `16k` uses 13,106 bytes ROM and 3,278 bytes RAM, while `ram16k` uses 8 KiB of each. `ram32k` is unavailable because its 16 KiB RAM allocation would use the full U14 RAM address space.
 
-The compact sizes follow the same splits. Every fixed profile reserves at least one custom type and two labels; smaller ROM layouts limit the remaining table and arena capacities.
+The compact sizes follow the same splits. Every fixed profile reserves at least one custom type and two labels; smaller ROM layouts limit the remaining table and program capacities.
 
 `memory: vec` uses dynamically sized ROM and RAM sections. It allocates the
 type and label tables to the compiled program's needs, with at most 128 types

@@ -7,7 +7,7 @@ use crate::std::string::String;
 #[cfg(feature = "source-map")]
 use crate::std::vec::Vec;
 #[cfg(feature = "source-map")]
-use crate::{ArenaIndex, CalendarDay, BITS_PER_DAY, U14, U7};
+use crate::{CalendarDay, BITS_PER_DAY, U14, U7};
 #[cfg(feature = "source-map")]
 use hashbrown::HashMap;
 use serde::{Deserialize, Serialize};
@@ -17,15 +17,15 @@ use serde::{Deserialize, Serialize};
 /// construction has the same API in both feature configurations.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SourceMap {
-    /// Exclusive end of the executable opcode words in the shared arena.
+    /// Exclusive end of the executable opcode words in the shared program.
     #[cfg(feature = "source-map")]
     #[serde(default)]
     pub opcode_end: U14,
-    /// Number of initialized words in the fixed-capacity shared arena.
+    /// Number of initialized words in the fixed-capacity shared program.
     #[cfg(feature = "source-map")]
     #[serde(default)]
-    pub arena_size: U14,
-    /// Number of compiled calendar days represented in the program map.
+    pub program_size: U14,
+    /// Logical day count used to split compiled code and data addresses.
     #[cfg(feature = "source-map")]
     #[serde(default)]
     pub program_map_size: U14,
@@ -49,7 +49,7 @@ pub struct SourceMap {
     #[cfg(feature = "source-map")]
     #[serde(default)]
     pub event_bytes: HashMap<CalendarDay, U7>,
-    /// Label metadata keyed by each label entry's absolute arena word index.
+    /// Label metadata keyed by each label entry's absolute program word index.
     #[cfg(feature = "source-map")]
     #[serde(default)]
     pub labels: HashMap<CalendarDay, SourceMapLabel>,
@@ -61,11 +61,16 @@ pub struct SourceMap {
     /// This reverse index avoids scanning every source slot in display loops.
     #[cfg(feature = "source-map")]
     #[serde(default)]
-    pub arena_to_compiled_day: HashMap<ArenaIndex, CalendarDay>,
+    pub program_to_compiled_day: HashMap<U14, CalendarDay>,
     /// Per-day source and instruction metadata, indexed by compiled day.
     #[cfg(feature = "source-map")]
     #[serde(default)]
     pub days: HashMap<CalendarDay, SourceMapDay>,
+    /// First opcode address for each compiled day that contains instructions.
+    /// This display map is kept in package source metadata, not the ROM program.
+    #[cfg(feature = "source-map")]
+    #[serde(default)]
+    pub program_map: HashMap<CalendarDay, U14>,
 }
 
 /// Scalar field in a packed user-defined record.
@@ -73,7 +78,7 @@ pub struct SourceMap {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RecordField {
     pub name: String,
-    pub kind: ArenaIndex,
+    pub kind: U14,
     pub offset: U14,
 }
 
@@ -145,11 +150,11 @@ impl Default for SourceMapDay {
     }
 }
 
-/// Arena location and authored source attached to one working-hour slot.
+/// Program location and authored source attached to one working-hour slot.
 #[cfg(feature = "source-map")]
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SourceMapSlot {
-    pub instruction: ArenaIndex,
+    pub instruction: U14,
     pub source: SourceMapInstruction,
 }
 
@@ -167,7 +172,7 @@ impl SourceMap {
         indices.into_iter()
     }
 
-    pub fn instruction_for_slot(&self, day: CalendarDay, hour: u8) -> Option<ArenaIndex> {
+    pub fn instruction_for_slot(&self, day: CalendarDay, hour: u8) -> Option<U14> {
         let slot = self.days.get(&day)?.slots.get(hour as usize)?;
         (slot.instruction != 0).then_some(slot.instruction)
     }
@@ -178,8 +183,8 @@ impl SourceMap {
     }
 
     /// Find the compiled day containing an instruction start.
-    pub fn compiled_day_for_instruction(&self, instruction: ArenaIndex) -> Option<CalendarDay> {
-        self.arena_to_compiled_day.get(&instruction).copied()
+    pub fn compiled_day_for_instruction(&self, instruction: U14) -> Option<CalendarDay> {
+        self.program_to_compiled_day.get(&instruction).copied()
     }
 
     pub fn source_day_for_day(&self, day: CalendarDay) -> Option<u32> {

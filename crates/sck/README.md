@@ -20,18 +20,19 @@ The entry schedule can select a memory profile in its `memory` header: `128`, `2
 `ram` profiles split memory evenly.
 `ram32k` is unavailable because its 16 KiB RAM would use the full U14 RAM
 address space. Every fixed profile supports at least one custom type and two
-labels. Type, label, and arena sections are initialized as needed; unused
+labels. Type, label, and program sections are initialized as needed; unused
 words are zero-filled. `vec` grows
-its type, label, and arena sections to fit the compiled program, up to 128
+its type, label, and program sections to fit the compiled program, up to 128
 type entries and U14-bounded label, ROM, and RAM addresses.
 
 The `.9t5c` container starts with `9T5C`, a length-prefixed version string
 from `nineto5-lang`, and a calendar type ID. It then stores the complete
 fixed-size U14 ROM image in little-endian order, followed by the profile-sized
 RAM byte array and an optional length-prefixed source map. The ROM image
-contains type descriptors, type spans, label addresses, the shared arena for
-bytecode and the program map, and metadata at the end. The selected profile
-determines the ROM and RAM capacities.
+contains type descriptors, type spans, label addresses, the shared opcode
+program, and metadata at the end. The logical-day-to-opcode program map lives in
+the optional source map. The selected profile determines the ROM and RAM
+capacities.
 
 The compiler places only used primitive and composite types in the type table.
 Builtin syscall signatures contribute the primitive types their handlers

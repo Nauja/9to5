@@ -458,7 +458,7 @@ impl Compiler {
         self.lower_instruction_entry(owner, instruction)
     }
 
-    /// Lower an instruction together with any arena extra arguments it needs.
+    /// Lower an instruction together with any extension arguments it needs.
     pub fn lower_instruction_entry(
         &mut self,
         owner: &str,

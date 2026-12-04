@@ -6,7 +6,7 @@ use crate::{
     value_format::format_value_at,
 };
 use anyhow::{anyhow, bail, Context, Result};
-use nineto5_core::{ArenaIndex, CalendarDay};
+use nineto5_core::{CalendarDay, U14};
 use nineto5_lang::{CalendarValueType, Machine, MachineOptions, MachineStatus, Memory, Package};
 use nineto5_sck::{compile_packer, packer_from_path_with_home, unpack_path};
 use serde_json::{json, Value};
@@ -359,7 +359,7 @@ impl Session {
             .collect()
     }
 
-    fn format_stored_value(&self, address: CalendarDay, type_index: ArenaIndex) -> String {
+    fn format_stored_value(&self, address: CalendarDay, type_index: U14) -> String {
         let memory = &self.machine.memory;
         let kind = memory.get_type(type_index).ok();
         let is_text = kind == Some(CalendarValueType::Char)
@@ -435,7 +435,7 @@ impl Session {
             }
         })?;
         let mut address = label.day;
-        let mut type_index: ArenaIndex = label.kind.into();
+        let mut type_index: U14 = label.kind.into();
         for field_name in &parts[consumed..] {
             let record_id = memory
                 .get_type(type_index)

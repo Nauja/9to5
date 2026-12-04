@@ -33,7 +33,7 @@ value; instructions that accept an integer address read its typed value.
 | `shift [roll] [by value or address]` | Shift the active-width value; signed direction/count chooses left or right. `roll` wraps bits within the selected width. |
 | `compare <value or address>` | Save a typed value for later conditional transfers without changing calendar data. |
 
-Conditional `handoff`, `consult`, `return`, and `halt` can compare the current data pointer value with the value saved by `compare`, using `==`, `!=`, `<`, `>`, `<=`, or `>=`. All four also accept an inline value or address, such as `if == 0` or `if != Limit`; the resolved operand becomes the saved comparison for a following relational condition. The expression is encoded in instruction-arena extension words. The `true` and `false` conditions directly test for a nonzero or zero data pointer value. See [control flow](control-flow.md) and the generated [instruction set catalog](/9to5_instruction_set.html).
+Conditional `handoff`, `consult`, `return`, and `halt` can compare the current data pointer value with the value saved by `compare`, using `==`, `!=`, `<`, `>`, `<=`, or `>=`. All four also accept an inline value or address, such as `if == 0` or `if != Limit`; the resolved operand becomes the saved comparison for a following relational condition. The expression is encoded in instruction stream extension words. The `true` and `false` conditions directly test for a nonzero or zero data pointer value. See [control flow](control-flow.md) and the generated [instruction set catalog](/9to5_instruction_set.html).
 
 ## Input, output, and control
 

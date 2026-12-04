@@ -26,7 +26,7 @@ impl MemoryError {
 /// copying are implemented by `Machine`, leaving each backend free to optimize
 /// access to its own representation.
 pub trait Memory {
-    /// Arena address of the first instruction to execute.
+    /// Program address of the first instruction to execute.
     fn start_address(&self) -> U14;
     /// Empty-stack boundary in the zero-based RAM address space. The stack
     /// grows down from this exclusive boundary. The 14-bit address type cannot
@@ -36,7 +36,7 @@ pub trait Memory {
     fn get_type(&self, index: U14) -> Result<CalendarValueType, MemoryError>;
     /// Read the storage span for a type-table entry.
     fn get_type_span(&self, index: U14) -> Result<U14, MemoryError>;
-    /// Decode a label entry by index from the shared arena.
+    /// Decode a label entry by index from the label tables.
     fn get_label(&self, index: U14) -> Result<Label, MemoryError>;
 
     /// Read the complete 14-bit value, failing if the address is outside memory.

@@ -6,7 +6,7 @@
 //! stay on the compiler.
 
 use crate::memory::{Memory, MemoryError};
-use nineto5_core::{ArenaIndex, ArenaWord, CalendarDay, U14, U7, U7_MAX};
+use nineto5_core::{CalendarDay, U14, U7, U7_MAX};
 use serde::{Deserialize, Serialize};
 use zerocopy::{AsBytes, FromBytes, FromZeroes};
 
@@ -165,10 +165,10 @@ impl Default for CalendarValueType {
 impl CalendarValueType {
     pub fn pointee_type(
         self,
-        get_type: &mut dyn FnMut(ArenaIndex) -> Option<CalendarValueType>,
+        get_type: &mut dyn FnMut(U14) -> Option<CalendarValueType>,
     ) -> Option<Self> {
         self.pointer_target()
-            .and_then(|index| Self::from_table(ArenaIndex::from(index), get_type))
+            .and_then(|index| Self::from_table(U14::from(index), get_type))
     }
 
     pub const fn is_signed(self) -> bool {
@@ -200,20 +200,20 @@ impl CalendarValueType {
     }
 
     /// Read a type's storage span from the parallel fixed-capacity span table.
-    pub fn span_at(type_index: ArenaIndex, spans: &[U14]) -> Option<U14> {
+    pub fn span_at(type_index: U14, spans: &[U14]) -> Option<U14> {
         spans.get(usize::from(type_index)).copied()
     }
 
     /// Look up the type descriptor at `type_index`.
     pub fn from_table(
-        type_index: ArenaIndex,
-        get_type: &mut dyn FnMut(ArenaIndex) -> Option<CalendarValueType>,
+        type_index: U14,
+        get_type: &mut dyn FnMut(U14) -> Option<CalendarValueType>,
     ) -> Option<Self> {
         get_type(type_index).filter(|kind| kind.is_valid_tag())
     }
 
     /// Look up an entry from the contiguous fixed-capacity type table.
-    pub fn from_slice(type_index: ArenaIndex, types: &[CalendarValueType]) -> Option<Self> {
+    pub fn from_slice(type_index: U14, types: &[CalendarValueType]) -> Option<Self> {
         Self::from_table(type_index, &mut |index| {
             types.get(usize::from(index)).copied()
         })
@@ -224,10 +224,10 @@ impl CalendarValueType {
     /// type must retain its type index instead of using this lookup.
     pub fn index_of_type_with(
         calendar_type: CalendarValueType,
-        get_type: &mut dyn FnMut(ArenaIndex) -> Option<CalendarValueType>,
-    ) -> Option<ArenaIndex> {
-        let mut index: ArenaIndex = 0;
-        while index <= ArenaIndex::from(U7_MAX) {
+        get_type: &mut dyn FnMut(U14) -> Option<CalendarValueType>,
+    ) -> Option<U14> {
+        let mut index: U14 = 0;
+        while index <= U14::from(U7_MAX) {
             if get_type(index) == Some(calendar_type) {
                 return Some(index);
             }
@@ -248,13 +248,13 @@ pub struct Label {
     pub kind: CalendarTypeIndex,
 }
 
-/// Entry metadata stored after the ROM arena in [`CalendarRom`].
+/// Entry metadata stored after the ROM program in [`CalendarRom`].
 #[derive(
     Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, AsBytes, FromZeroes, FromBytes,
 )]
 #[repr(C)]
 pub struct CalendarMetadata {
-    /// U14 arena address of the entry instruction.
+    /// U14 program address of the entry instruction.
     pub start_address: U14,
 }
 
@@ -276,7 +276,7 @@ pub trait Calendar {
     fn metadata(&self) -> &CalendarMetadata;
     fn types(&self) -> &[CalendarValueType];
     fn type_spans(&self) -> &[U14];
-    fn arena_words(&self) -> &[ArenaWord];
+    fn program_words(&self) -> &[U14];
     fn ram_bytes_mut(&mut self) -> &mut [U7];
     fn as_u14_words(&self) -> &[U14];
     fn as_u14_words_mut(&mut self) -> &mut [U14];
@@ -356,7 +356,7 @@ pub type Calendar128 = CalendarRomRam<
     CalendarFixedRom<6, 2, { 51 - (2 * 6 + 2 * 2 + CalendarMetadata::WORD_COUNT) }>,
     CalendarFixedRam<26>,
 >;
-/// Smallest executable base profile: one custom type, two labels, and one arena word.
+/// Smallest executable base profile: one custom type, two labels, and one program word.
 pub type Calendar64 = CalendarRomRam<
     CalendarFixedRom<10, 2, { 26 - (2 * 10 + 2 * 2 + CalendarMetadata::WORD_COUNT) }>,
     CalendarFixedRam<12>,
@@ -505,48 +505,48 @@ impl<R: Memory, M: Memory> CalendarRomRam<R, M> {
 impl<
         const TYPE_COUNT: usize,
         const LABEL_COUNT: usize,
-        const ARENA_COUNT: usize,
+        const PROGRAM_COUNT: usize,
         const RAM_COUNT: usize,
     >
     CalendarRomRam<
-        CalendarFixedRom<TYPE_COUNT, LABEL_COUNT, ARENA_COUNT>,
+        CalendarFixedRom<TYPE_COUNT, LABEL_COUNT, PROGRAM_COUNT>,
         CalendarFixedRam<RAM_COUNT>,
     >
 {
     pub const TYPE_CAPACITY: usize = TYPE_COUNT;
     pub const LABEL_CAPACITY: usize = LABEL_COUNT;
-    pub const ARENA_CAPACITY: usize = ARENA_COUNT;
+    pub const PROGRAM_CAPACITY: usize = PROGRAM_COUNT;
     pub const RAM_CAPACITY: usize = RAM_COUNT;
     pub const TYPES_CAPACITY: usize = TYPE_COUNT;
     pub const LABELS_CAPACITY: usize = LABEL_COUNT;
-    pub const ARENA_WORD_CAPACITY: usize = ARENA_COUNT;
+    pub const PROGRAM_WORD_CAPACITY: usize = PROGRAM_COUNT;
     pub const METADATA_WORDS: usize = CalendarMetadata::WORD_COUNT;
     pub const TYPES_START: usize =
-        CalendarFixedRom::<TYPE_COUNT, LABEL_COUNT, ARENA_COUNT>::TYPES_START;
+        CalendarFixedRom::<TYPE_COUNT, LABEL_COUNT, PROGRAM_COUNT>::TYPES_START;
     pub const TYPE_SPANS_START: usize =
-        CalendarFixedRom::<TYPE_COUNT, LABEL_COUNT, ARENA_COUNT>::TYPE_SPANS_START;
+        CalendarFixedRom::<TYPE_COUNT, LABEL_COUNT, PROGRAM_COUNT>::TYPE_SPANS_START;
     pub const LABELS_START: usize =
-        CalendarFixedRom::<TYPE_COUNT, LABEL_COUNT, ARENA_COUNT>::LABELS_START;
+        CalendarFixedRom::<TYPE_COUNT, LABEL_COUNT, PROGRAM_COUNT>::LABELS_START;
     pub const LABEL_KINDS_START: usize =
-        CalendarFixedRom::<TYPE_COUNT, LABEL_COUNT, ARENA_COUNT>::LABEL_KINDS_START;
-    pub const ARENA_START: usize =
-        CalendarFixedRom::<TYPE_COUNT, LABEL_COUNT, ARENA_COUNT>::ARENA_START;
-    pub const ARENA_END: usize =
-        CalendarFixedRom::<TYPE_COUNT, LABEL_COUNT, ARENA_COUNT>::ARENA_END;
+        CalendarFixedRom::<TYPE_COUNT, LABEL_COUNT, PROGRAM_COUNT>::LABEL_KINDS_START;
+    pub const PROGRAM_START: usize =
+        CalendarFixedRom::<TYPE_COUNT, LABEL_COUNT, PROGRAM_COUNT>::PROGRAM_START;
+    pub const PROGRAM_END: usize =
+        CalendarFixedRom::<TYPE_COUNT, LABEL_COUNT, PROGRAM_COUNT>::PROGRAM_END;
     pub const METADATA_START: usize =
-        CalendarFixedRom::<TYPE_COUNT, LABEL_COUNT, ARENA_COUNT>::METADATA_START;
+        CalendarFixedRom::<TYPE_COUNT, LABEL_COUNT, PROGRAM_COUNT>::METADATA_START;
     pub const MEMORY_WORDS: usize =
-        CalendarFixedRom::<TYPE_COUNT, LABEL_COUNT, ARENA_COUNT>::MEMORY_WORDS;
+        CalendarFixedRom::<TYPE_COUNT, LABEL_COUNT, PROGRAM_COUNT>::MEMORY_WORDS;
 }
 
 impl<
         const TYPE_COUNT: usize,
         const LABEL_COUNT: usize,
-        const ARENA_COUNT: usize,
+        const PROGRAM_COUNT: usize,
         const RAM_COUNT: usize,
     > Calendar
     for CalendarRomRam<
-        CalendarFixedRom<TYPE_COUNT, LABEL_COUNT, ARENA_COUNT>,
+        CalendarFixedRom<TYPE_COUNT, LABEL_COUNT, PROGRAM_COUNT>,
         CalendarFixedRam<RAM_COUNT>,
     >
 {
@@ -556,8 +556,8 @@ impl<
     fn type_spans(&self) -> &[U14] {
         &self.rom.type_spans
     }
-    fn arena_words(&self) -> &[ArenaWord] {
-        &self.rom.arena
+    fn program_words(&self) -> &[U14] {
+        &self.rom.program
     }
     fn ram_bytes_mut(&mut self) -> &mut [U7] {
         &mut self.ram.bytes
@@ -594,9 +594,9 @@ impl Calendar for CalendarRomRam<CalendarRom, CalendarRam> {
         &self.rom.words[start..start + self.rom.type_capacity()]
     }
 
-    fn arena_words(&self) -> &[ArenaWord] {
-        let start = self.rom.arena_start();
-        &self.rom.words[start..start + self.rom.arena_capacity()]
+    fn program_words(&self) -> &[U14] {
+        let start = self.rom.program_start();
+        &self.rom.words[start..start + self.rom.program_capacity()]
     }
 
     fn ram_bytes_mut(&mut self) -> &mut [U7] {
@@ -683,8 +683,8 @@ mod tests {
     #[test]
     fn postcard_round_trip_preserves_day_values() {
         let mut image = Calendar32k::new();
-        let day_a = Calendar32k::ARENA_START + 30;
-        let day_b = Calendar32k::ARENA_START + 10;
+        let day_a = Calendar32k::PROGRAM_START + 30;
+        let day_b = Calendar32k::PROGRAM_START + 10;
         set_byte(&mut image, day_a, 1);
         set_byte(&mut image, day_b, 2);
         let package = Package::new(
@@ -706,7 +706,7 @@ mod tests {
     #[test]
     fn maximum_day_round_trips() {
         let mut calendar = Calendar32k::new();
-        let last = Calendar32k::ARENA_END - 1;
+        let last = Calendar32k::PROGRAM_END - 1;
         set_byte(&mut calendar, last, 1);
         assert_eq!(calendar.as_u14_words()[last] & U14::from(U7_MAX), 1);
         assert_eq!(calendar.as_u14_words()[last - 1] & U14::from(U7_MAX), 0);

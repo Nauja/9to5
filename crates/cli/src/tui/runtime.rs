@@ -192,11 +192,13 @@ fn source_days_to_addresses(package: &Package, source_map: &SourceMap) -> BTreeM
             continue;
         };
         let span = label_span(package, &label);
-        for offset in 0..i32::from(span) {
+        // RAM labels start with a type-index byte, while the type span counts
+        // payload bytes only. Skip the prefix and include every payload byte.
+        for offset in 1..=i32::from(span) {
             source_to_addresses
                 .entry(advance_source_workdays(
                     i64::from(metadata.source_day),
-                    offset,
+                    offset - 1,
                 ))
                 .or_default()
                 .push(i32::from(label.day) + offset);
@@ -208,7 +210,7 @@ fn source_days_to_addresses(package: &Package, source_map: &SourceMap) -> BTreeM
 
 fn label_span(package: &Package, label: &nineto5_lang::Label) -> U14 {
     nineto5_lang::CalendarValueType::span_at(
-        nineto5_core::ArenaIndex::from(label.kind),
+        nineto5_core::U14::from(label.kind),
         package.type_spans(),
     )
     .unwrap_or(1)
@@ -395,26 +397,30 @@ impl Runtime {
         }
         for day in from_day..=to_day {
             let mut byte = code_bytes.get(&day).copied().unwrap_or(0);
+            let mut value_byte = 0;
             if let Some(addresses) = source_to_addresses.get(&day) {
                 for &address in addresses {
-                    let address_byte = u16::try_from(address)
+                    let address_byte = usize::try_from(address)
                         .ok()
-                        .and_then(|day| l.package.source_map.event_bytes.get(&day).copied())
-                        .or_else(|| {
-                            u16::try_from(address)
-                                .ok()
-                                .and_then(|pc| {
-                                    l.package.source_map.compiled_day_for_instruction(pc)
-                                })
-                                .and_then(|day| l.package.source_map.event_bytes.get(&day).copied())
-                        })
-                        .unwrap_or_else(|| {
-                            usize::try_from(address)
-                                .ok()
-                                .and_then(|offset| package.ram.get(offset).copied())
-                                .unwrap_or(0)
-                        });
+                        .and_then(|offset| package.ram.get(offset).copied())
+                        .unwrap_or(0);
                     byte |= address_byte;
+                    value_byte |= address_byte;
+                }
+            }
+            // Data-label bytes encode a day's busy slots. Surface those bits
+            // in the same event grid as authored instructions.
+            for slot in 0..nineto5_core::BITS_PER_DAY {
+                if value_byte & (1 << slot) == 0 {
+                    continue;
+                }
+                let hour = nineto5_core::working_hour_at(slot).unwrap_or(0) as i64;
+                if !view.events.iter().any(|event| event.day == day && event.hour == hour) {
+                    view.events.push(CalendarEvent {
+                        day,
+                        hour,
+                        title: "busy".to_string(),
+                    });
                 }
             }
             view.day_bytes.push((day, byte));

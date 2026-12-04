@@ -1,8 +1,8 @@
 /** A CalendarValueType descriptor encoded in one U14 word. */
 export type CalendarTypeWord = number;
-export type ArenaIndex = number;
-export type LabelTarget = { day: number; kind: ArenaIndex };
-export type RecordField = { name: string; kind: ArenaIndex; offset: number };
+export type U14 = number;
+export type LabelTarget = { day: number; kind: U14 };
+export type RecordField = { name: string; kind: U14; offset: number };
 export type RecordType = { name: string; fields: RecordField[]; span: number };
 
 /** Raw U14 word image stored by `nineto5_lang::Package`. */
@@ -38,7 +38,7 @@ export type Schedule = {
 };
 export type SourceMap = {
   opcode_end: number;
-  arena_size: number;
+  program_size: number;
   program_map_size: number;
   entry: number;
   schedules: Schedule[];
@@ -47,7 +47,7 @@ export type SourceMap = {
   event_bytes: Record<string, number>;
   labels: Record<string, SourceMapLabel>;
   compiled_to_source_day: Record<string, number>;
-  arena_to_compiled_day: Record<string, number>;
+  program_to_compiled_day: Record<string, number>;
   days: Record<string, SourceMapDay>;
 };
 

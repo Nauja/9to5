@@ -6,7 +6,7 @@ use super::time::{DefaultTimeService, TimeService};
 use crate::calendar::CalendarValueType;
 use crate::machine::{Machine, MachineError, SyscallFlow};
 use crate::Memory;
-use nineto5_core::{mask_for_width, unpack_u32_7, ArenaIndex, U14, U7};
+use nineto5_core::{mask_for_width, unpack_u32_7, U14, U7};
 use num_enum::{IntoPrimitive, TryFromPrimitive};
 
 /// System-call IDs shared by the compiler, language runtime, and host handlers.
@@ -189,7 +189,7 @@ pub struct SyscallHandler<
 }
 
 impl<I: IoService, G: GpioService, T: TimeService> SyscallHandler<I, G, T> {
-    pub fn report_machine_error(&self, trace: &[crate::ArenaIndex], error: MachineError) {
+    pub fn report_machine_error(&self, trace: &[crate::U14], error: MachineError) {
         self.io_service.report_machine_error(trace, error);
         self.io_service.flush();
     }
@@ -290,7 +290,7 @@ impl<I: IoService, G: GpioService, T: TimeService> SyscallHandler<I, G, T> {
                         .map_err(|_| MachineError::Runtime)?;
                     if let Some(element) = kind.array_element() {
                         let total = machine.syscall_type_span(type_index)?;
-                        let stride = machine.syscall_type_span(ArenaIndex::from(element))?.max(1);
+                        let stride = machine.syscall_type_span(U14::from(element))?.max(1);
                         u32::from(total / stride)
                     } else {
                         1
@@ -312,7 +312,7 @@ impl<I: IoService, G: GpioService, T: TimeService> SyscallHandler<I, G, T> {
             Ok(Syscall::IsString) => type_predicate(machine, Syscall::IsString, |machine, kind| {
                 Ok(kind
                     .array_element()
-                    .and_then(|element| machine.get_type(ArenaIndex::from(element)).ok())
+                    .and_then(|element| machine.get_type(U14::from(element)).ok())
                     == Some(CalendarValueType::Char))
             }),
             Ok(Syscall::IsBool) => type_predicate(machine, Syscall::IsBool, |_, kind| {
@@ -381,9 +381,9 @@ impl<I: IoService, G: GpioService, T: TimeService> SyscallHandler<I, G, T> {
                         value_type_index,
                     ));
                 }
-                let actual_index = unpack_u32_7(&value_payload) as ArenaIndex;
+                let actual_index = unpack_u32_7(&value_payload) as U14;
                 machine.push_scalar_value(
-                    u32::from(machine.same_type(actual_index, requested_index as ArenaIndex)),
+                    u32::from(machine.same_type(actual_index, requested_index as U14)),
                     CalendarValueType::Bool,
                 )?;
                 Ok(Some(SyscallFlow::Advance))
@@ -501,7 +501,7 @@ impl<I: IoService, G: GpioService, T: TimeService> SyscallHandler<I, G, T> {
 fn stack_type_argument<M: Memory>(
     machine: &mut Machine<M>,
     syscall: Syscall,
-) -> Result<ArenaIndex, MachineError> {
+) -> Result<U14, MachineError> {
     let (value_type, payload) = machine.stack_value()?;
     let kind = machine
         .get_type(value_type)
@@ -509,13 +509,13 @@ fn stack_type_argument<M: Memory>(
     if kind != CalendarValueType::Type {
         return Err(type_mismatch(machine, syscall, value_type));
     }
-    Ok(unpack_u32_7(&payload) as ArenaIndex)
+    Ok(unpack_u32_7(&payload) as U14)
 }
 
 fn type_mismatch<M: Memory>(
     machine: &mut Machine<M>,
     syscall: Syscall,
-    actual_type_index: ArenaIndex,
+    actual_type_index: U14,
 ) -> MachineError {
     let expected_type_index =
         CalendarValueType::index_of_type_with(CalendarValueType::Type, &mut |index| {

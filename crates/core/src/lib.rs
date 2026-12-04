@@ -26,6 +26,6 @@ pub use date::*;
 pub use f14::{encode_f14, F14};
 pub use i14::I14;
 pub use i7::I7;
-pub use u14::{ArenaIndex, ArenaWord, CalendarDay, DataPointer, U14, U14_MAX};
+pub use u14::{CalendarDay, DataPointer, U14, U14_MAX};
 pub use u7::{Char, U7, U7_MAX};
 pub use value::{cells_for_width, mask_for_width, pack_u32_7, unpack_u32_7};

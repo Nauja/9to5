@@ -3,7 +3,7 @@
 use crate::std::string::String;
 use crate::std::vec::Vec;
 use hashbrown::HashMap;
-use nineto5_core::{ArenaIndex, CalendarDay};
+use nineto5_core::{CalendarDay, U14};
 use serde::{Deserialize, Serialize};
 
 /// A serializable value retained from an unmodeled schedule-header entry.
@@ -29,11 +29,11 @@ impl ScheduleHeaderValue {
     }
 }
 
-/// A reference to an instruction in the calendar-wide 32-bit word arena.
+/// A reference to an instruction in the calendar-wide 32-bit word program.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[repr(C)]
 pub struct InstructionRef {
-    pub word_offset: Option<ArenaIndex>,
+    pub word_offset: Option<U14>,
 }
 
 impl InstructionRef {

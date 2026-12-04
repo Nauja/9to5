@@ -8,9 +8,10 @@ in [`nineto5-sck`](../sck/README.md).
 
 The machine reads a U14-word ROM image and a separate byte-addressed RAM
 through the `Memory` trait. The ROM image contains type descriptors, type
-spans, label addresses, an arena for bytecode and the program map, and metadata
-after the arena. Typed values and the stack live in dedicated RAM; their
-addresses are independent of ROM word addresses.
+spans, label addresses, an opcode program, and metadata after the program. Code
+labels point directly to opcode addresses. The logical-day program map is
+stored in package source metadata for tooling. Typed values and the stack live
+in dedicated RAM; their addresses are independent of ROM word addresses.
 
 Choose a fixed calendar profile to match the available memory:
 

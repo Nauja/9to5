@@ -403,7 +403,7 @@ export default function Home({
           </p>
           <p>
             Each calendar has fixed sections: metadata, type descriptors and
-            spans, labels, then an arena for opcodes, the program map, and data.
+            spans and labels, followed by the opcode program and metadata.
           </p>
         </div>
         <FeatureSource filename="blink.9t5" program={embeddedProgram} />

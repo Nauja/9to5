@@ -9,9 +9,9 @@
 
 use nineto5_core::U14;
 use nineto5_lang::{
-    ArenaIndex, Calendar, IoReadError, IoService, Machine, MachineError, MachineOptions,
-    MachineStatus, Memory, NullGpioService, RecordType, SyscallFlow, SyscallHandler,
-    SyscallHandlerBuilder, TimeService,
+    Calendar, IoReadError, IoService, Machine, MachineError, MachineOptions, MachineStatus, Memory,
+    NullGpioService, RecordType, SyscallFlow, SyscallHandler, SyscallHandlerBuilder, TimeService,
+    U14,
 };
 use nineto5_sck::{compile_packer, MemPacker, Package};
 use serde::de::DeserializeOwned;
@@ -211,7 +211,7 @@ impl IoService for BrowserIo {
     fn print_value(
         &self,
         day_index: nineto5_core::U14,
-        type_index: ArenaIndex,
+        type_index: U14,
         memory: &dyn Memory,
         newline: bool,
     ) -> Result<(), MachineError> {

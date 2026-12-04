@@ -43,7 +43,7 @@ optional source-map data after them:
 │ Calendar type: one byte                  │
 ├──────────────────────────────────────────┤
 │ ROM image: fixed U14-word image          │
-│   metadata, types, labels, and arena     │
+│   metadata, types, labels, and program     │
 ├──────────────────────────────────────────┤
 │ RAM length: 2 bytes + dedicated RAM      │
 ├──────────────────────────────────────────┤

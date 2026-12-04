@@ -8,7 +8,7 @@ use ab_glyph::{Font, FontRef, PxScale, ScaleFont};
 use image::{Rgba, RgbaImage};
 use nineto5_core::date::{day_from_ymd, day_to_date, monday_of, weekday_of};
 use nineto5_core::working_hour_at;
-use nineto5_core::{ArenaIndex, U14};
+use nineto5_core::U14;
 use nineto5_lang::{
     Calendar, CalendarValueType, Memory, Package, SourceMapInstruction, BITS_PER_DAY,
 };
@@ -638,11 +638,8 @@ pub fn calendar_to_png_with_month_limit(
             (metadata.schedule == package.source_map.entry).then(|| RenderLabel {
                 address: label.day,
                 source_day: metadata.source_day,
-                span: CalendarValueType::span_at(
-                    ArenaIndex::from(label.kind),
-                    calendar.type_spans(),
-                )
-                .unwrap_or(1),
+                span: CalendarValueType::span_at(U14::from(label.kind), calendar.type_spans())
+                    .unwrap_or(1),
                 name: metadata.bare_name().to_owned(),
             })
         })

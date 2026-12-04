@@ -23,18 +23,17 @@ function labelTargets(calendar: CalendarPackage) {
     ? Object.entries(calendar.source_map.labels).flatMap(([index, label]) => {
         const labelIndex = Number(index);
         const day = calendar.calendar[labelsStart + labelIndex];
-        // The source map is authoritative for displaying a label. The target
-        // table is only needed to recover its storage span, and may not be
-        // addressable by this source-map index in packages whose label indices
-        // include the preceding type arena.
-        const kind =
-          day === undefined || day < romEnd
-            ? undefined
-            : (calendar.calendar[day] ?? 0) >>> 7;
-        const span = kind === undefined ? 1 : (calendar.calendar[2 + capacity + kind] ?? 1);
+        const kind = calendar.calendar[labelsStart + capacity + labelIndex];
+        const typeTag = kind === undefined ? 0 : (calendar.calendar[kind] ?? 0) & 0xff;
+        const isCodeLabel = typeTag === 0;
+        const span = isCodeLabel
+          ? 1
+          : (calendar.calendar[capacity + (kind ?? 0)] ?? 0);
         return [{
           span,
-          dataAddress: day !== undefined && day >= romEnd ? day : null,
+          // RAM label targets are zero-based RAM offsets. The flattened
+          // browser calendar image keeps the RAM after the ROM words.
+          dataAddress: day !== undefined && !isCodeLabel ? romEnd + day : null,
           label,
         }];
       })
@@ -133,7 +132,7 @@ export function projectCalendar(calendar: CalendarPackage): ProjectedCalendar {
     if (span > 1) labelSpans.set(unixDay, span);
     if (dataAddress !== null) {
       for (let offset = 0; offset < span; offset++) {
-        const byte = calendar.calendar[dataAddress + offset];
+        const byte = calendar.calendar[dataAddress + 1 + offset];
         if (byte !== undefined) {
           writeByteToDay(program, advanceWeekdays(unixDay, offset), byte & 0x7f);
         }

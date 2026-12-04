@@ -22,7 +22,7 @@ The Command Palette provides all of these commands. Run, Pack, Pack as PNG, and 
 - **9to5: Pack Schedule as PNG** writes `<filename-slug>.png` beside an active `.9t5`, `.bf`, `.ook`, or `.9t5c` file with the calendar embedded.
 - **9to5: BF to 9to5** converts an active `.bf` or `.ook` file to `<filename-slug>.9t5` using the CLI's `convert` command, then opens the result.
 - **9to5: Schedule Info** displays the normal CLI info report for a source schedule or calendar in the 9to5 Info output panel.
-- **9to5: Schedule Info (Full)** displays ROM and RAM details, program and program map, types, labels, metadata, and events grouped by schedule in the output panel.
+- **9to5: Schedule Info (Full)** displays ROM and RAM details, plus types, labels, metadata, and events grouped by schedule in the output panel.
 - **9to5: Unpack Calendar** extracts the source schedules embedded in a `.9t5c` or PNG calendar into a folder you choose. With a `.9t5c` or `.png` file active, it uses that file; otherwise it prompts you to select one.
 - **9to5: Format Schedule** formats the current schedule in the editor.
 - **9to5: Update CLI** downloads the latest CLI if the extension manages it.
