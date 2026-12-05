@@ -11,29 +11,23 @@ export type ProjectedCalendar = {
   firstDay?: number;
 };
 
-function typeCapacity(calendar: CalendarPackage): number {
-  return calendar.calendar_type === 'Calendar4k' ? 64 : 128;
-}
-
 function labelTargets(calendar: CalendarPackage) {
-  const capacity = typeCapacity(calendar);
-  const labelsStart = 2 + 2 * capacity;
-  const romEnd = calendar.calendar[1] ?? 0;
+  const typeCapacity = calendar.type_count;
+  const labelsStart = 2 * typeCapacity;
+  const labelKindsStart = labelsStart + calendar.label_count;
   return calendar.source_map.labels
     ? Object.entries(calendar.source_map.labels).flatMap(([index, label]) => {
         const labelIndex = Number(index);
-        const day = calendar.calendar[labelsStart + labelIndex];
-        const kind = calendar.calendar[labelsStart + capacity + labelIndex];
-        const typeTag = kind === undefined ? 0 : (calendar.calendar[kind] ?? 0) & 0xff;
-        const isCodeLabel = typeTag === 0;
+        const day = calendar.rom[labelsStart + labelIndex];
+        const kind = calendar.rom[labelKindsStart + labelIndex];
+        const isCodeLabel = !label.is_data;
         const span = isCodeLabel
           ? 1
-          : (calendar.calendar[capacity + (kind ?? 0)] ?? 0);
+          : (calendar.rom[typeCapacity + (kind ?? 0)] ?? 0);
         return [{
           span,
-          // RAM label targets are zero-based RAM offsets. The flattened
-          // browser calendar image keeps the RAM after the ROM words.
-          dataAddress: day !== undefined && !isCodeLabel ? romEnd + day : null,
+          // Data label addresses are offsets into the package's separate RAM.
+          dataAddress: day !== undefined && !isCodeLabel ? day : null,
           label,
         }];
       })
@@ -111,8 +105,8 @@ export function projectCalendar(calendar: CalendarPackage): ProjectedCalendar {
     if (!containsDay(schedule, compiledDay)) continue;
     const slots = sourceMap.days[compiledDayKey]?.slots ?? [];
     const sourceDay =
-      sourceMap.compiled_to_source_day[compiledDayKey] ??
       slots.find((slot) => slot.source.source_day !== undefined)?.source.source_day ??
+      sourceMap.compiled_to_source_day[compiledDayKey] ??
       compiledDay;
     const unixDay = hostToUnixDay(sourceDay);
     if (byte) writeByteToDay(program, unixDay, byte);
@@ -132,7 +126,7 @@ export function projectCalendar(calendar: CalendarPackage): ProjectedCalendar {
     if (span > 1) labelSpans.set(unixDay, span);
     if (dataAddress !== null) {
       for (let offset = 0; offset < span; offset++) {
-        const byte = calendar.calendar[dataAddress + 1 + offset];
+        const byte = calendar.ram[dataAddress + 1 + offset];
         if (byte !== undefined) {
           writeByteToDay(program, advanceWeekdays(unixDay, offset), byte & 0x7f);
         }

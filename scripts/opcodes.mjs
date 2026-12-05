@@ -782,7 +782,7 @@ ${documentToc}
 <section class="intro-section" id="opcodes"><h2>Opcodes</h2></section>
 ${opcodeToc}
 ${opcodeSections}
-<section class="intro-section" id="system-calls"><h2>System calls</h2><p>The runtime provides reserved system, text I/O, diagnostic, GPIO, and floating-point syscalls. A syscall can be written by name as an instruction or passed to <code>dispatch</code>; both forms compile to the same immediate dispatch opcode. GPIO calls require host support.</p>${syscallToc}${renderSyscallTable()}</section>
+<section class="intro-section" id="system-calls"><h2>System calls</h2><p>The runtime provides reserved system, text I/O, diagnostic, GPIO, timing, floating-point, and integer-arithmetic syscalls. A syscall can be written by name as an instruction or passed to <code>dispatch</code>; both forms compile to the same immediate dispatch opcode. GPIO calls require host support.</p>${syscallToc}${renderSyscallTable()}</section>
 <footer><span>9to5 / Instruction Set</span><time datetime="${generatedDate}">${generatedDate}</time></footer>
 </main></body></html>`;
 

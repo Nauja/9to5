@@ -50,13 +50,14 @@ export function WasmExecutionHost({
       const key = String(compiledDay);
       const sourceDay = sourceMap.days[key]?.slots.find((slot) => slot.instruction !== 0)
         ?.source.source_day;
-      return sourceMap.compiled_to_source_day[key] ?? sourceDay ?? compiledDay;
+      return sourceDay ?? sourceMap.compiled_to_source_day[key] ?? compiledDay;
     };
     const addressToSourceDay = (address: number) => {
       const key = String(address);
       const compiledDay = sourceMap.program_to_compiled_day[key];
-      return sourceMap.compiled_to_source_day[key] ??
-        (compiledDay === undefined ? address : toSourceDay(compiledDay));
+      return compiledDay === undefined
+        ? sourceMap.compiled_to_source_day[key] ?? address
+        : toSourceDay(compiledDay);
     };
     const mappedSnapshot: MachineSnapshot = {
       ...snap,
@@ -77,12 +78,10 @@ export function WasmExecutionHost({
     const labelValueBytes: Record<string, number> = {};
     for (const target of snap.calendar) {
       if (!target) continue;
-      const typeTag = (packageImage.calendar[target.kind] ?? 0) & 0xff;
-      // Tag zero is the code-label type. Value labels address RAM directly;
-      // their span counts payload bytes and excludes the type-index prefix.
-      if (typeTag === 0) continue;
       const sourceLabel = sourceMap.labels[String(target.index)];
-      if (!sourceLabel) continue;
+      // Source metadata distinguishes schedule labels from typed data labels,
+      // including data labels whose value is itself a label pointer.
+      if (!sourceLabel?.is_data) continue;
       for (let offset = 0; offset < target.span; offset++) {
         const dataDay = programMapSize + target.day + 1 + offset;
         const byte = snap.dayBytes?.[String(dataDay)];

@@ -21,8 +21,12 @@ Mon 2 Nov 2026
   14:00 halt
 `;
 const packageImage = rt.compileSchedule(source);
-const calendar = packageImage.calendar;
+const rom = packageImage.rom;
+const ram = packageImage.ram;
 ```
+
+The compiled package keeps ROM and RAM separate and includes address-space counts
+and source metadata. Use `rom` for calendar words and `ram` for writable data.
 
 ## Build
 

@@ -56,12 +56,12 @@ export function registerNineToFiveLanguage(prism: typeof Prism = Prism): void {
       },
     ],
     'record-keyword': { pattern: /\brecord\b/, alias: 'keyword' },
-    keyword: /\b(?:const|on|book|overbook|underbook|recur|settle|inc|dec|compare|dispatch|free|merge|shift|halt|return|handoff|consult|swap|shelve|unshelve|if|not|flip|only-or|only-and|roll|by|discard)\b/,
+    keyword: /\b(?:on|book|overbook|underbook|recur|settle|inc|dec|compare|dispatch|free|merge|shift|halt|return|handoff|consult|swap|shelve|unshelve|if|not|flip|only-or|only-and|roll|by|discard)\b/,
     'field-name': {
-      pattern: /(^[ \t]*(?:bool|char|label|string|u7|i7|u14|i14|u21|i21|u28|i28|f14|[A-Z][A-Za-z0-9_]*)(?:\[\d+\])?[ \t]+)[a-z][A-Za-z0-9_]*/m,
+      pattern: /(^[ \t]*(?:bool|char|label|type|u7|i7|u14|i14|f14|[A-Z][A-Za-z0-9_]*)(?:\[\d+\])?[ \t]+)[a-z][A-Za-z0-9_]*/m,
       lookbehind: true,
     },
-    type: /\b(?:bool|char|label|string|u7|i7|u14|i14|u21|i21|u28|i28|f14)\b/,
+    type: /\b(?:bool|char|label|type|u7|i7|u14|i14|f14)\b/,
     boolean: /\b(?:true|false)\b/,
     field: /(?:\.|->)[a-z][A-Za-z0-9_]*/,
     // Month/day names also occur in calendar values; color them as built-ins.
