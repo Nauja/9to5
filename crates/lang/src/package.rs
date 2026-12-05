@@ -3,9 +3,9 @@
 use crate::calendar::Calendar;
 use crate::calendar::{
     Calendar128, Calendar16k, Calendar1k, Calendar256, Calendar2k, Calendar32k, Calendar4k,
-    Calendar512, Calendar8k, CalendarMetadata, CalendarRam128, CalendarRam16k,
-    CalendarRam1k, CalendarRam256, CalendarRam2k, CalendarRam32k, CalendarRam4k, CalendarRam512,
-    CalendarRam8k, CalendarValueType,
+    Calendar512, Calendar8k, CalendarMetadata, CalendarRam128, CalendarRam16k, CalendarRam1k,
+    CalendarRam256, CalendarRam2k, CalendarRam32k, CalendarRam4k, CalendarRam512, CalendarRam8k,
+    CalendarValueType,
 };
 use crate::memory::{Memory, MemoryError};
 use crate::source_map::SourceMap;

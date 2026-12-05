@@ -15,8 +15,9 @@ and [host integrations](display.md) are working examples.
 
 Add `nineto5-lang` to the host crate. Enable only the features the host needs.
 The runtime is `no_std` capable; `alloc` enables owned calendar and machine
-types, and `std` enables standard-library services. Optional `gpio`, `uart`,
-and `spi` features expose adapters for those interfaces.
+types, and `std` enables standard-library services. The `embedded` feature
+exposes the embedded-hal GPIO and SPI adapters, SD-card support, and the
+embedded-io reader.
 
 ```toml
 [dependencies]

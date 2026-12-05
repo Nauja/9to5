@@ -22,6 +22,8 @@ mod package_display;
 mod type_expr;
 mod unpacker;
 pub mod value_format;
+#[cfg(feature = "parser")]
+mod verifier;
 
 #[cfg(feature = "packer")]
 pub mod packer;
@@ -53,6 +55,12 @@ use std::collections::{BTreeSet, HashMap};
 pub use bytecode_slot::BytecodeSlot;
 #[cfg(feature = "parser")]
 pub use compiler::Compiler;
+#[cfg(feature = "parser")]
+pub use verifier::{
+    DefaultStackVerifier, StackEffect, StackFlow, StackInput, StackInputAccess, StackInputType,
+    StackInstruction, StackProgram, StackSource, StackValueType, StackVerificationError,
+    StackVerifier,
+};
 
 /// A custom syscall's numeric dispatch ID and statically known typed stack
 /// contract. `inputs` list consumed values from top of stack downward, while
@@ -363,9 +371,8 @@ pub use loader::UrlPacker;
 #[cfg(feature = "parser")]
 pub use loader::{
     from_path as packer_from_path, from_path_with_home as packer_from_path_with_home,
-    schedule_name_from_slug,
-    HomeScheduleLoader, LoadedSchedule, MemPacker, Packer, PackerError, ScheduleLoader,
-    SourcePacker,
+    schedule_name_from_slug, HomeScheduleLoader, LoadedSchedule, MemPacker, Packer, PackerError,
+    ScheduleLoader, SourcePacker,
 };
 #[cfg(feature = "net")]
 pub use unpacker::UrlUnpacker;

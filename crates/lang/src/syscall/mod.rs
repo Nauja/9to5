@@ -6,7 +6,7 @@ pub mod read;
 mod syscall;
 pub mod time;
 
-#[cfg(feature = "gpio")]
+#[cfg(feature = "embedded")]
 pub use gpio::HalGpioService;
 pub use gpio::{GpioService, NullGpioService};
 #[cfg(feature = "std")]
@@ -15,7 +15,7 @@ pub use print::{
     DefaultPrintService, NullPrintService, PrintService, WritePrintService,
     WritePrintServiceBuilder,
 };
-#[cfg(feature = "uart")]
+#[cfg(feature = "embedded")]
 pub use read::EmbeddedReadService;
 #[cfg(feature = "std")]
 pub use read::StdReadService;

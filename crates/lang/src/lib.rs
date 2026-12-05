@@ -26,7 +26,7 @@ pub mod package;
 pub mod schedule;
 #[cfg(feature = "alloc")]
 pub mod source_map;
-#[cfg(feature = "spi")]
+#[cfg(feature = "embedded")]
 pub mod spi;
 #[cfg(feature = "alloc")]
 pub mod syscall;
@@ -56,10 +56,10 @@ pub use bytecode::{
 #[cfg(feature = "alloc")]
 pub use calendar::{
     Calendar, Calendar128, Calendar16k, Calendar1k, Calendar256, Calendar2k, Calendar32k,
-    Calendar4k, Calendar512, Calendar8k, CalendarFixedRam, CalendarFixedRom,
-    CalendarMetadata, CalendarRam, CalendarRam128, CalendarRam16k, CalendarRam1k, CalendarRam256,
-    CalendarRam2k, CalendarRam32k, CalendarRam4k, CalendarRam512, CalendarRam8k, CalendarRom,
-    CalendarRomRam, CalendarTypeIndex, CalendarValueType, CalendarVec, Label,
+    Calendar4k, Calendar512, Calendar8k, CalendarFixedRam, CalendarFixedRom, CalendarMetadata,
+    CalendarRam, CalendarRam128, CalendarRam16k, CalendarRam1k, CalendarRam256, CalendarRam2k,
+    CalendarRam32k, CalendarRam4k, CalendarRam512, CalendarRam8k, CalendarRom, CalendarRomRam,
+    CalendarTypeIndex, CalendarValueType, CalendarVec, Label,
 };
 #[cfg(feature = "alloc")]
 pub use memory::{Memory, MemoryError};
@@ -73,7 +73,7 @@ pub use source_map::SourceMap;
 pub use source_map::{
     RecordField, RecordType, SourceMapDay, SourceMapInstruction, SourceMapLabel, SourceMapSlot,
 };
-#[cfg(feature = "spi")]
+#[cfg(feature = "embedded")]
 pub use spi::{SdBlockDevice, SdMemory, SpiMemory, SpiZeroMemory, SD_BLOCK_SIZE};
 
 #[cfg(feature = "alloc")]
@@ -85,9 +85,9 @@ pub use machine::{
     BranchCond, CombineOp, ExecutionContextState, Machine, MachineError, MachineOptions,
     MachineStatus, ReturnFrame, SyscallFlow, RETURN_STACK_CAPACITY,
 };
-#[cfg(feature = "uart")]
+#[cfg(feature = "embedded")]
 pub use syscall::EmbeddedReadService;
-#[cfg(all(feature = "alloc", feature = "gpio"))]
+#[cfg(feature = "embedded")]
 pub use syscall::HalGpioService;
 #[cfg(feature = "alloc")]
 pub use syscall::{

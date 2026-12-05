@@ -35,14 +35,14 @@ when it reaches a syscall. The host owns a `SyscallHandler`, dispatches the ID
 with mutable access to the machine, then returns the result to
 `complete_pending_syscall`. This leaves the host free to wait for asynchronous
 work before dispatching. The crate includes standard and null time services,
-default I/O, and UART
-adapters, plus an RP2040 HAL GPIO adapter behind the
-corresponding features. A `Package` carries the selected calendar image
+default I/O, an embedded-io reader, and an RP2040 HAL GPIO adapter behind the
+`embedded` feature. A `Package` carries the selected calendar image
 together with source-map metadata for tools that need source locations.
 
 The runtime is `no_std` capable. Enable `alloc` for the machine and calendar
-types; enable `std` for standard-library host services. The `source-map`,
-`uart`, `gpio`, and `spi` features enable their respective integrations.
+types; enable `std` for standard-library host services. The `source-map`
+feature enables source locations. The `embedded` feature enables the
+embedded-hal GPIO and SPI adapters, SD-card support, and the embedded-io reader.
 
 ## License
 

@@ -35,7 +35,7 @@ embedded-hal = { version = "1.0", default-features = false, optional = true }
 embedded-hal-bus = { version = "0.3", default-features = false, optional = true }
 embedded-sdmmc = { version = "0.8.1", default-features = false, optional = true }
 nineto5-core.workspace = true
-nineto5-lang = { workspace = true, features = ["alloc", "spi", "gpio", "uart"] }
+nineto5-lang = { workspace = true, features = ["embedded"] }
 cortex-m = { version = "0.7.7", optional = true }
 cortex-m-rt = { version = "0.7.5", optional = true }
 embedded-alloc = { version = "0.7", optional = true }

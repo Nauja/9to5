@@ -6,7 +6,9 @@ use crate::SlotAddress;
 use crate::TypeExpr;
 use nineto5_ast::SourceSchedule;
 use nineto5_core::{CalendarDay, U14, U14_MAX, U7, U7_MAX};
-use nineto5_lang::bytecode::{BranchExpression, LabelBase};
+use nineto5_lang::bytecode::{
+    BranchCondition, BranchExpression, Bytecode, ImmediateArgKind, LabelBase,
+};
 use nineto5_lang::{
     CalendarMetadata, CalendarType, CalendarValueType, ImmediateValue, InstructionRef, Label,
     Package, RecordField as CalendarRecordField, RecordPathItem, RecordPathStep,
@@ -16,6 +18,10 @@ use nineto5_lang::{
 use std::collections::HashSet;
 use std::collections::{BTreeMap, HashMap};
 
+use crate::verifier::{
+    builtin_stack_effect, DefaultStackVerifier, StackEffect, StackFlow, StackInput,
+    StackInstruction, StackProgram, StackSource, StackValueType, StackVerifier,
+};
 use crate::SyscallMapping;
 use anyhow::Context;
 
@@ -548,6 +554,8 @@ pub struct Compiler {
     pub include_source: bool,
     /// Source syscall name to numeric dispatch ID mapping used during lowering.
     pub syscall_mapping: Option<SyscallMapping>,
+    /// Stack verifier strategy, replaceable by compiler clients.
+    stack_verifier: Option<Box<dyn StackVerifier>>,
     /// Provisional next free schedule day; final positions are assigned when
     /// the accumulated drafts are converted into the selected calendar profile.
     pub layout_cursor: i32,
@@ -699,6 +707,129 @@ impl Default for Compiler {
     }
 }
 
+fn verifier_type_at(type_indices: &HashMap<TypeExpr, U14>, index: U14) -> Option<TypeExpr> {
+    type_indices
+        .iter()
+        .find_map(|(kind, &candidate)| (candidate == index).then_some(*kind))
+}
+
+fn verifier_effect(
+    slot: &BytecodeSlot,
+    type_indices: &HashMap<TypeExpr, U14>,
+    syscall_mapping: Option<&SyscallMapping>,
+    labels: &[Label],
+    label_kinds: &[Option<TypeExpr>],
+) -> StackEffect {
+    use Bytecode as B;
+    use TypeExpr as T;
+    let mut effect = StackEffect::none();
+    let known_label_type = |index: U14| {
+        label_kinds
+            .get(usize::from(index))
+            .copied()
+            .flatten()
+            .or_else(|| {
+                labels
+                    .get(usize::from(index))
+                    .and_then(|label| verifier_type_at(type_indices, U14::from(label.kind)))
+            })
+    };
+    match slot.bytecode {
+        B::ShelveData => effect.outputs.push(StackValueType::Any),
+        B::ShelveChar(_) => effect.outputs.push(StackValueType::known(T::Char)),
+        B::ShelveLabel(index) => effect.outputs.push(
+            known_label_type(U14::from(index))
+                .map(StackValueType::known)
+                .unwrap_or(StackValueType::Any),
+        ),
+        B::ShelveImmediate(ImmediateArgKind::Label) => {
+            let kind = slot
+                .label_base()
+                .and_then(|base| known_label_type(base.index()));
+            effect.outputs.push(
+                kind.map(StackValueType::known)
+                    .unwrap_or(StackValueType::Any),
+            );
+        }
+        B::ShelveImmediate(_) => {
+            let kind = slot.immediate_value().map(|value| match value {
+                nineto5_lang::ImmediateValue::U14(_) => T::U14,
+                nineto5_lang::ImmediateValue::U7(_) => T::U7,
+                nineto5_lang::ImmediateValue::Type(_) => T::Type,
+                nineto5_lang::ImmediateValue::I14(_) => T::I14,
+                nineto5_lang::ImmediateValue::I7(_) => T::I7,
+                nineto5_lang::ImmediateValue::F14(_) => T::F14,
+                nineto5_lang::ImmediateValue::Char(_) => T::Char,
+            });
+            effect.outputs.push(
+                kind.map(StackValueType::known)
+                    .unwrap_or(StackValueType::Any),
+            );
+        }
+        B::ShelveExtended(_) => {
+            let kind = slot
+                .extra_args_type
+                .and_then(|index| verifier_type_at(type_indices, index));
+            effect.outputs.push(
+                kind.map(StackValueType::known)
+                    .unwrap_or(StackValueType::Any),
+            );
+        }
+        B::UnshelveData(_)
+        | B::UnshelveImmediate(_)
+        | B::UnshelveLabel(_)
+        | B::UnshelveExtended(_)
+        | B::UnshelveAsImmediate(_)
+        | B::UnshelveAsLabel(_)
+        | B::UnshelveAsExtended(_)
+        | B::UnshelveAsData => effect.inputs.push(StackInput::consume_any()),
+        B::DispatchSyscall(id) => return verifier_syscall_effect(U14::from(id), syscall_mapping),
+        B::DispatchImmediate(ImmediateArgKind::U14) => {
+            if let Some(id) = slot.operand {
+                return verifier_syscall_effect(id, syscall_mapping);
+            }
+            return StackEffect::unknown();
+        }
+        _ => {}
+    }
+    effect
+}
+
+fn verifier_syscall_effect(id: U14, mapping: Option<&SyscallMapping>) -> StackEffect {
+    if let Some(mapping) = mapping {
+        let matches: Vec<_> = mapping
+            .entries
+            .values()
+            .filter(|definition| definition.id == id)
+            .collect();
+        if matches.len() == 1 {
+            let definition = matches[0];
+            if definition.inputs.is_empty() && definition.outputs.is_empty() {
+                return StackEffect::unknown();
+            }
+            return StackEffect {
+                inputs: definition
+                    .inputs
+                    .iter()
+                    .copied()
+                    .map(|kind| StackInput::consume_one_of(vec![kind]))
+                    .collect(),
+                outputs: definition
+                    .outputs
+                    .iter()
+                    .copied()
+                    .map(StackValueType::known)
+                    .collect(),
+                unknown: false,
+            };
+        }
+        if matches.len() > 1 {
+            return StackEffect::unknown();
+        }
+    }
+    builtin_stack_effect(id).unwrap_or_else(StackEffect::unknown)
+}
+
 impl std::fmt::Debug for Compiler {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Compiler")
@@ -726,12 +857,23 @@ impl std::fmt::Debug for Compiler {
             .field("include_source_map", &self.include_source_map)
             .field("include_source", &self.include_source)
             .field("syscall_mapping", &self.syscall_mapping)
+            .field("stack_verifier_enabled", &self.stack_verifier.is_some())
             .field("next_label_index", &self.next_label_index)
             .finish_non_exhaustive()
     }
 }
 
 impl Compiler {
+    /// Replace the compiler's stack verifier implementation.
+    pub fn set_stack_verifier(&mut self, verifier: impl StackVerifier + 'static) {
+        self.stack_verifier = Some(Box::new(verifier));
+    }
+
+    /// Disable stack verification for this compilation.
+    pub fn disable_stack_verifier(&mut self) {
+        self.stack_verifier = None;
+    }
+
     /// Empty in-memory packer (for [`crate::load_calendar`] and tests that
     /// only touch the calendar / label tables).
     pub fn new() -> Self {
@@ -773,6 +915,7 @@ impl Compiler {
             include_source_map: true,
             include_source: true,
             syscall_mapping: None,
+            stack_verifier: Some(Box::new(DefaultStackVerifier)),
             layout_cursor: 0,
             data_cursor: 0,
             pending_values: Vec::new(),
@@ -940,6 +1083,7 @@ impl Compiler {
             }
         }
         let mut opcode_words = Vec::new();
+        let mut verifier_slots = Vec::new();
         let mut program_map: Vec<Option<CalendarDay>> = vec![None; program_days];
         for day in 0..program_days {
             let Some(draft) = all_days.get(&(day as i32)) else {
@@ -973,6 +1117,26 @@ impl Compiler {
                     "opcode program exceeds U14 addresses"
                 );
                 opcode_words.extend_from_slice(&words);
+                let absolute_address = program_start
+                    .checked_add(usize::from(offset))
+                    .context("instruction address overflow")?;
+                let absolute_next = absolute_address
+                    .checked_add(words.len())
+                    .context("instruction end address overflow")?;
+                let source = draft.sources[hour].as_ref().map(|source| StackSource {
+                    raw: source.raw.clone(),
+                    line: source.line_no,
+                    column: source.column,
+                    length: source.length,
+                });
+                verifier_slots.push((
+                    U14::try_from(absolute_address)
+                        .context("instruction address does not fit U14")?,
+                    U14::try_from(absolute_next)
+                        .context("instruction end address does not fit U14")?,
+                    slot.clone(),
+                    source,
+                ));
                 let slot_address = SlotAddress::at_index(day as i32, hour as u8);
                 let source_slot =
                     &mut source_map.days.entry(slot_address.day).or_default().slots[hour];
@@ -1192,6 +1356,99 @@ impl Compiler {
             .unwrap_or(empty_pc);
         metadata.start_address = explicit_main.unwrap_or(first_instruction);
         image[metadata_start] = metadata.start_address;
+        if let Some(verifier) = &self.stack_verifier {
+            let mut instructions = Vec::with_capacity(verifier_slots.len() + 1);
+            for (address, next_address, slot, source) in verifier_slots {
+                let effect = verifier_effect(
+                    &slot,
+                    &self.type_indices,
+                    self.syscall_mapping.as_ref(),
+                    &path_labels,
+                    &self.label_kinds,
+                );
+                let target = slot.label_base().and_then(|base| {
+                    let label = path_labels.get(usize::from(base.index()))?;
+                    if type_table.get(usize::from(label.kind)) != Some(&CalendarValueType::Label) {
+                        return None;
+                    }
+                    let pc = code_day_to_pc
+                        .get(usize::from(label.day))
+                        .and_then(|pc| *pc)?;
+                    U14::try_from(program_start.checked_add(usize::from(pc))?).ok()
+                });
+                let flow = match slot.bytecode {
+                    Bytecode::Halt(condition) => StackFlow::Halt {
+                        conditional: condition != BranchCondition::Always,
+                    },
+                    Bytecode::Return(condition) => StackFlow::Return {
+                        conditional: condition != BranchCondition::Always,
+                    },
+                    opcode if opcode.branch_info().is_some() => {
+                        let (condition, consult) = opcode.branch_info().expect("checked");
+                        match (consult, condition == BranchCondition::Always, target) {
+                            (true, true, Some(target)) => StackFlow::Call(target),
+                            (true, false, Some(target)) => StackFlow::ConditionalCall(target),
+                            (false, true, Some(target)) => StackFlow::Jump(target),
+                            (false, false, Some(target)) => StackFlow::Branch(target),
+                            _ => StackFlow::Dynamic,
+                        }
+                    }
+                    Bytecode::DispatchSyscall(_)
+                    | Bytecode::DispatchImmediate(ImmediateArgKind::U14) => {
+                        if effect.unknown {
+                            StackFlow::Dynamic
+                        } else {
+                            StackFlow::Next
+                        }
+                    }
+                    Bytecode::DispatchImmediate(_)
+                    | Bytecode::DispatchLabel(_)
+                    | Bytecode::DispatchExtended(_)
+                    | Bytecode::HandoffExpr(_)
+                    | Bytecode::ConsultExpr(_) => StackFlow::Dynamic,
+                    _ => StackFlow::Next,
+                };
+                instructions.push(StackInstruction {
+                    address,
+                    next_address,
+                    effect,
+                    flow,
+                    source,
+                });
+            }
+            let terminal_address = U14::try_from(program_start + terminal_halt_pc)
+                .context("terminal halt address does not fit U14")?;
+            instructions.push(StackInstruction {
+                address: terminal_address,
+                next_address: terminal_address.checked_add(1).unwrap_or(terminal_address),
+                effect: StackEffect::none(),
+                flow: StackFlow::Halt { conditional: false },
+                source: None,
+            });
+            verifier
+                .verify(&StackProgram {
+                    entry: metadata.start_address,
+                    instructions,
+                })
+                .map_err(|error| {
+                    if let Some(source) = &error.source {
+                        let indent = " ".repeat(source.column.saturating_sub(1) as usize);
+                        anyhow::anyhow!(
+                            "{}:{}:{}\n{}{}\n{}{}\n{}",
+                            entry_name.unwrap_or("Schedule"),
+                            source.line,
+                            source.column,
+                            indent,
+                            source.raw,
+                            indent,
+                            "^".repeat(source.length.max(1) as usize),
+                            error.message
+                        )
+                    } else {
+                        anyhow::Error::new(error)
+                    }
+                })?;
+        }
         let package = if dynamic {
             Package::new_vec_with_ram(
                 type_capacity,

@@ -249,7 +249,8 @@ fn publish_diagnostics(writer: &mut impl Write, uri: &str, doc: &Document) -> io
             let file_path = url::Url::parse(uri)
                 .ok()
                 .and_then(|uri| uri.to_file_path().ok());
-            let result = if let Some(root) = file_path.as_deref().and_then(std::path::Path::parent) {
+            let result = if let Some(root) = file_path.as_deref().and_then(std::path::Path::parent)
+            {
                 nineto5_sck::compile_packer(nineto5_sck::SourcePacker::from_source(root, &doc.text))
             } else {
                 nineto5_sck::compile_packer(nineto5_sck::MemPacker::new(&doc.text, BTreeMap::new()))
@@ -409,7 +410,10 @@ fn add_symbol(
     else {
         return;
     };
-    if symbols.iter().any(|item| item.name == name && item.kind == kind) {
+    if symbols
+        .iter()
+        .any(|item| item.name == name && item.kind == kind)
+    {
         return;
     }
     symbols.push(Symbol {
@@ -731,19 +735,18 @@ fn hover(uri: &str, text: &str, line: usize, character: usize) -> Option<Value> 
                 symbol.detail == "data label",
             )
         });
-    let contents =
-        if let Some(symbol) = symbol {
-            format!(
-                "**{}** — {}\n\nDefined on line {}.",
-                symbol.name,
-                symbol.detail,
-                symbol.line + 1
-            )
-        } else {
-            keyword_help(&word)
-                .map(str::to_owned)
-                .or_else(|| syscall_help(&word))?
-        };
+    let contents = if let Some(symbol) = symbol {
+        format!(
+            "**{}** — {}\n\nDefined on line {}.",
+            symbol.name,
+            symbol.detail,
+            symbol.line + 1
+        )
+    } else {
+        keyword_help(&word)
+            .map(str::to_owned)
+            .or_else(|| syscall_help(&word))?
+    };
     let _ = uri;
     Some(
         json!({"contents":{"kind":"markdown","value":contents},"range":{"start":{"line":line,"character":start},"end":{"line":line,"character":end}}}),
@@ -754,8 +757,9 @@ fn syscall_help(name: &str) -> Option<String> {
     type SyscallDescriptions = Vec<(String, Vec<(u16, String, String)>)>;
     static SYSCALLS: OnceLock<BTreeMap<String, String>> = OnceLock::new();
     let descriptions = SYSCALLS.get_or_init(|| {
-        let categories: SyscallDescriptions = serde_json::from_str(include_str!("builtin_syscalls.json"))
-            .expect("valid built-in syscall descriptions");
+        let categories: SyscallDescriptions =
+            serde_json::from_str(include_str!("builtin_syscalls.json"))
+                .expect("valid built-in syscall descriptions");
         categories
             .into_iter()
             .flat_map(|(_, syscalls)| syscalls)

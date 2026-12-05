@@ -72,8 +72,7 @@ fn embedded_calendar(out_dir: &Path) {
         nineto5_sck::CalendarType::CalendarRam512 => "pico_calendar_ram256",
         nineto5_sck::CalendarType::CalendarRam1k => "pico_calendar_ram512",
         nineto5_sck::CalendarType::CalendarRam2k => "pico_calendar_ram1k",
-        nineto5_sck::CalendarType::Calendar128
-        | nineto5_sck::CalendarType::CalendarRam128 => {
+        nineto5_sck::CalendarType::Calendar128 | nineto5_sck::CalendarType::CalendarRam128 => {
             panic!("the Pico host does not support this calendar profile")
         }
         nineto5_sck::CalendarType::Vec => {

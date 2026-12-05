@@ -645,9 +645,7 @@ impl<M: Memory> Machine<M> {
     }
 
     /// Return the RAM header address and type index of each operand, top first.
-    pub fn operand_stack_entries(
-        &self,
-    ) -> Result<Vec<(CalendarDay, U14)>, MachineError> {
+    pub fn operand_stack_entries(&self) -> Result<Vec<(CalendarDay, U14)>, MachineError> {
         let end = self.memory.stack_pointer_start();
         let mut address = self.stack_pointer;
         if address > end {

@@ -23,9 +23,7 @@ std = [
     "dep:postcard",
 ]
 source-map = ["alloc"]
-spi = ["alloc", "dep:embedded-hal", "dep:embedded-sdmmc"]
-gpio = ["alloc", "dep:embedded-hal"]
-uart = ["alloc", "dep:embedded-io"]
+embedded = ["alloc", "dep:embedded-hal", "dep:embedded-sdmmc", "dep:embedded-io"]
 [dependencies]
 nineto5-core = { workspace = true }
 hashbrown = { workspace = true }

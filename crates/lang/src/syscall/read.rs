@@ -1,6 +1,6 @@
 //! Host-side character input services.
 
-#[cfg(any(feature = "std", feature = "uart"))]
+#[cfg(any(feature = "std", feature = "embedded"))]
 use core::cell::Cell;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -28,13 +28,13 @@ impl<T: ReadService + ?Sized> ReadService for &T {
 /// A zero-byte read or I/O error is treated as end-of-input. Non-ASCII bytes
 /// are returned as the replacement character, matching the runtime's ASCII
 /// input behavior.
-#[cfg(feature = "uart")]
+#[cfg(feature = "embedded")]
 pub struct EmbeddedReadService<R> {
     reader: core::cell::RefCell<R>,
     unread: Cell<Option<char>>,
 }
 
-#[cfg(feature = "uart")]
+#[cfg(feature = "embedded")]
 impl<R> EmbeddedReadService<R> {
     pub const fn new(reader: R) -> Self {
         Self {
@@ -48,7 +48,7 @@ impl<R> EmbeddedReadService<R> {
     }
 }
 
-#[cfg(feature = "uart")]
+#[cfg(feature = "embedded")]
 impl<R: embedded_io::Read> ReadService for EmbeddedReadService<R> {
     fn read(&self) -> Result<char, IoReadError> {
         if let Some(character) = self.unread.take() {

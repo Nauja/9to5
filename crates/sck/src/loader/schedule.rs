@@ -69,7 +69,8 @@ impl HomeScheduleLoader {
     /// Path to a dependency in the configured schedule home, if it exists.
     pub fn dependency_path(&self, name: &str) -> Result<Option<PathBuf>, PackerError> {
         let name = normalize_schedule_lookup_name(name)?;
-        Ok(self.resolve_home()
+        Ok(self
+            .resolve_home()
             .map(|home| home.join("schedules").join(format!("{name}.9t5")))
             .filter(|path| path.is_file()))
     }

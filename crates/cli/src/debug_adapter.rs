@@ -20,12 +20,13 @@ use std::{
 
 fn machine_error_message<M: Memory>(memory: &M, error: nineto5_lang::MachineError) -> String {
     let mut message = String::new();
-    let _ = nineto5_lang::write_machine_error_with(&mut message, error, |output, index| {
-        match memory.get_type(index) {
-            Ok(kind) => write!(output, "{kind:?}"),
-            Err(_) => write!(output, "type index {index}"),
-        }
-    });
+    let _ =
+        nineto5_lang::write_machine_error_with(&mut message, error, |output, index| {
+            match memory.get_type(index) {
+                Ok(kind) => write!(output, "{kind:?}"),
+                Err(_) => write!(output, "type index {index}"),
+            }
+        });
     message
 }
 
