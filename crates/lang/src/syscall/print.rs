@@ -300,6 +300,13 @@ fn write_frame<W: FmtWrite>(
                     .and_then(|schedule| schedule.header.name.as_deref())
                     .unwrap_or("schedule");
                 if !slot.source.raw.is_empty() {
+                    if slot.source.column != 0 {
+                        return write!(
+                            output,
+                            "{schedule}:{}:{}: {}",
+                            slot.source.line_no, slot.source.column, slot.source.raw
+                        );
+                    }
                     return write!(
                         output,
                         "{schedule}:{}: {}",

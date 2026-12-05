@@ -277,13 +277,16 @@ fn source_schedule_calendar_type(
         .and_then(nineto5_lang::CalendarType::parse)
 }
 
-/// Find the source line for the next authored instruction. The AST currently
-/// leaves `SourceScheduleSlot::line_no` unset, so use its exact raw text while
-/// walking the original schedule in source order.
+/// Find the source position for the next authored instruction by matching its
+/// exact text while walking the original schedule in source order.
 #[cfg(feature = "parser")]
-fn source_line_for_instruction(source: &str, next_line: &mut usize, raw: &str) -> Option<u32> {
-    for (line_index, line) in source.lines().enumerate().skip(*next_line) {
-        let line = line.trim();
+fn source_location_for_instruction(
+    source: &str,
+    next_line: &mut usize,
+    raw: &str,
+) -> Option<(u32, u32, u32)> {
+    for (line_index, source_line) in source.lines().enumerate().skip(*next_line) {
+        let line = source_line.trim();
         if line.is_empty() || line.starts_with('#') {
             continue;
         }
@@ -301,7 +304,13 @@ fn source_line_for_instruction(source: &str, next_line: &mut usize, raw: &str) -
         };
         if instruction == raw {
             *next_line = line_index + 1;
-            return u32::try_from(line_index + 1).ok();
+            let byte_column = source_line.find(raw)?;
+            let column = source_line[..byte_column].chars().count() + 1;
+            return Some((
+                u32::try_from(line_index + 1).ok()?,
+                u32::try_from(column).ok()?,
+                u32::try_from(raw.chars().count()).ok()?,
+            ));
         }
     }
     None
@@ -2582,14 +2591,36 @@ impl Compiler {
                     let source_event_day =
                         u32::try_from(source_event_day).context("negative source event day")?;
                     end = end.max(event_day + 1);
+                    let source_location =
+                        source_location_for_instruction(source, &mut source_line_cursor, &slot.raw);
                     let bytecode =
-                        compiler.lower_instruction_entry(key, slot.instruction.clone())?;
-                    let source_line =
-                        source_line_for_instruction(source, &mut source_line_cursor, &slot.raw)
-                            .unwrap_or(slot.line_no as u32);
+                        match compiler.lower_instruction_entry(key, slot.instruction.clone()) {
+                            Ok(bytecode) => bytecode,
+                            Err(error) => {
+                                if let Some((line, column, length)) = source_location {
+                                    let source_line =
+                                        source.lines().nth(line as usize - 1).unwrap_or("");
+                                    let marker = format!(
+                                        "{}{}",
+                                        " ".repeat(column.saturating_sub(1) as usize),
+                                        "^".repeat(length.max(1) as usize)
+                                    );
+                                    anyhow::bail!(
+                                        "{key}:{line}:{column}\n{source_line}\n{marker}\n{error:#}"
+                                    );
+                                }
+                                return Err(
+                                    error.context(format!("compiling {} instruction", slot.raw))
+                                );
+                            }
+                        };
+                    let (source_line, source_column, source_length) =
+                        source_location.unwrap_or((slot.line_no as u32, 0, 0));
                     let source = include_source_map.then(|| nineto5_lang::SourceMapInstruction {
                         raw: slot.raw.clone(),
                         line_no: source_line,
+                        column: source_column,
+                        length: source_length,
                         source_day: source_event_day,
                     });
                     compiler.note_schedule_instruction(key, event_day, source_event_day);

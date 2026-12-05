@@ -106,6 +106,12 @@ pub struct SourceMapInstruction {
     /// Authored source day counted from 0001-01-01, before compiler relocation.
     #[serde(default)]
     pub source_day: u32,
+    /// 1-based Unicode-scalar column of the authored instruction.
+    #[serde(default)]
+    pub column: u32,
+    /// Instruction width in Unicode scalars, for source highlighting.
+    #[serde(default)]
+    pub length: u32,
 }
 
 /// Tooling/source identity for one runtime label-table entry.
