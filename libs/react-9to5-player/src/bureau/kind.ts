@@ -33,7 +33,6 @@ export function kindOf(title: string): string {
     recur: 'k-data',
     surplus: 'k-data',
     settle: 'k-data',
-    allot: 'k-data',
     inc: 'k-data',
     dec: 'k-data',
     use: 'k-data',

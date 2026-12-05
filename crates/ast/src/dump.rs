@@ -358,10 +358,6 @@ pub fn dump_instruction(instruction: &Instruction) -> Result<String, DumpError> 
                 write!(output, " {}", dump_address(at)?).unwrap();
             }
         }
-        Instruction::AllotValue { value } => {
-            write!(output, "allot {}", dump_value(value)?).unwrap()
-        }
-        Instruction::AllotAddress { at } => write!(output, "allot {}", dump_address(at)?).unwrap(),
         Instruction::Inc { at } => write!(output, "inc {}", dump_address(at)?).unwrap(),
         Instruction::Dec { at } => write!(output, "dec {}", dump_address(at)?).unwrap(),
         Instruction::CompareValue { value } => {

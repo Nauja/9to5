@@ -354,17 +354,6 @@ pub enum Instruction {
     Settle {
         at: Option<AddressExpr>,
     },
-    /// Divide the data pointer value by a value operand; store the quotient
-    /// at DP and push the remainder.
-    AllotValue {
-        value: ValueExpr,
-    },
-    /// Divide the data pointer value by the value at an address; store the
-    /// quotient at DP and push the remainder.
-    AllotAddress {
-        at: AddressExpr,
-    },
-
     /// Increment the active-width value at `at` in place without moving the data pointer.
     Inc {
         at: AddressExpr,
@@ -500,7 +489,6 @@ impl Instruction {
             | Instruction::UnderbookAddress { .. } => "underbook",
             Instruction::RecurValue { .. } | Instruction::RecurAddress { .. } => "recur",
             Instruction::Settle { .. } => "settle",
-            Instruction::AllotValue { .. } | Instruction::AllotAddress { .. } => "allot",
             Instruction::Inc { .. } => "inc",
             Instruction::Dec { .. } => "dec",
             Instruction::CompareValue { .. } | Instruction::CompareAddress { .. } => "compare",

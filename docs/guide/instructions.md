@@ -27,7 +27,6 @@ value; instructions that accept an integer address read its typed value.
 | `underbook [value or address]` | Subtract from the data pointer at the active width. |
 | `recur <value or address>` | Multiply the data pointer at the active width, wrapping the result. |
 | `settle [address]` | Bare form replaces the data pointer value with its absolute value; address form reads the address value and stores its absolute value at the data pointer. |
-| `allot <value or address>` | Divide the value at the data pointer by the operand; store the quotient at DP and push the remainder. An address operand supplies the divisor and remains unchanged. |
 | `inc <address>` | Increment the addressed active-width value in place; the data pointer does not move. |
 | `dec <address>` | Decrement the addressed active-width value in place; the data pointer does not move. |
 | `shift [roll] [by value or address]` | Shift the active-width value; signed direction/count chooses left or right. `roll` wraps bits within the selected width. |

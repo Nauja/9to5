@@ -58,6 +58,7 @@ pub enum Syscall {
     Time,
     Millis,
     DataType,
+    Div,
 }
 
 impl Syscall {
@@ -371,6 +372,18 @@ impl<P: PrintService, R: ReadService, G: GpioService, T: TimeService> SyscallHan
                 let b = pop_number(machine)?;
                 let a = pop_number(machine)?;
                 push_f14(machine, a % b)?;
+                Ok(Some(SyscallFlow::Advance))
+            }
+            Ok(Syscall::Div) => {
+                let divisor = machine.pop_integer_width(14)?;
+                let dividend = machine.pop_integer_width(14)?;
+                let (quotient, remainder) = if divisor == 0 {
+                    (0, 0)
+                } else {
+                    (dividend / divisor, dividend % divisor)
+                };
+                machine.push_scalar_value(quotient, CalendarValueType::U14)?;
+                machine.push_scalar_value(remainder, CalendarValueType::U14)?;
                 Ok(Some(SyscallFlow::Advance))
             }
             Ok(Syscall::GpioGet) => {

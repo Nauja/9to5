@@ -385,60 +385,74 @@ pub enum Bytecode {
     SettleImmediate(ImmediateArgKind) = 58,
     SettleLabel(U7) = 59,
     SettleExtended(ExtendedArgKind) = 60,
-    AllotChar(Char) = 61,
-    AllotImmediate(ImmediateArgKind) = 62,
-    AllotLabel(U7) = 63,
-    AllotExtended(ExtendedArgKind) = 64,
-    ShiftChar(Char) = 65,
-    ShiftImmediate(ImmediateArgKind) = 66,
-    ShiftLabel(U7) = 67,
-    ShiftExtended(ExtendedArgKind) = 68,
-    ShiftRollChar(Char) = 69,
-    ShiftRollImmediate(ImmediateArgKind) = 70,
-    ShiftRollLabel(U7) = 71,
-    ShiftRollExtended(ExtendedArgKind) = 72,
-    CompareChar(Char) = 73,
-    CompareImmediate(ImmediateArgKind) = 74,
-    CompareLabel(U7) = 75,
-    CompareExtended(ExtendedArgKind) = 76,
-    Handoff(BranchArgKind) = 77,
-    HandoffEq(BranchArgKind) = 78,
-    HandoffNe(BranchArgKind) = 79,
-    HandoffLt(BranchArgKind) = 80,
+    ShiftChar(Char) = 61,
+    ShiftImmediate(ImmediateArgKind) = 62,
+    ShiftLabel(U7) = 63,
+    ShiftExtended(ExtendedArgKind) = 64,
+    ShiftRollChar(Char) = 65,
+    ShiftRollImmediate(ImmediateArgKind) = 66,
+    ShiftRollLabel(U7) = 67,
+    ShiftRollExtended(ExtendedArgKind) = 68,
+    CompareChar(Char) = 69,
+    CompareImmediate(ImmediateArgKind) = 70,
+    CompareLabel(U7) = 71,
+    CompareExtended(ExtendedArgKind) = 72,
+    Handoff(BranchArgKind) = 73,
+    HandoffLabel(U7) = 74,
+    HandoffEq(BranchArgKind) = 75,
+    HandoffEqLabel(U7) = 76,
+    HandoffNe(BranchArgKind) = 77,
+    HandoffNeLabel(U7) = 78,
+    HandoffLt(BranchArgKind) = 79,
+    HandoffLtLabel(U7) = 80,
     HandoffGt(BranchArgKind) = 81,
-    HandoffLe(BranchArgKind) = 82,
-    HandoffGe(BranchArgKind) = 83,
-    HandoffTrue(BranchArgKind) = 84,
-    HandoffFalse(BranchArgKind) = 85,
-    HandoffExpr(BranchArgKind) = 86,
-    Consult(BranchArgKind) = 87,
-    ConsultEq(BranchArgKind) = 88,
-    ConsultNe(BranchArgKind) = 89,
-    ConsultLt(BranchArgKind) = 90,
-    ConsultGt(BranchArgKind) = 91,
-    ConsultLe(BranchArgKind) = 92,
-    ConsultGe(BranchArgKind) = 93,
-    ConsultTrue(BranchArgKind) = 94,
-    ConsultFalse(BranchArgKind) = 95,
-    ConsultExpr(BranchArgKind) = 96,
-    ShelveData = 97,
-    ShelveChar(Char) = 98,
-    ShelveImmediate(ImmediateArgKind) = 99,
-    ShelveLabel(U7) = 100,
-    ShelveExtended(ExtendedArgKind) = 101,
-    UnshelveData(bool) = 102,
-    UnshelveImmediate(ImmediateArgKind) = 103,
-    UnshelveLabel(U7) = 104,
-    UnshelveExtended(ExtendedArgKind) = 105,
-    DispatchSyscall(U7) = 106,
-    DispatchImmediate(ImmediateArgKind) = 107,
-    DispatchLabel(U7) = 108,
-    DispatchExtended(ExtendedArgKind) = 109,
-    UnshelveAsImmediate(ImmediateArgKind) = 110,
-    UnshelveAsLabel(U7) = 111,
-    UnshelveAsExtended(ExtendedArgKind) = 112,
+    HandoffGtLabel(U7) = 82,
+    HandoffLe(BranchArgKind) = 83,
+    HandoffLeLabel(U7) = 84,
+    HandoffGe(BranchArgKind) = 85,
+    HandoffGeLabel(U7) = 86,
+    HandoffTrue(BranchArgKind) = 87,
+    HandoffTrueLabel(U7) = 88,
+    HandoffFalse(BranchArgKind) = 89,
+    HandoffFalseLabel(U7) = 90,
+    HandoffExpr(BranchArgKind) = 91,
+    Consult(BranchArgKind) = 92,
+    ConsultLabel(U7) = 93,
+    ConsultEq(BranchArgKind) = 94,
+    ConsultEqLabel(U7) = 95,
+    ConsultNe(BranchArgKind) = 96,
+    ConsultNeLabel(U7) = 97,
+    ConsultLt(BranchArgKind) = 98,
+    ConsultLtLabel(U7) = 99,
+    ConsultGt(BranchArgKind) = 100,
+    ConsultGtLabel(U7) = 101,
+    ConsultLe(BranchArgKind) = 102,
+    ConsultLeLabel(U7) = 103,
+    ConsultGe(BranchArgKind) = 104,
+    ConsultGeLabel(U7) = 105,
+    ConsultTrue(BranchArgKind) = 106,
+    ConsultTrueLabel(U7) = 107,
+    ConsultFalse(BranchArgKind) = 108,
+    ConsultFalseLabel(U7) = 109,
+    ConsultExpr(BranchArgKind) = 110,
+    ShelveData = 111,
+    ShelveChar(Char) = 112,
+    ShelveImmediate(ImmediateArgKind) = 113,
+    ShelveLabel(U7) = 114,
+    ShelveExtended(ExtendedArgKind) = 115,
+    UnshelveData(bool) = 116,
+    UnshelveImmediate(ImmediateArgKind) = 117,
+    UnshelveLabel(U7) = 118,
+    UnshelveExtended(ExtendedArgKind) = 119,
+    DispatchSyscall(U7) = 120,
+    DispatchImmediate(ImmediateArgKind) = 121,
+    DispatchLabel(U7) = 122,
+    DispatchExtended(ExtendedArgKind) = 123,
+    UnshelveAsImmediate(ImmediateArgKind) = 124,
+    UnshelveAsLabel(U7) = 125,
+    UnshelveAsExtended(ExtendedArgKind) = 126,
     /// Unshelve by interpreting the stack payload as the data-pointer type.
-    UnshelveAsData = 113,
+    UnshelveAsData = 127,
 }
 
 /// Kind of payload stored in the program word following an `Extended` opcode.
@@ -463,15 +477,12 @@ pub enum ImmediateArgKind {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TryFromPrimitive)]
 #[repr(u8)]
 pub enum BranchArgKind {
-    ImmediateU14,
-    ImmediateI14,
-    ImmediateF14,
     ImmediateLabel,
     ExtendedRecordField,
 }
 
 /// Number of assigned opcodes.
-pub const BYTECODE_OPCODE_COUNT: usize = 114;
+pub const BYTECODE_OPCODE_COUNT: usize = 128;
 const _: () = assert!(BYTECODE_OPCODE_COUNT <= 1 << 8);
 const _: [(); 2] = [(); core::mem::size_of::<Bytecode>()];
 
@@ -500,8 +511,8 @@ impl Bytecode {
                 | 12..=15
                 | 17..=20
                 | 22..=56
-                | 58..=96
-                | 98..=112
+                | 58..=110
+                | 112..=126
         )
     }
 
@@ -520,17 +531,20 @@ impl Bytecode {
         let valid_payload = match tag {
             0 | 1 => BranchCondition::try_from(value).is_ok(),
             2 | 5 | 8 | 13 | 18 | 23 | 27 | 31 | 35 | 39 | 42 | 46 | 50 | 54 | 58 | 62 | 66
-            | 70 | 74 | 99 | 103 | 107 | 110 => ImmediateArgKind::try_from(value).is_ok(),
+            | 70 | 113 | 117 | 121 | 124 => ImmediateArgKind::try_from(value).is_ok(),
             4 | 7 | 10 | 15 | 20 | 25 | 29 | 33 | 37 | 41 | 44 | 48 | 52 | 56 | 60 | 64 | 68
-            | 72 | 76 | 101 | 105 | 109 | 112 => ExtendedArgKind::try_from(value).is_ok(),
-            12 | 17 | 22 | 26 | 30 | 34 | 38 | 45 | 49 | 53 | 61 | 65 | 69 | 73 | 98 | 106 => {
+            | 72 | 115 | 119 | 123 | 126 => ExtendedArgKind::try_from(value).is_ok(),
+            12 | 17 | 22 | 26 | 30 | 34 | 38 | 45 | 49 | 53 | 61 | 65 | 69 | 112 | 120 => {
                 value <= 0x7f
             } // Char / syscall ID
-            77..=96 => BranchArgKind::try_from(value).is_ok(),
-            102 => value <= 1, // bool
+            73 | 75 | 77 | 79 | 81 | 83 | 85 | 87 | 89 | 91 | 92 | 94 | 96 | 98 | 100 | 102
+            | 104 | 106 | 108 | 110 => BranchArgKind::try_from(value).is_ok(),
+            74 | 76 | 78 | 80 | 82 | 84 | 86 | 88 | 90 | 93 | 95 | 97 | 99 | 101 | 103 | 105
+            | 107 | 109 => value <= U7_MAX,
+            116 => value <= 1, // bool
             3 | 6 | 9 | 14 | 19 | 24 | 28 | 32 | 36 | 40 | 43 | 47 | 51 | 55 | 59 | 63 | 67
-            | 71 | 75 | 100 | 104 | 108 | 111 => value <= U7_MAX,
-            11 | 16 | 21 | 57 | 97 | 113 => true,
+            | 71 | 114 | 118 | 122 | 125 => value <= U7_MAX,
+            11 | 16 | 21 | 57 | 111 | 127 => true,
             _ => return None,
         };
         if !valid_payload {
@@ -561,7 +575,6 @@ impl Bytecode {
             | UnderbookExtended(k)
             | RecurExtended(k)
             | SettleExtended(k)
-            | AllotExtended(k)
             | ShiftExtended(k)
             | ShiftRollExtended(k)
             | CompareExtended(k)
@@ -569,26 +582,9 @@ impl Bytecode {
             | UnshelveExtended(k)
             | UnshelveAsExtended(k)
             | DispatchExtended(k) => Some(k),
-            Handoff(BranchArgKind::ExtendedRecordField)
-            | HandoffEq(BranchArgKind::ExtendedRecordField)
-            | HandoffNe(BranchArgKind::ExtendedRecordField)
-            | HandoffLt(BranchArgKind::ExtendedRecordField)
-            | HandoffGt(BranchArgKind::ExtendedRecordField)
-            | HandoffLe(BranchArgKind::ExtendedRecordField)
-            | HandoffGe(BranchArgKind::ExtendedRecordField)
-            | HandoffTrue(BranchArgKind::ExtendedRecordField)
-            | HandoffFalse(BranchArgKind::ExtendedRecordField)
-            | HandoffExpr(BranchArgKind::ExtendedRecordField)
-            | Consult(BranchArgKind::ExtendedRecordField)
-            | ConsultEq(BranchArgKind::ExtendedRecordField)
-            | ConsultNe(BranchArgKind::ExtendedRecordField)
-            | ConsultLt(BranchArgKind::ExtendedRecordField)
-            | ConsultGt(BranchArgKind::ExtendedRecordField)
-            | ConsultLe(BranchArgKind::ExtendedRecordField)
-            | ConsultGe(BranchArgKind::ExtendedRecordField)
-            | ConsultTrue(BranchArgKind::ExtendedRecordField)
-            | ConsultFalse(BranchArgKind::ExtendedRecordField)
-            | ConsultExpr(BranchArgKind::ExtendedRecordField) => Some(ExtendedArgKind::RecordField),
+            _ if self.branch_arg_kind() == Some(BranchArgKind::ExtendedRecordField) => {
+                Some(ExtendedArgKind::RecordField)
+            }
             _ => None,
         }
     }
@@ -599,9 +595,9 @@ impl Bytecode {
             OnLabel(_) | IncLabel(_) | DecLabel(_) | BookLabel(_) | BookNotLabel(_)
             | BookFlipLabel(_) | FreeLabel(_) | MergeLabel(_) | MergeOnlyOrLabel(_)
             | MergeOnlyAndLabel(_) | SwapLabel(_) | OverbookLabel(_) | UnderbookLabel(_)
-            | RecurLabel(_) | SettleLabel(_) | AllotLabel(_) | ShiftLabel(_)
-            | ShiftRollLabel(_) | CompareLabel(_) | ShelveLabel(_) | UnshelveLabel(_)
-            | DispatchLabel(_) | UnshelveAsLabel(_) => Some(ImmediateArgKind::Label),
+            | RecurLabel(_) | SettleLabel(_) | ShiftLabel(_) | ShiftRollLabel(_)
+            | CompareLabel(_) | ShelveLabel(_) | UnshelveLabel(_) | DispatchLabel(_)
+            | UnshelveAsLabel(_) => Some(ImmediateArgKind::Label),
             OnImmediate(kind) => Some(kind),
             IncImmediate(kind) => Some(kind),
             DecImmediate(kind) => Some(kind),
@@ -617,19 +613,21 @@ impl Bytecode {
             UnderbookImmediate(kind) => Some(kind),
             RecurImmediate(kind) => Some(kind),
             SettleImmediate(kind) => Some(kind),
-            AllotImmediate(kind) => Some(kind),
             ShiftImmediate(kind) => Some(kind),
             ShiftRollImmediate(kind) => Some(kind),
             CompareImmediate(kind) => Some(kind),
-            Handoff(kind) | HandoffEq(kind) | HandoffNe(kind) | HandoffLt(kind)
-            | HandoffGt(kind) | HandoffLe(kind) | HandoffGe(kind) | HandoffTrue(kind)
-            | HandoffFalse(kind) | HandoffExpr(kind) | Consult(kind) | ConsultEq(kind)
-            | ConsultNe(kind) | ConsultLt(kind) | ConsultGt(kind) | ConsultLe(kind)
-            | ConsultGe(kind) | ConsultTrue(kind) | ConsultFalse(kind) | ConsultExpr(kind) => {
-                match kind {
-                    BranchArgKind::ImmediateU14 => Some(ImmediateArgKind::U14),
-                    BranchArgKind::ImmediateI14 => Some(ImmediateArgKind::I14),
-                    BranchArgKind::ImmediateF14 => Some(ImmediateArgKind::F14),
+            HandoffLabel(_) | HandoffEqLabel(_) | HandoffNeLabel(_) | HandoffLtLabel(_)
+            | HandoffGtLabel(_) | HandoffLeLabel(_) | HandoffGeLabel(_) | ConsultLabel(_)
+            | ConsultEqLabel(_) | ConsultNeLabel(_) | ConsultLtLabel(_) | ConsultGtLabel(_)
+            | ConsultLeLabel(_) | ConsultGeLabel(_) | HandoffTrueLabel(_)
+            | HandoffFalseLabel(_) | ConsultTrueLabel(_) | ConsultFalseLabel(_) => {
+                Some(ImmediateArgKind::Label)
+            }
+            Handoff(_) | HandoffEq(_) | HandoffNe(_) | HandoffLt(_) | HandoffGt(_)
+            | HandoffLe(_) | HandoffGe(_) | HandoffTrue(_) | HandoffFalse(_) | HandoffExpr(_)
+            | Consult(_) | ConsultEq(_) | ConsultNe(_) | ConsultLt(_) | ConsultGt(_)
+            | ConsultLe(_) | ConsultGe(_) | ConsultTrue(_) | ConsultFalse(_) | ConsultExpr(_) => {
+                match self.branch_arg_kind()? {
                     BranchArgKind::ImmediateLabel => Some(ImmediateArgKind::Label),
                     BranchArgKind::ExtendedRecordField => None,
                 }
@@ -666,7 +664,6 @@ impl Bytecode {
             | UnderbookLabel(index)
             | RecurLabel(index)
             | SettleLabel(index)
-            | AllotLabel(index)
             | ShiftLabel(index)
             | ShiftRollLabel(index)
             | CompareLabel(index)
@@ -674,6 +671,57 @@ impl Bytecode {
             | UnshelveLabel(index)
             | DispatchLabel(index)
             | UnshelveAsLabel(index) => Some(index),
+            HandoffLabel(index)
+            | HandoffEqLabel(index)
+            | HandoffNeLabel(index)
+            | HandoffLtLabel(index)
+            | HandoffGtLabel(index)
+            | HandoffLeLabel(index)
+            | HandoffGeLabel(index)
+            | ConsultLabel(index)
+            | ConsultEqLabel(index)
+            | ConsultNeLabel(index)
+            | ConsultLtLabel(index)
+            | ConsultGtLabel(index)
+            | ConsultLeLabel(index)
+            | ConsultGeLabel(index)
+            | HandoffTrueLabel(index)
+            | HandoffFalseLabel(index)
+            | ConsultTrueLabel(index)
+            | ConsultFalseLabel(index) => Some(index),
+            Handoff(_) | HandoffEq(_) | HandoffNe(_) | HandoffLt(_) | HandoffGt(_)
+            | HandoffLe(_) | HandoffGe(_) | HandoffTrue(_) | HandoffFalse(_) | HandoffExpr(_)
+            | Consult(_) | ConsultEq(_) | ConsultNe(_) | ConsultLt(_) | ConsultGt(_)
+            | ConsultLe(_) | ConsultGe(_) | ConsultTrue(_) | ConsultFalse(_) | ConsultExpr(_) => {
+                None
+            }
+            _ => None,
+        }
+    }
+
+    pub fn branch_arg_kind(self) -> Option<BranchArgKind> {
+        use Bytecode::*;
+        match self {
+            Handoff(argument)
+            | HandoffEq(argument)
+            | HandoffNe(argument)
+            | HandoffLt(argument)
+            | HandoffGt(argument)
+            | HandoffLe(argument)
+            | HandoffGe(argument)
+            | HandoffTrue(argument)
+            | HandoffFalse(argument)
+            | HandoffExpr(argument)
+            | Consult(argument)
+            | ConsultEq(argument)
+            | ConsultNe(argument)
+            | ConsultLt(argument)
+            | ConsultGt(argument)
+            | ConsultLe(argument)
+            | ConsultGe(argument)
+            | ConsultTrue(argument)
+            | ConsultFalse(argument)
+            | ConsultExpr(argument) => Some(argument),
             _ => None,
         }
     }
@@ -697,7 +745,6 @@ impl Bytecode {
             UnderbookImmediate(ImmediateArgKind::Label) => UnderbookLabel(index),
             RecurImmediate(ImmediateArgKind::Label) => RecurLabel(index),
             SettleImmediate(ImmediateArgKind::Label) => SettleLabel(index),
-            AllotImmediate(ImmediateArgKind::Label) => AllotLabel(index),
             ShiftImmediate(ImmediateArgKind::Label) => ShiftLabel(index),
             ShiftRollImmediate(ImmediateArgKind::Label) => ShiftRollLabel(index),
             CompareImmediate(ImmediateArgKind::Label) => CompareLabel(index),
@@ -709,15 +756,44 @@ impl Bytecode {
         })
     }
 
+    /// Convert a full direct-label branch to its 7-bit compact opcode form.
+    pub fn with_compact_branch_label(self, index: U7) -> Option<Self> {
+        use Bytecode::*;
+        Some(match self {
+            Handoff(_) => HandoffLabel(index),
+            HandoffEq(_) => HandoffEqLabel(index),
+            HandoffNe(_) => HandoffNeLabel(index),
+            HandoffLt(_) => HandoffLtLabel(index),
+            HandoffGt(_) => HandoffGtLabel(index),
+            HandoffLe(_) => HandoffLeLabel(index),
+            HandoffGe(_) => HandoffGeLabel(index),
+            HandoffTrue(_) => HandoffTrueLabel(index),
+            HandoffFalse(_) => HandoffFalseLabel(index),
+            Consult(_) => ConsultLabel(index),
+            ConsultEq(_) => ConsultEqLabel(index),
+            ConsultNe(_) => ConsultNeLabel(index),
+            ConsultLt(_) => ConsultLtLabel(index),
+            ConsultGt(_) => ConsultGtLabel(index),
+            ConsultLe(_) => ConsultLeLabel(index),
+            ConsultGe(_) => ConsultGeLabel(index),
+            ConsultTrue(_) => ConsultTrueLabel(index),
+            ConsultFalse(_) => ConsultFalseLabel(index),
+            _ => return None,
+        })
+    }
+
     pub fn has_branch_expression(self) -> bool {
         match self {
-            Self::HandoffExpr(
-                BranchArgKind::ImmediateLabel | BranchArgKind::ExtendedRecordField,
-            )
-            | Self::ConsultExpr(
-                BranchArgKind::ImmediateLabel | BranchArgKind::ExtendedRecordField,
-            )
-            | Self::Halt(BranchCondition::CompareExpr)
+            Self::HandoffExpr(_) | Self::ConsultExpr(_)
+                if self.small_label_index().is_some()
+                    || matches!(
+                        self.branch_arg_kind(),
+                        Some(BranchArgKind::ImmediateLabel | BranchArgKind::ExtendedRecordField)
+                    ) =>
+            {
+                true
+            }
+            Self::Halt(BranchCondition::CompareExpr)
             | Self::Return(BranchCondition::CompareExpr) => true,
             _ => false,
         }
@@ -738,54 +814,54 @@ impl Bytecode {
     pub fn branch_info(self) -> Option<(BranchCondition, bool)> {
         use BranchCondition::*;
         use Bytecode::*;
+        let valid_target = self.small_label_index().is_some()
+            || matches!(
+                self.branch_arg_kind(),
+                Some(BranchArgKind::ImmediateLabel | BranchArgKind::ExtendedRecordField)
+            );
+        if !valid_target {
+            return None;
+        }
         let condition = match self {
-            Handoff(BranchArgKind::ImmediateLabel | BranchArgKind::ExtendedRecordField)
-            | Consult(BranchArgKind::ImmediateLabel | BranchArgKind::ExtendedRecordField) => Always,
-            HandoffEq(BranchArgKind::ImmediateLabel | BranchArgKind::ExtendedRecordField)
-            | ConsultEq(BranchArgKind::ImmediateLabel | BranchArgKind::ExtendedRecordField) => {
-                CompareEq
-            }
-            HandoffNe(BranchArgKind::ImmediateLabel | BranchArgKind::ExtendedRecordField)
-            | ConsultNe(BranchArgKind::ImmediateLabel | BranchArgKind::ExtendedRecordField) => {
-                CompareNe
-            }
-            HandoffLt(BranchArgKind::ImmediateLabel | BranchArgKind::ExtendedRecordField)
-            | ConsultLt(BranchArgKind::ImmediateLabel | BranchArgKind::ExtendedRecordField) => {
-                CompareLt
-            }
-            HandoffGt(BranchArgKind::ImmediateLabel | BranchArgKind::ExtendedRecordField)
-            | ConsultGt(BranchArgKind::ImmediateLabel | BranchArgKind::ExtendedRecordField) => {
-                CompareGt
-            }
-            HandoffLe(BranchArgKind::ImmediateLabel | BranchArgKind::ExtendedRecordField)
-            | ConsultLe(BranchArgKind::ImmediateLabel | BranchArgKind::ExtendedRecordField) => {
-                CompareLe
-            }
-            HandoffGe(BranchArgKind::ImmediateLabel | BranchArgKind::ExtendedRecordField)
-            | ConsultGe(BranchArgKind::ImmediateLabel | BranchArgKind::ExtendedRecordField) => {
-                CompareGe
-            }
-            HandoffTrue(BranchArgKind::ImmediateLabel | BranchArgKind::ExtendedRecordField)
-            | ConsultTrue(BranchArgKind::ImmediateLabel | BranchArgKind::ExtendedRecordField) => {
-                CompareTrue
-            }
-            HandoffFalse(BranchArgKind::ImmediateLabel | BranchArgKind::ExtendedRecordField)
-            | ConsultFalse(BranchArgKind::ImmediateLabel | BranchArgKind::ExtendedRecordField) => {
-                CompareFalse
-            }
+            Handoff(_) | Consult(_) | HandoffLabel(_) | ConsultLabel(_) => Always,
+            HandoffEq(_) | ConsultEq(_) => CompareEq,
+            HandoffNe(_) | ConsultNe(_) => CompareNe,
+            HandoffLt(_) | ConsultLt(_) => CompareLt,
+            HandoffGt(_) | ConsultGt(_) => CompareGt,
+            HandoffLe(_) | ConsultLe(_) => CompareLe,
+            HandoffGe(_) | ConsultGe(_) => CompareGe,
+            HandoffEqLabel(_) | ConsultEqLabel(_) => CompareEq,
+            HandoffNeLabel(_) | ConsultNeLabel(_) => CompareNe,
+            HandoffLtLabel(_) | ConsultLtLabel(_) => CompareLt,
+            HandoffGtLabel(_) | ConsultGtLabel(_) => CompareGt,
+            HandoffLeLabel(_) | ConsultLeLabel(_) => CompareLe,
+            HandoffGeLabel(_) | ConsultGeLabel(_) => CompareGe,
+            HandoffTrue(_) | ConsultTrue(_) => CompareTrue,
+            HandoffFalse(_) | ConsultFalse(_) => CompareFalse,
+            HandoffTrueLabel(_) | ConsultTrueLabel(_) => CompareTrue,
+            HandoffFalseLabel(_) | ConsultFalseLabel(_) => CompareFalse,
             _ => return None,
         };
         let consult = matches!(
             self,
-            Consult(BranchArgKind::ImmediateLabel | BranchArgKind::ExtendedRecordField)
-                | ConsultEq(BranchArgKind::ImmediateLabel | BranchArgKind::ExtendedRecordField)
-                | ConsultNe(BranchArgKind::ImmediateLabel | BranchArgKind::ExtendedRecordField)
-                | ConsultLt(BranchArgKind::ImmediateLabel | BranchArgKind::ExtendedRecordField)
-                | ConsultGt(BranchArgKind::ImmediateLabel | BranchArgKind::ExtendedRecordField)
-                | ConsultLe(BranchArgKind::ImmediateLabel | BranchArgKind::ExtendedRecordField)
-                | ConsultGe(BranchArgKind::ImmediateLabel | BranchArgKind::ExtendedRecordField)
-                | ConsultTrue(BranchArgKind::ImmediateLabel | BranchArgKind::ExtendedRecordField)
-                | ConsultFalse(BranchArgKind::ImmediateLabel | BranchArgKind::ExtendedRecordField)
+            Consult(_)
+                | ConsultEq(_)
+                | ConsultNe(_)
+                | ConsultLt(_)
+                | ConsultGt(_)
+                | ConsultLe(_)
+                | ConsultGe(_)
+                | ConsultLabel(_)
+                | ConsultEqLabel(_)
+                | ConsultNeLabel(_)
+                | ConsultLtLabel(_)
+                | ConsultGtLabel(_)
+                | ConsultLeLabel(_)
+                | ConsultGeLabel(_)
+                | ConsultTrue(_)
+                | ConsultFalse(_)
+                | ConsultTrueLabel(_)
+                | ConsultFalseLabel(_)
         );
         Some((condition, consult))
     }

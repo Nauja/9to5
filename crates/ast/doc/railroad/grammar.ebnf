@@ -162,7 +162,7 @@ letter = uppercase-letter | lowercase-letter ;
 # Event lines contain only instructions. A set bit without a bytecode instruction
 # is displayed as a busy slot.
 
-instruction = halt | return | on | book | overbook | underbook | recur | settle | allot | inc | dec
+instruction = halt | return | on | book | overbook | underbook | recur | settle | inc | dec
             | compare | dispatch | syscall
             | free | merge | shift
             | handoff | consult | swap | shelve | unshelve ;
@@ -176,7 +176,6 @@ overbook = "overbook" ( ( value | address ) )? ;
 underbook = "underbook" ( ( value | address ) )? ;
 recur = "recur" ( value | address ) ;
 settle = "settle" address? ;
-allot = "allot" ( value | address ) ;
 inc = "inc" address ;
 dec = "dec" address ;
 compare = "compare" ( value | address ) ;

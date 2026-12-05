@@ -68,7 +68,7 @@
     },
     "instructions": {
       "name": "keyword.control.9to5",
-      "match": "\\b(?:record|const|on|book|overbook|underbook|recur|settle|allot|inc|dec|compare|dispatch|free|merge|shift|halt|return|handoff|consult|swap|shelve|unshelve|if|as|not|flip|only-or|only-and|roll|by|discard)\\b"
+      "match": "\\b(?:record|const|on|book|overbook|underbook|recur|settle|inc|dec|compare|dispatch|free|merge|shift|halt|return|handoff|consult|swap|shelve|unshelve|if|as|not|flip|only-or|only-and|roll|by|discard)\\b"
     },
     "time": { "name": "constant.other.time.9to5", "match": "\\b(?:09|10|11|13|14|15|16):00\\b|\\b(?:9|10|11)\\s?am\\b|\\b[1-4]\\s?pm\\b", "captures": { "0": { "name": "constant.numeric.9to5" } } },
     "constants": {

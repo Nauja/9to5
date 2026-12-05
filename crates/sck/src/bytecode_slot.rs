@@ -77,8 +77,9 @@ impl<P> BytecodeSlot<P> {
         let small = match self.bytecode {
             BookChar(v) | BookNotChar(v) | BookFlipChar(v) | FreeChar(v) | MergeChar(v)
             | MergeOnlyOrChar(v) | MergeOnlyAndChar(v) | OverbookChar(v) | UnderbookChar(v)
-            | RecurChar(v) | AllotChar(v) | ShiftChar(v) | ShiftRollChar(v) | CompareChar(v)
-            | ShelveChar(v) => Some(v),
+            | RecurChar(v) | ShiftChar(v) | ShiftRollChar(v) | CompareChar(v) | ShelveChar(v) => {
+                Some(v)
+            }
             _ => None,
         };
         if let Some(value) = small {

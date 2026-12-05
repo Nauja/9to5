@@ -1,7 +1,6 @@
 use crate::bytecode::{
     branch_expression_operand_words, decode_branch_expression, decode_record_path_step,
-    BranchArgKind, BranchCondition, BranchExpression, ImmediateArgKind, LabelBase, MergeMode,
-    RecordPathStep,
+    BranchCondition, BranchExpression, ImmediateArgKind, LabelBase, MergeMode, RecordPathStep,
 };
 use crate::bytecode::{Bytecode, ExtendedArgKind};
 use crate::memory::MemoryError;
@@ -47,8 +46,9 @@ impl RuntimeInstruction {
         let small = match self.bytecode {
             BookChar(v) | BookNotChar(v) | BookFlipChar(v) | FreeChar(v) | MergeChar(v)
             | MergeOnlyOrChar(v) | MergeOnlyAndChar(v) | OverbookChar(v) | UnderbookChar(v)
-            | RecurChar(v) | AllotChar(v) | ShiftChar(v) | ShiftRollChar(v) | CompareChar(v)
-            | ShelveChar(v) => Some(v),
+            | RecurChar(v) | ShiftChar(v) | ShiftRollChar(v) | CompareChar(v) | ShelveChar(v) => {
+                Some(v)
+            }
             _ => None,
         };
         if let Some(value) = small {
@@ -1146,6 +1146,7 @@ impl<M: Memory> Machine<M> {
         let packed = pack_u32_7(value & mask_for_width(width));
         self.push_stack_payload(kind, &packed[..count])
     }
+    #[cfg(test)]
     fn push_stack_width(&mut self, value: u32, width: u8) -> Result<(), MachineError> {
         self.push_stack_integer(value, integer_label_kind(width, false))
     }
@@ -1728,26 +1729,6 @@ impl<M: Memory> Machine<M> {
         let result = signed_by_width(value, width).unsigned_abs() & truncate_u32(u32::MAX, width);
         self.store_book_result_u32(result)
     }
-    fn allot_u32(&mut self, divisor: u32) -> Result<(), MachineError> {
-        let width = self.int_width();
-        let mask = truncate_u32(u32::MAX, width);
-        let day = i32::from(self.data_pointer);
-        let dividend = self.read_width_u32(day)? & mask;
-        let divisor = divisor & mask;
-        let (quotient, remainder) = if divisor == 0 {
-            (0, 0)
-        } else {
-            (dividend / divisor, dividend % divisor)
-        };
-        self.push_stack_width(remainder, width)?;
-        self.write_width_u32(day, quotient)?;
-        Ok(())
-    }
-    fn allot_from_addr(&mut self, address: LabelBase) -> Result<(), MachineError> {
-        let source = self.resolve_target(address)?;
-        let divisor = self.read_operand_u32(&source)?;
-        self.allot_u32(divisor)
-    }
     fn compare_from_addr(&mut self, address: LabelBase) -> Result<(), MachineError> {
         let src = self.resolve_target(address)?;
         let type_index = src.label_kind.unwrap_or_else(|| self.data_type_index());
@@ -2047,10 +2028,7 @@ impl<M: Memory> Machine<M> {
                 self.commit();
                 return Ok(());
             }
-            let consult = matches!(
-                opcode,
-                Bytecode::ConsultExpr(BranchArgKind::ExtendedRecordField)
-            );
+            let consult = matches!(opcode, Bytecode::ConsultExpr(_));
             self.run_control_transfer_target(source, BranchCond::Always, consult, here)?;
             return Ok(());
         }
@@ -2137,9 +2115,6 @@ impl<M: Memory> Machine<M> {
                 let result = signed_by_width(value, self.int_width()).unsigned_abs()
                     & truncate_u32(u32::MAX, self.int_width());
                 self.store_book_result_u32(result)?;
-            }
-            B::AllotExtended(ExtendedArgKind::RecordField) => {
-                self.allot_u32(self.read_operand_u32(&source)?)?
             }
             B::ShiftExtended(ExtendedArgKind::RecordField)
             | B::ShiftRollExtended(ExtendedArgKind::RecordField) => {
@@ -2265,11 +2240,7 @@ impl<M: Memory> Machine<M> {
             } else {
                 let target =
                     self.resolve_target(slot.label_base().expect("expression branch has label"))?;
-                let consult = matches!(
-                    opcode,
-                    B::ConsultExpr(BranchArgKind::ImmediateLabel)
-                        | B::ConsultExpr(BranchArgKind::ExtendedRecordField)
-                );
+                let consult = matches!(opcode, B::ConsultExpr(_));
                 self.run_control_transfer_target(target, BranchCond::Always, consult, here)?;
                 return Ok(());
             }
@@ -2362,9 +2333,6 @@ impl<M: Memory> Machine<M> {
                 }
                 B::SettleImmediate(ImmediateArgKind::Label) | B::SettleLabel(_) => {
                     self.settle_from_addr(base)?
-                }
-                B::AllotImmediate(ImmediateArgKind::Label) | B::AllotLabel(_) => {
-                    self.allot_from_addr(base)?
                 }
                 B::ShiftImmediate(ImmediateArgKind::Label)
                 | B::ShiftRollImmediate(ImmediateArgKind::Label)
@@ -2559,10 +2527,6 @@ impl<M: Memory> Machine<M> {
                     | B::RecurImmediate(
                         ImmediateArgKind::U14 | ImmediateArgKind::I14 | ImmediateArgKind::F14,
                     ) => self.recur_u32(raw)?,
-                    B::AllotChar(_)
-                    | B::AllotImmediate(
-                        ImmediateArgKind::U14 | ImmediateArgKind::I14 | ImmediateArgKind::F14,
-                    ) => self.allot_u32(raw)?,
                     B::ShiftChar(_)
                     | B::ShiftImmediate(
                         ImmediateArgKind::U14 | ImmediateArgKind::I14 | ImmediateArgKind::F14,

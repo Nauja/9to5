@@ -110,6 +110,7 @@ fn builtin_syscall_signature(syscall: nineto5_lang::Syscall) -> SyscallSignature
         TypeExpr::I14,
         TypeExpr::F14,
     ];
+    const INTEGER: &[TypeExpr] = &[TypeExpr::U7, TypeExpr::I7, TypeExpr::U14, TypeExpr::I14];
     const NONE: &[SyscallInput] = &[];
     const ANY: &[SyscallInput] = &[Any];
     const TYPE_IN: &[SyscallInput] = &[OneOf(TYPE)];
@@ -119,6 +120,8 @@ fn builtin_syscall_signature(syscall: nineto5_lang::Syscall) -> SyscallSignature
     const BOOL_U7_IN: &[SyscallInput] = &[OneOf(BOOL), OneOf(U7)];
     const NUMERIC_IN: &[SyscallInput] = &[OneOf(NUMERIC)];
     const NUMERIC_PAIR: &[SyscallInput] = &[OneOf(NUMERIC), OneOf(NUMERIC)];
+    const INTEGER_PAIR: &[SyscallInput] = &[OneOf(INTEGER), OneOf(INTEGER)];
+    const DIV_RESULTS: &[TypeExpr] = &[TypeExpr::U14, TypeExpr::U14];
     const FLOAT_IN: &[SyscallInput] = &[OneOf(F14)];
     const FLOAT_TRIPLE: &[SyscallInput] = &[OneOf(F14), OneOf(F14), OneOf(F14)];
     let (inputs, outputs) = match syscall {
@@ -143,6 +146,7 @@ fn builtin_syscall_signature(syscall: nineto5_lang::Syscall) -> SyscallSignature
         | S::IsLabel => (TYPE_IN, BOOL),
         S::IsInstance => (TYPE_PAIR, BOOL),
         S::Sleep => (U14_IN, EMPTY),
+        S::Div => (INTEGER_PAIR, DIV_RESULTS),
         S::FToU => (FLOAT_IN, U14),
         S::FToI => (FLOAT_IN, I14),
         S::FCmp => (NUMERIC_PAIR, I14),
@@ -3314,7 +3318,6 @@ mod tests {
             ("overbook", 302),
             ("underbook", 298),
             ("recur", 600),
-            ("allot", 150),
             ("settle", 2),
         ] {
             let source = format!(

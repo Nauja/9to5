@@ -269,19 +269,20 @@ fn instr_value_label_reference() {
 }
 
 #[test]
-fn settle_and_allot_are_instructions() {
+fn settle_is_an_instruction_and_div_is_a_syscall() {
     assert_eq!(ins("settle"), Instruction::Settle { at: None });
     assert!(matches!(
         ins("settle Value"),
         Instruction::Settle { at: Some(_) }
     ));
-    assert!(matches!(ins("allot 65"), Instruction::AllotValue { .. }));
     assert!(matches!(
-        ins("allot Value"),
-        Instruction::AllotAddress { .. }
+        ins("div"),
+        Instruction::Dispatch {
+            syscall: Some(name),
+            at: None
+        } if name == "div"
     ));
     assert!(fail("settle 65"));
-    assert!(fail("allot"));
 }
 
 #[test]

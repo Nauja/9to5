@@ -23,7 +23,6 @@ pub(crate) fn instruction_expected_args(keyword: &str) -> Option<&'static str> {
         "overbook" | "underbook" | "free" => "nothing, a value, or an address",
         "recur" => "a value or address",
         "settle" => "an optional address",
-        "allot" => "a value or address",
         "inc" => "an address",
         "dec" => "an address",
         "compare" => "a value or address",
@@ -151,7 +150,6 @@ where
             underbook_parser(),
             recur_parser(),
             settle_parser(),
-            allot_parser(),
         )),
         inc_parser(),
         dec_parser(),
@@ -433,18 +431,6 @@ where
         .then_ignore(at_eol_or_eof())
         .map(|at| Instruction::Settle { at })
         .labelled("settle")
-}
-
-/// Divide the value at DP by the operand and push the remainder.
-fn allot_parser<'src, I>() -> impl Parser<'src, I, Instruction, PErr<'src, I>> + Clone
-where
-    I: ValueInput<'src, Token = u8, Span = SimpleSpan>,
-{
-    let value = value_parser().map(|value| Instruction::AllotValue { value });
-    let address = address_parser().map(|at| Instruction::AllotAddress { at });
-    keyword_ws("allot")
-        .ignore_then(choice((value, address)))
-        .labelled("allot")
 }
 
 /// `free` — optional `value` or `address`.

@@ -94,6 +94,7 @@ fn builtin_syscall_id(name: &str) -> Option<U14> {
         "time" => Some(Syscall::Time.id()),
         "millis" => Some(Syscall::Millis.id()),
         "datatype" => Some(Syscall::DataType.id()),
+        "div" => Some(Syscall::Div.id()),
         _ => None,
     }
 }
@@ -391,7 +392,7 @@ fn branch(
     } else {
         condition(c)
     };
-    let op = match (consult, relation) {
+    let mut op = match (consult, relation) {
         (false, BranchCondition::Always) => B::Handoff(arg),
         (false, BranchCondition::CompareEq) => B::HandoffEq(arg),
         (false, BranchCondition::CompareNe) => B::HandoffNe(arg),
@@ -413,8 +414,14 @@ fn branch(
         (true, BranchCondition::CompareFalse) => B::ConsultFalse(arg),
         (true, BranchCondition::CompareExpr) => B::ConsultExpr(arg),
     };
+    if !is_record && idx <= U14::from(U7_MAX) && relation != BranchCondition::CompareExpr {
+        op = op.with_compact_branch_label(idx as U7).unwrap_or(op);
+    }
     *bexpr = expr;
-    let mut slot = BytecodeSlot::new(op).with_operand(idx);
+    let mut slot = BytecodeSlot::new(op);
+    if op.small_label_index().is_none() {
+        slot = slot.with_operand(idx);
+    }
     if is_record {
         slot.extra_args = steps.into();
     }
@@ -610,10 +617,6 @@ pub fn lower_instruction_with_record_fields_and_extra_and_syscalls_and_reference
         Instruction::RecurAddress { at } => addr!(at, RecurImmediate, RecurExtended),
         Instruction::Settle { at: None } => BytecodeSlot::new(B::Settle),
         Instruction::Settle { at: Some(at) } => addr!(at, SettleImmediate, SettleExtended),
-        Instruction::AllotValue { value } => {
-            valop!(value, AllotChar, AllotImmediate, AllotExtended)
-        }
-        Instruction::AllotAddress { at } => addr!(at, AllotImmediate, AllotExtended),
         Instruction::Inc { at } => addr!(at, IncImmediate, IncExtended),
         Instruction::Dec { at } => addr!(at, DecImmediate, DecExtended),
         Instruction::CompareValue { value } => {

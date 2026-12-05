@@ -43,6 +43,11 @@ the resulting value is stored in the compiled program.
 
 ## Other built-ins
 
+- **Integer division:** `div` takes a dividend followed by a divisor (the
+  divisor is on top), converts both to `u14`, and shelves the quotient followed
+  by the remainder. The remainder is on top of the stack. A zero divisor
+  produces `0, 0`.
+
 - **Control and I/O:** `noop`, `break`, `print`, `println`, `brief`, `peek`,
   `flush`, and `trace`.
 - **GPIO:** `gpioget` pops a `u7` pin and pushes a `bool`; `gpioset` pops a
