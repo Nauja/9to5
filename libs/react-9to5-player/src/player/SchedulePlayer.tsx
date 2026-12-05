@@ -60,6 +60,22 @@ export type PlayerCompileStatus =
   | { status: 'compiled' }
   | { status: 'error'; message: string };
 
+function errorCount(message: string): number {
+  const match = /(?:found\s+)?(\d+)\s+errors?/i.exec(message);
+  return match ? Math.max(1, Number(match[1])) : 1;
+}
+
+function errorSpans(message: string): { line: number; column: number; length: number; message?: string }[] {
+  return [...message.matchAll(/(?:^|\n\n)[^:\n]+:(\d+):(\d+)\n[^\n]*\n([ \t]*)(\^+)(?:\nerror: ([^\n]+))?/g)]
+    .map((match) => ({
+      line: Number(match[1]),
+      column: Number(match[2]),
+      length: match[4].length,
+      message: match[5],
+    }))
+    .filter((span) => Number.isInteger(span.line) && span.line > 0);
+}
+
 /**
  * Compact calendar runner for the home hero and `/embed/player`.
  */
@@ -280,7 +296,7 @@ function SchedulePlayerDesk({
       <PlayerPrinter maxLines={printerMaxLines} />
       {state.parseError && !onCompileStatusChange && (
         <div className={styles.compileError} role="alert">
-          {state.parseError}
+          {errorCount(state.parseError)} {errorCount(state.parseError) === 1 ? 'error' : 'errors'}
         </div>
       )}
       <BriefInputModal />
@@ -310,12 +326,14 @@ function PlayerSourceView({
 }) {
   const [draft, setDraft] = useState(source);
   const [draftStatus, setDraftStatus] = useState<PlayerCompileStatus>({ status: 'compiled' });
+  const [validationErrorCount, setValidationErrorCount] = useState(0);
   const committed = useRef(source);
 
   useEffect(() => {
     committed.current = source;
     setDraft(source);
     setDraftStatus({ status: 'compiled' });
+    setValidationErrorCount(0);
   }, [source]);
 
   useEffect(() => {
@@ -331,13 +349,11 @@ function PlayerSourceView({
   }, [draftStatus, onDraftCompileStatusChange]);
 
   const handleValidityChange = useCallback((valid: boolean, diagnostics: { line: number; column: number; message: string }[]) => {
+    setValidationErrorCount(valid ? 0 : Math.max(1, diagnostics.length));
     if (!valid) {
-      const diagnostic = diagnostics[0];
       const error: PlayerCompileStatus = {
         status: 'error',
-        message: diagnostic
-          ? `Line ${diagnostic.line}, col ${diagnostic.column}: ${diagnostic.message}`
-          : 'Source could not be compiled.',
+        message: `${Math.max(1, diagnostics.length)} error${diagnostics.length === 1 ? '' : 's'}`,
       };
       setDraftStatus(error);
       return;
@@ -352,6 +368,10 @@ function PlayerSourceView({
   }, [compileStatus, draft, onSourceCommit]);
 
   const status = draft === source ? compileStatus : draftStatus;
+  const shownErrorCount = status.status === 'error'
+    ? Math.max(validationErrorCount, errorCount(status.message))
+    : 0;
+  const reportedErrorSpans = status.status === 'error' ? errorSpans(status.message) : [];
   return (
     <div
       className={styles.sourcePanel}
@@ -369,6 +389,7 @@ function PlayerSourceView({
         onValidityChange={handleValidityChange}
         showInlineError={false}
         activeLine={draft === source ? cursorLine : null}
+        errorSpans={reportedErrorSpans}
         readOnly={!allowSourceEdits}
         style={{
           font: '13px/1.55 var(--font-mono, "IBM Plex Mono", "Courier New", monospace)',
@@ -395,7 +416,7 @@ function PlayerSourceView({
             <span>Compiled</span>
           </>
         ) : status.status === 'error' ? (
-          <span>{status.message}</span>
+          <span>{shownErrorCount} {shownErrorCount === 1 ? 'error' : 'errors'}</span>
         ) : (
           <span>Compiling source…</span>
         )}

@@ -1,4 +1,5 @@
-import { useEffect, useId, useRef, useState, type CSSProperties } from 'react';
+import { useEffect, useId, useRef, useState, type CSSProperties, type MouseEvent } from 'react';
+import { createPortal } from 'react-dom';
 import Editor from 'react-simple-code-editor';
 import { highlightNineToFive, NINETO5_LANGUAGE } from 'prism-9to5';
 import {
@@ -34,6 +35,10 @@ export type NineToFiveSourceEditorProps = {
   showInlineError?: boolean;
   /** 1-based line in the visible editor to highlight (for example, the running instruction). */
   activeLine?: number | null;
+  /** Additional 1-based source lines reported by an external compiler. */
+  errorLines?: number[];
+  /** 1-based columns and source spans reported by an external compiler. */
+  errorSpans?: { line: number; column: number; length: number; message?: string }[];
   className?: string;
   editorClassName?: string;
   editorViewportClassName?: string;
@@ -49,7 +54,8 @@ export type NineToFiveSourceEditorProps = {
 
 function highlightWithLines(
   code: string,
-  errorLine: number | null,
+  errorLines: Set<number>,
+  errorSpans: Map<number, { column: number; length: number; message?: string }>,
   activeLine: number | null,
 ): string {
   const sourceLines = code.split('\n');
@@ -70,15 +76,21 @@ function highlightWithLines(
           ...highlightNineToFive(sourceLines.slice(yamlEnd + 1).join('\n')).split('\n'),
         ];
   if (
-    (errorLine == null || errorLine < 1) &&
+    errorLines.size === 0 && errorSpans.size === 0 &&
     (activeLine == null || activeLine < 1)
   ) return lines.join('\n');
   for (let index = 0; index < lines.length; index++) {
     const classes = [];
-    if (index + 1 === errorLine) classes.push('nineto5-source-editor__error-line');
+    if (errorLines.has(index + 1) || errorSpans.has(index + 1)) {
+      classes.push('nineto5-source-editor__error-line');
+    }
     if (index + 1 === activeLine) classes.push('nineto5-source-editor__active-line');
     if (classes.length) {
-      lines[index] = `<span class="${classes.join(' ')}">${lines[index] || ' '}</span>`;
+      const span = errorSpans.get(index + 1);
+      const style = span
+        ? ` style="--error-column:${span.column - 1}ch;--error-length:${span.length}ch"`
+        : '';
+      lines[index] = `<span class="${classes.join(' ')}"${style}>${lines[index] || ' '}</span>`;
     }
   }
   return lines.join('\n');
@@ -98,6 +110,8 @@ export function NineToFiveSourceEditor({
   onValidityChange,
   showInlineError = true,
   activeLine = null,
+  errorLines = [],
+  errorSpans = [],
   className,
   editorClassName,
   editorViewportClassName,
@@ -114,6 +128,7 @@ export function NineToFiveSourceEditor({
   const textareaId = useId();
   const [diagnostics, setDiagnostics] = useState<Diagnostic[]>([]);
   const [error, setError] = useState<string | null>(null);
+  const [hoveredError, setHoveredError] = useState<{ message: string; left: number; top: number } | null>(null);
   const onValidityRef = useRef(onValidityChange);
   useEffect(() => {
     onValidityRef.current = onValidityChange;
@@ -181,11 +196,58 @@ export function NineToFiveSourceEditor({
     };
   }, [value, validate, wasmUrl, validateMs, toParseSource]);
 
-  const primary = diagnostics[0];
   const hasError = error != null;
+  const primary = diagnostics[0];
   const displayLine = primary
     ? Math.max(1, primary.line - diagnosticLineOffset)
     : null;
+  const displayErrorLines = new Set([
+    ...diagnostics.map((diagnostic) => Math.max(1, diagnostic.line - diagnosticLineOffset)),
+    ...errorLines,
+  ]);
+  const displayErrorSpans = new Map<number, { column: number; length: number; message?: string }>();
+  for (const diagnostic of diagnostics) {
+    const line = Math.max(1, diagnostic.line - diagnosticLineOffset);
+    displayErrorSpans.set(line, {
+      column: diagnostic.column,
+      length: Math.max(1, diagnostic.end - diagnostic.start),
+      message: diagnostic.message,
+    });
+  }
+  for (const span of errorSpans) {
+    displayErrorSpans.set(span.line, {
+      column: span.column,
+      length: Math.max(1, span.length),
+      message: span.message,
+    });
+  }
+  const handleEditorMouseMove = (event: MouseEvent<HTMLDivElement>) => {
+    const pre = event.currentTarget.querySelector('pre');
+    if (!pre) return setHoveredError(null);
+    const preRect = pre.getBoundingClientRect();
+    const preStyle = window.getComputedStyle(pre);
+    const lineHeight = Number.parseFloat(preStyle.lineHeight);
+    const paddingTop = Number.parseFloat(preStyle.paddingTop) || 0;
+    const paddingLeft = Number.parseFloat(preStyle.paddingLeft) || 0;
+    if (!Number.isFinite(lineHeight) || lineHeight <= 0) return setHoveredError(null);
+    const line = Math.floor((event.clientY - preRect.top - paddingTop) / lineHeight) + 1;
+    const span = displayErrorSpans.get(line);
+    if (!span?.message) return setHoveredError(null);
+
+    const canvas = document.createElement('canvas');
+    const context = canvas.getContext('2d');
+    if (!context) return setHoveredError(null);
+    context.font = `${preStyle.fontStyle} ${preStyle.fontWeight} ${preStyle.fontSize} ${preStyle.fontFamily}`;
+    const charWidth = context.measureText('0').width;
+    const start = preRect.left + paddingLeft + (span.column - 1) * charWidth;
+    const end = start + span.length * charWidth;
+    if (event.clientX < start - 2 || event.clientX > end + 2) return setHoveredError(null);
+    setHoveredError({
+      message: span.message,
+      left: Math.max(8, Math.min(event.clientX + 12, window.innerWidth - 368)),
+      top: Math.max(8, Math.min(event.clientY + 12, window.innerHeight - 64)),
+    });
+  };
 
   return (
     <div
@@ -215,12 +277,24 @@ export function NineToFiveSourceEditor({
         ]
           .filter(Boolean)
           .join(' ')}
+        onMouseMove={handleEditorMouseMove}
+        onMouseLeave={() => setHoveredError(null)}
       >
         <Editor
           value={value}
           onValueChange={onValueChange}
           highlight={(code) =>
-            highlightWithLines(code, hasError ? displayLine : null, activeLine)
+            highlightWithLines(
+              code,
+              hasError ? displayErrorLines : new Set(errorLines),
+              hasError
+                ? displayErrorSpans
+                : new Map(errorSpans.map(({ line, column, length, message }) => [
+                    line,
+                    { column, length, message },
+                  ])),
+              activeLine,
+            )
           }
           className={editorClassName}
           textareaId={textareaId}
@@ -243,6 +317,16 @@ export function NineToFiveSourceEditor({
           readOnly={readOnly}
         />
       </div>
+      {hoveredError && typeof document !== 'undefined' && createPortal(
+        <div
+          className="nineto5-source-editor__error-tooltip"
+          role="tooltip"
+          style={{ left: hoveredError.left, top: hoveredError.top }}
+        >
+          {hoveredError.message}
+        </div>,
+        document.body,
+      )}
       {hasError && showInlineError && (
         <div
           id={errorId}
