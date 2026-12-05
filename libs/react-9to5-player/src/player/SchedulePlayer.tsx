@@ -172,7 +172,7 @@ export function SchedulePlayer({
       <SchedulePlayerDesk
         autoplay={autoplay}
         initialView={initialView}
-        defaultAllowSourceEdits={allowSourceEdits}
+        allowSourceEdits={allowSourceEdits}
         speedMs={speedMs}
         sourceMaxHeight={sourceMaxHeight}
         printerMaxLines={Math.max(1, Math.min(5, Math.floor(printerMaxLines)))}
@@ -193,7 +193,7 @@ export function SchedulePlayer({
 function SchedulePlayerDesk({
   autoplay,
   initialView,
-  defaultAllowSourceEdits,
+  allowSourceEdits,
   speedMs,
   sourceMaxHeight,
   printerMaxLines,
@@ -209,7 +209,7 @@ function SchedulePlayerDesk({
 }: {
   autoplay: boolean;
   initialView: 'source' | 'week' | 'month' | 'year';
-  defaultAllowSourceEdits: boolean;
+  allowSourceEdits: boolean;
   speedMs: number;
   sourceMaxHeight?: CSSProperties['maxHeight'];
   printerMaxLines: number;
@@ -228,7 +228,6 @@ function SchedulePlayerDesk({
   const autoplayed = useRef(false);
   const initialCalendarViewApplied = useRef(false);
   const [sourceView, setSourceView] = useState(initialView === 'source');
-  const [allowSourceEdits, setAllowSourceEdits] = useState(defaultAllowSourceEdits);
   const [sourceDraftStatus, setSourceDraftStatus] = useState<PlayerCompileStatus>({ status: 'compiled' });
   const handleSourceDraftStatusChange = useCallback((status: PlayerCompileStatus) => {
     setSourceDraftStatus(status);
@@ -266,12 +265,7 @@ function SchedulePlayerDesk({
   return (
     <div className={className}>
       <CalendarPane
-        leading={
-          <PlayerSettings
-            allowSourceEdits={allowSourceEdits}
-            onAllowSourceEditsChange={setAllowSourceEdits}
-          />
-        }
+        leading={<PlayerSettings />}
         trailing={<PlayerTransport disabled={compilationPending} />}
         scheduleName={scheduleNames.length > 1 ? scheduleName : undefined}
         scheduleNames={scheduleNames}
@@ -456,13 +450,7 @@ function PlayerPrinter({ maxLines }: { maxLines: number }) {
 }
 
 /** Settings menu for player-wide playback options. */
-function PlayerSettings({
-  allowSourceEdits,
-  onAllowSourceEditsChange,
-}: {
-  allowSourceEdits: boolean;
-  onAllowSourceEditsChange: (allow: boolean) => void;
-}) {
+function PlayerSettings() {
   const { speedMs } = useApp();
   const dispatch = useDispatch();
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -518,14 +506,6 @@ function PlayerSettings({
               dispatch({ type: 'speed', ms: posToSpeed(Number(event.target.value)) })
             }
           />
-          <label className={styles.settingsToggle}>
-            <input
-              type="checkbox"
-              checked={allowSourceEdits}
-              onChange={(event) => onAllowSourceEditsChange(event.target.checked)}
-            />
-            <span>Allow source edits</span>
-          </label>
         </div>
       )}
     </div>
