@@ -53,14 +53,14 @@
     },
     "types": {
       "patterns": [
-        { "name": "storage.type.9to5", "match": "\\b(?:bool|char|label|string|u7|i7|u14|i14|u21|i21|u28|i28|f14)\\b" },
+        { "name": "storage.type.9to5", "match": "\\b(?:bool|char|label|type|u7|i7|u14|i14|f14)\\b" },
         { "name": "meta.typed-label-declaration.9to5", "match": "^\\s*([A-Z][A-Za-z0-9_]*)(\\s+)([A-Z][A-Za-z0-9_]*)(?=\\s*(?:=|$))", "captures": { "1": { "name": "entity.name.type.9to5" }, "3": { "name": "variable.other.constant.9to5" } } },
         { "name": "entity.name.type.9to5", "match": "\\b[A-Z][A-Za-z0-9_]*(?=\\s*\\()" },
         { "name": "variable.other.property.9to5", "match": "(?:\\.|->)[a-z][A-Za-z0-9_]*" }
       ]
     },
     "field-name": {
-      "match": "^([ \\t]*(?:bool|char|label|string|u7|i7|u14|i14|u21|i21|u28|i28|f14|[A-Z][A-Za-z0-9_]*)(?:\\[\\d+\\])?\\s+)([a-z][A-Za-z0-9_]*)\\b(?!\\s*=)",
+      "match": "^([ \\t]*(?:bool|char|label|type|u7|i7|u14|i14|f14|[A-Z][A-Za-z0-9_]*)(?:\\[\\d+\\])?\\s+)([a-z][A-Za-z0-9_]*)\\b(?!\\s*=)",
       "captures": {
         "1": { "name": "storage.type.9to5" },
         "2": { "name": "variable.other.property.9to5" }
@@ -68,7 +68,7 @@
     },
     "instructions": {
       "name": "keyword.control.9to5",
-      "match": "\\b(?:record|const|on|book|overbook|underbook|recur|settle|inc|dec|compare|dispatch|free|merge|shift|halt|return|handoff|consult|swap|shelve|unshelve|if|as|not|flip|only-or|only-and|roll|by|discard)\\b"
+      "match": "\\b(?:record|on|book|overbook|underbook|recur|settle|inc|dec|compare|dispatch|free|merge|shift|halt|return|handoff|consult|swap|shelve|unshelve|if|as|not|flip|only-or|only-and|roll|by|discard)\\b"
     },
     "time": { "name": "constant.other.time.9to5", "match": "\\b(?:09|10|11|13|14|15|16):00\\b|\\b(?:9|10|11)\\s?am\\b|\\b[1-4]\\s?pm\\b", "captures": { "0": { "name": "constant.numeric.9to5" } } },
     "constants": {

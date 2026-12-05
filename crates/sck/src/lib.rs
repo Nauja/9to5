@@ -2399,7 +2399,7 @@ fn header_value_truthy(value: &HeaderValue) -> Result<bool> {
 impl Compiler {
     #[cfg(test)]
     fn define_label(&mut self, key: &str, name: &str, day: i32, kind: TypeExpr) -> Result<()> {
-        self.define_label_with_relocation(key, name, day, kind, day.max(0) as u32)
+        self.define_label_with_relocation(key, name, day, kind, day.max(0) as u32, true)
     }
 
     fn define_label_at_source_day(
@@ -2410,7 +2410,7 @@ impl Compiler {
         kind: TypeExpr,
         source_day: u32,
     ) -> Result<()> {
-        self.define_label_with_relocation(key, name, day, kind, source_day)
+        self.define_label_with_relocation(key, name, day, kind, source_day, true)
     }
 
     fn define_schedule_label_at_source_day(
@@ -2421,7 +2421,7 @@ impl Compiler {
         kind: TypeExpr,
         source_day: u32,
     ) -> Result<()> {
-        self.define_label_with_relocation(key, name, day, kind, source_day)
+        self.define_label_with_relocation(key, name, day, kind, source_day, false)
     }
 
     fn define_label_with_relocation(
@@ -2431,6 +2431,7 @@ impl Compiler {
         day: i32,
         kind: TypeExpr,
         source_day: u32,
+        is_data: bool,
     ) -> Result<()> {
         let compiler = self;
         if !compiler.global_schedules.contains(key) && compiler.global_labels.contains_key(name) {
@@ -2465,6 +2466,7 @@ impl Compiler {
                     schedule,
                     source_day,
                     global: false,
+                    is_data,
                 },
             );
             return Ok(());
@@ -2487,6 +2489,7 @@ impl Compiler {
                 schedule,
                 source_day,
                 global: false,
+                is_data,
             },
         );
         compiler.labels.insert(qname, label_index);

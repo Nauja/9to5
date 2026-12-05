@@ -1488,18 +1488,13 @@ impl Compiler {
                 })
                 .map_err(|error| {
                     if let Some(source) = &error.source {
-                        let indent = " ".repeat(source.column.saturating_sub(1) as usize);
-                        anyhow::anyhow!(
-                            "{}:{}:{}\n{}{}\n{}{}\n{}",
+                        let context = format!(
+                            "{}:{}:{}",
                             entry_name.unwrap_or("Schedule"),
                             source.line,
-                            source.column,
-                            indent,
-                            source.raw,
-                            indent,
-                            "^".repeat(source.length.max(1) as usize),
-                            error.message
-                        )
+                            source.column
+                        );
+                        anyhow::Error::new(error).context(context)
                     } else {
                         anyhow::Error::new(error)
                     }

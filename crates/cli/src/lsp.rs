@@ -256,7 +256,48 @@ fn publish_diagnostics(writer: &mut impl Write, uri: &str, doc: &Document) -> io
                 nineto5_sck::compile_packer(nineto5_sck::MemPacker::new(&doc.text, BTreeMap::new()))
             };
             if let Err(error) = result {
-                diagnostics.push(json!({"range":{"start":{"line":0,"character":0},"end":{"line":0,"character":1}},"severity":1,"source":"9to5","message":format!("schedule compilation failed: {error:#}")}));
+                if let Some(batch) = error.downcast_ref::<nineto5_sck::CompileDiagnosticsError>() {
+                    let schedule = parse_schedule_header(doc.text.as_bytes())
+                        .ok()
+                        .map(|header| header.name)
+                        .filter(|name| !name.is_empty())
+                        .or_else(|| {
+                            file_path
+                                .as_deref()
+                                .and_then(std::path::Path::file_name)
+                                .and_then(std::ffi::OsStr::to_str)
+                                .map(nineto5_sck::schedule_name_from_slug)
+                        });
+                    for diagnostic in batch.diagnostics.iter().filter(|diagnostic| {
+                        schedule
+                            .as_deref()
+                            .is_none_or(|schedule| diagnostic.schedule == schedule)
+                    }) {
+                        let line = diagnostic.location.line_no.saturating_sub(1) as usize;
+                        diagnostics.push(json!({
+                            "range":source_range(&doc.text, line, diagnostic.location.column, diagnostic.location.length),
+                            "severity":1,
+                            "source":"9to5",
+                            "message":diagnostic.message
+                        }));
+                    }
+                } else if let Some(error) =
+                    error.downcast_ref::<nineto5_sck::StackVerificationError>()
+                {
+                    if let Some(source) = &error.source {
+                        let line = source.line.saturating_sub(1) as usize;
+                        diagnostics.push(json!({
+                            "range":source_range(&doc.text, line, source.column, source.length),
+                            "severity":1,
+                            "source":"9to5",
+                            "message":error.message
+                        }));
+                    } else {
+                        diagnostics.push(json!({"range":{"start":{"line":0,"character":0},"end":{"line":0,"character":1}},"severity":1,"source":"9to5","message":format!("schedule compilation failed: {error:#}")}));
+                    }
+                } else {
+                    diagnostics.push(json!({"range":{"start":{"line":0,"character":0},"end":{"line":0,"character":1}},"severity":1,"source":"9to5","message":format!("schedule compilation failed: {error:#}")}));
+                }
             }
         }
         Err(error) => {
@@ -271,6 +312,18 @@ fn publish_diagnostics(writer: &mut impl Write, uri: &str, doc: &Document) -> io
         writer,
         json!({"jsonrpc":"2.0","method":"textDocument/publishDiagnostics","params":{"uri":uri,"version":doc.version,"diagnostics":diagnostics}}),
     )
+}
+
+fn scalar_column_to_utf16(line: &str, column: usize) -> usize {
+    line.chars().take(column).map(char::len_utf16).sum()
+}
+
+fn source_range(text: &str, line: usize, column: u32, length: u32) -> Value {
+    let source = line_at(text, line).unwrap_or_default();
+    let column = column.saturating_sub(1) as usize;
+    let start = scalar_column_to_utf16(source, column);
+    let end = scalar_column_to_utf16(source, column.saturating_add(length.max(1) as usize));
+    json!({"start":{"line":line,"character":start},"end":{"line":line,"character":end}})
 }
 
 fn offset_position(text: &str, offset: usize) -> Value {
@@ -314,7 +367,7 @@ fn word_at(text: &str, line: usize, character: usize) -> Option<(String, usize, 
         units += chars[index].len_utf16();
         index += 1;
     }
-    let is_word = |ch: char| ch.is_alphanumeric() || ch == '_';
+    let is_word = |ch: char| ch.is_alphanumeric() || matches!(ch, '_' | '-');
     if index == chars.len() && index > 0 {
         index -= 1;
     }
@@ -691,31 +744,54 @@ fn document_symbols(text: &str) -> Vec<Value> {
 fn completions(text: &str, _line: usize, _character: usize) -> Vec<Value> {
     const WORDS: &[(&str, u32)] = &[
         ("on", 14),
-        ("off", 14),
+        ("book", 14),
+        ("overbook", 14),
+        ("underbook", 14),
+        ("recur", 14),
+        ("settle", 14),
+        ("inc", 14),
+        ("dec", 14),
+        ("compare", 14),
+        ("dispatch", 14),
+        ("free", 14),
+        ("merge", 14),
+        ("shift", 14),
+        ("halt", 14),
+        ("return", 14),
+        ("handoff", 14),
+        ("consult", 14),
+        ("swap", 14),
+        ("shelve", 14),
+        ("unshelve", 14),
+        ("discard", 14),
+        ("not", 14),
+        ("flip", 14),
+        ("only-or", 14),
+        ("only-and", 14),
+        ("roll", 14),
+        ("by", 14),
         ("if", 14),
         ("as", 14),
         ("record", 14),
-        ("book", 14),
-        ("shelve", 14),
-        ("unshelve", 14),
-        ("brief", 14),
-        ("halt", 14),
-        ("println", 14),
-        ("print", 14),
-        ("jump", 14),
-        ("call", 14),
-        ("return", 14),
+        ("bool", 7),
+        ("char", 7),
+        ("label", 7),
+        ("type", 7),
         ("u7", 7),
+        ("i7", 7),
         ("u14", 7),
         ("i14", 7),
         ("f14", 7),
-        ("bool", 7),
-        ("char", 7),
     ];
     let mut items: Vec<Value> = WORDS
         .iter()
         .map(|(label, kind)| json!({"label":label,"kind":kind,"detail":"9to5 language"}))
         .collect();
+    items.extend(
+        syscall_descriptions()
+            .keys()
+            .map(|name| json!({"label":name,"kind":3,"detail":"built-in syscall"})),
+    );
     items.extend(
         symbols(text)
             .into_iter()
@@ -754,9 +830,14 @@ fn hover(uri: &str, text: &str, line: usize, character: usize) -> Option<Value> 
 }
 
 fn syscall_help(name: &str) -> Option<String> {
+    let description = syscall_descriptions().get(name)?;
+    Some(format!("`{name}` — built-in syscall\n\n{description}"))
+}
+
+fn syscall_descriptions() -> &'static BTreeMap<String, String> {
     type SyscallDescriptions = Vec<(String, Vec<(u16, String, String)>)>;
     static SYSCALLS: OnceLock<BTreeMap<String, String>> = OnceLock::new();
-    let descriptions = SYSCALLS.get_or_init(|| {
+    SYSCALLS.get_or_init(|| {
         let categories: SyscallDescriptions =
             serde_json::from_str(include_str!("builtin_syscalls.json"))
                 .expect("valid built-in syscall descriptions");
@@ -765,9 +846,7 @@ fn syscall_help(name: &str) -> Option<String> {
             .flat_map(|(_, syscalls)| syscalls)
             .map(|(_, name, description)| (name, description))
             .collect()
-    });
-    let description = descriptions.get(name)?;
-    Some(format!("`{name}` — built-in syscall\n\n{description}"))
+    })
 }
 
 fn keyword_help(word: &str) -> Option<&'static str> {
@@ -780,28 +859,37 @@ fn keyword_help(word: &str) -> Option<&'static str> {
         "underbook" => "`underbook [value | address]` subtracts from the integer at the data pointer. With no operand it subtracts one.",
         "recur" => "`recur value | address` multiplies the integer at the data pointer by the operand.",
         "settle" => "`settle [address]` stores the absolute value of the integer at the data pointer or the supplied address back at the data pointer.",
-        "allot" => "`allot value | address` divides the integer at the data pointer, writes the quotient there, and pushes the remainder.",
         "inc" => "`inc address` increments the integer at the address while leaving the data pointer in place.",
         "dec" => "`dec address` decrements the integer at the address while leaving the data pointer in place.",
         "compare" => "`compare value | address` saves an operand for later conditional branches.",
         "dispatch" => "`dispatch syscall | address` invokes a named syscall or reads its ID from an address.",
         "free" => "`free [value | address]` clears a typed value or clears selected bits using a mask.",
         "merge" => "`merge [only-or | only-and] value | address` combines bits at the data pointer using OR by default, XOR with `only-or`, or AND with `only-and`.",
+        "only-or" => "`only-or` selects XOR mode for `merge`.",
+        "only-and" => "`only-and` selects intersection mode for `merge`.",
         "shift" => "`shift [roll] [by value | address]` shifts bits left for positive counts and right for negative counts. Use `roll` to rotate instead. The default count is one.",
+        "roll" => "`roll` makes `shift` rotate bits within the pointed-to integer width.",
+        "by" => "`by value | address` supplies the count for `shift`.",
         "handoff" => "`handoff address [if condition]` transfers execution to the target when its condition passes.",
         "consult" => "`consult address [if condition]` calls the target when its condition passes and saves the caller's execution context.",
         "swap" => "`swap address` exchanges the scalar at the address with the scalar at the data pointer.",
         "shelve" => "`shelve [value | address]` pushes a value onto the operand stack. With no operand it uses the data pointer.",
         "unshelve" => "`unshelve [address | discard | as type]` pops a value into calendar memory or discards it. `as` overrides the type used to read the stack payload.",
+        "discard" => "`discard` discards the value popped by `unshelve`.",
+        "not" => "`not` selects logical negation for `book`.",
+        "flip" => "`flip` selects bitwise complement for `book`.",
         "if" => "`if condition` controls whether a halt, return, handoff, or consult is taken.",
         "as" => "`as Type` interprets a value using the specified type.",
         "record" => "`record Name:` declares a record type and its fields.",
         "u7" => "`u7` is an unsigned 7-bit integer type.",
+        "i7" => "`i7` is a signed 7-bit integer type.",
         "u14" => "`u14` is an unsigned 14-bit integer type.",
         "i14" => "`i14` is a signed 14-bit integer type.",
         "f14" => "`f14` is a 14-bit floating-point type.",
         "bool" => "`bool` is a boolean type.",
         "char" => "`char` is a character type.",
+        "label" => "`label` is a typed pointer to a calendar day.",
+        "type" => "`type` is the type of runtime type values used by reflection syscalls.",
         _ => return None,
     })
 }

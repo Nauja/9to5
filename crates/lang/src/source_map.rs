@@ -127,6 +127,8 @@ pub struct SourceMapLabel {
     /// Whether this authored label is exported globally.
     #[serde(default)]
     pub global: bool,
+    /// Whether this label names a typed value rather than a schedule entry.
+    pub is_data: bool,
 }
 
 #[cfg(feature = "source-map")]

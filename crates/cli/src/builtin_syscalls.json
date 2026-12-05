@@ -54,5 +54,8 @@
     [21, "ffloor", "Round a numeric operand down to the nearest integer and push the result as f14."],
     [22, "fceil", "Round a numeric operand up to the nearest integer and push the result as f14."],
     [23, "fmod", "Shelve A then B; push the floating-point remainder A % B as f14."]
+  ]],
+  ["Integer arithmetic", [
+    [44, "div", "Pop a divisor and dividend as u14 values; push the quotient followed by the remainder, with the remainder on top. A zero divisor pushes 0, 0."]
   ]]
 ]

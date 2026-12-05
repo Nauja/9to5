@@ -350,7 +350,7 @@ impl Session {
             .iter()
             .filter_map(|(&index, metadata)| {
                 let label = memory.get_label(index).ok()?;
-                (label.kind != 0).then_some((metadata, label))
+                metadata.is_data.then_some((metadata, label))
             })
             .collect();
         labels.sort_by_key(|(metadata, _)| &metadata.name);

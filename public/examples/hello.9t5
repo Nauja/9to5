@@ -1,4 +1,4 @@
-name: Hello
+name: "Hello"
 author: "9to5"
 blurb: "Print a zero-terminated string"
 ---
