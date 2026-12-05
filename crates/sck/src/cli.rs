@@ -18,6 +18,7 @@ use nineto5_lang::{Calendar, CalendarValueType, ImmediateValue, Memory, Package,
 use crate::write_pack_with_source_options_and_png_month_limit_and_setup;
 #[cfg(feature = "bf")]
 use crate::BfPacker;
+pub use crate::{print_calendar_metadata_with_limits, CalendarLimits};
 use crate::{unpack_path, unpacker_from_path};
 #[cfg(feature = "parser")]
 use crate::{Compiler, SyscallMapping};
@@ -526,31 +527,6 @@ enum LabelGroup {
     Ram,
 }
 
-/// Section limits for displaying a dynamically compiled calendar against a
-/// selected fixed profile.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct CalendarLimits {
-    pub rom_words: usize,
-    pub type_slots: usize,
-    pub label_slots: usize,
-    pub program_words: usize,
-    pub program_start_words: usize,
-    pub ram_bytes: usize,
-}
-
-impl CalendarLimits {
-    pub fn for_type(calendar_type: nineto5_lang::CalendarType) -> Self {
-        Self {
-            rom_words: calendar_type.memory_words(),
-            type_slots: calendar_type.type_capacity(),
-            label_slots: calendar_type.label_capacity(),
-            program_words: calendar_type.program_capacity(),
-            program_start_words: calendar_type.program_start(),
-            ram_bytes: calendar_type.ram_capacity(),
-        }
-    }
-}
-
 fn print_calendar_metadata_from_path(
     path: &Path,
     include_schedules: bool,
@@ -593,22 +569,6 @@ pub fn print_calendar_metadata(package: &Package, include_schedules: bool) {
         false,
         false,
         None,
-    );
-}
-
-/// Print the concise calendar summary using the supplied profile limits.
-/// Sections that exceed a limit are highlighted in red.
-pub fn print_calendar_metadata_with_limits(package: &Package, limits: CalendarLimits) {
-    print_calendar_metadata_with_labels(
-        package,
-        false,
-        LabelDumpOptions::default(),
-        false,
-        false,
-        false,
-        false,
-        false,
-        Some(limits),
     );
 }
 

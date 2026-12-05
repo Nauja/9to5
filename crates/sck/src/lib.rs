@@ -16,6 +16,7 @@ mod loader;
 mod lower;
 #[cfg(feature = "parser")]
 pub use lower::{PendingRecordPathItem, PendingRecordPathStep};
+pub mod metadata;
 #[cfg(test)]
 mod package_display;
 #[cfg(feature = "parser")]
@@ -27,6 +28,8 @@ mod verifier;
 
 #[cfg(feature = "packer")]
 pub mod packer;
+
+pub use metadata::{print_calendar_metadata_with_limits, CalendarLimits};
 
 #[cfg(feature = "cli")]
 pub mod cli;

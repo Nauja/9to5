@@ -267,10 +267,7 @@ fn ensure_selected_profile_fits(package: &Package) -> Result<()> {
         return Ok(());
     }
     let target = requested.unwrap_or(nineto5_lang::CalendarType::Calendar32k);
-    crate::cli::print_calendar_metadata_with_limits(
-        package,
-        crate::cli::CalendarLimits::for_type(target),
-    );
+    crate::print_calendar_metadata_with_limits(package, crate::CalendarLimits::for_type(target));
     println!();
     let reason = if requested.is_some() {
         format!(
