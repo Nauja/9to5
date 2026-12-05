@@ -24,6 +24,48 @@ use crate::verifier::{
 };
 use crate::SyscallMapping;
 use anyhow::Context;
+use std::fmt;
+
+/// One source-local problem discovered while compiling a schedule.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CompileDiagnostic {
+    pub schedule: String,
+    pub location: SourceMapInstruction,
+    pub source_line: String,
+    pub message: String,
+}
+
+/// A batch of independent source diagnostics from one compilation.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CompileDiagnosticsError {
+    pub diagnostics: Vec<CompileDiagnostic>,
+}
+
+impl fmt::Display for CompileDiagnosticsError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "compilation found {} errors", self.diagnostics.len())?;
+        for diagnostic in &self.diagnostics {
+            let location = &diagnostic.location;
+            write!(
+                f,
+                "\n\n{}:{}:{}\n{}\n",
+                diagnostic.schedule, location.line_no, location.column, diagnostic.source_line
+            )?;
+            if location.column > 0 {
+                writeln!(
+                    f,
+                    "{}{}",
+                    " ".repeat(location.column.saturating_sub(1) as usize),
+                    "^".repeat(location.length.max(1) as usize)
+                )?;
+            }
+            write!(f, "error: {}", diagnostic.message)?;
+        }
+        Ok(())
+    }
+}
+
+impl std::error::Error for CompileDiagnosticsError {}
 
 /// Compile-time staging program shared by schedules before final calendar layout.
 /// It stores pending SCK paths separately from the runtime path encoding.
@@ -552,6 +594,8 @@ pub struct Compiler {
     pub packer: Box<dyn Packer>,
     pub include_source_map: bool,
     pub include_source: bool,
+    /// Independent source-local diagnostics accumulated during schedule lowering.
+    pub(crate) compile_diagnostics: Vec<CompileDiagnostic>,
     /// Source syscall name to numeric dispatch ID mapping used during lowering.
     pub syscall_mapping: Option<SyscallMapping>,
     /// Stack verifier strategy, replaceable by compiler clients.
@@ -856,6 +900,7 @@ impl std::fmt::Debug for Compiler {
             .field("record_label_types", &self.record_label_types)
             .field("include_source_map", &self.include_source_map)
             .field("include_source", &self.include_source)
+            .field("compile_diagnostics", &self.compile_diagnostics)
             .field("syscall_mapping", &self.syscall_mapping)
             .field("stack_verifier_enabled", &self.stack_verifier.is_some())
             .field("next_label_index", &self.next_label_index)
@@ -872,6 +917,15 @@ impl Compiler {
     /// Disable stack verification for this compilation.
     pub fn disable_stack_verifier(&mut self) {
         self.stack_verifier = None;
+    }
+
+    pub(crate) fn fail_on_compile_diagnostics(&mut self) -> anyhow::Result<()> {
+        if self.compile_diagnostics.is_empty() {
+            return Ok(());
+        }
+        Err(anyhow::Error::new(CompileDiagnosticsError {
+            diagnostics: std::mem::take(&mut self.compile_diagnostics),
+        }))
     }
 
     /// Empty in-memory packer (for [`crate::load_calendar`] and tests that
@@ -914,6 +968,7 @@ impl Compiler {
             packer: Box::new(packer),
             include_source_map: true,
             include_source: true,
+            compile_diagnostics: Vec::new(),
             syscall_mapping: None,
             stack_verifier: Some(Box::new(DefaultStackVerifier)),
             layout_cursor: 0,
@@ -959,6 +1014,7 @@ impl Compiler {
     /// Consume the session, allocating deferred values after all instruction
     /// regions and returning an error if the complete layout exceeds memory.
     pub fn try_into_package(mut self) -> anyhow::Result<Package> {
+        self.fail_on_compile_diagnostics()?;
         let profile_selection = self.profile_selection;
         self.finalize_value_regions()?;
         if let Some(index) = self.label_targets.iter().position(Option::is_none) {

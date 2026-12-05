@@ -54,7 +54,7 @@ use std::collections::{BTreeSet, HashMap};
 #[cfg(feature = "parser")]
 pub use bytecode_slot::BytecodeSlot;
 #[cfg(feature = "parser")]
-pub use compiler::Compiler;
+pub use compiler::{CompileDiagnostic, CompileDiagnosticsError, Compiler};
 #[cfg(feature = "parser")]
 pub use verifier::{
     DefaultStackVerifier, StackEffect, StackFlow, StackInput, StackInputAccess, StackInputType,
@@ -1619,6 +1619,7 @@ impl Compiler {
             self.pending_values
                 .push((key.clone(), original_schedule, authored_days[&key].clone()));
         }
+        self.fail_on_compile_diagnostics()?;
         self.finalize_value_regions()?;
         let entry_index = self
             .schedule_index(&entry_key)
@@ -2608,21 +2609,28 @@ impl Compiler {
                         match compiler.lower_instruction_entry(key, slot.instruction.clone()) {
                             Ok(bytecode) => bytecode,
                             Err(error) => {
-                                if let Some((line, column, length)) = source_location {
-                                    let source_line =
-                                        source.lines().nth(line as usize - 1).unwrap_or("");
-                                    let marker = format!(
-                                        "{}{}",
-                                        " ".repeat(column.saturating_sub(1) as usize),
-                                        "^".repeat(length.max(1) as usize)
-                                    );
-                                    anyhow::bail!(
-                                        "{key}:{line}:{column}\n{source_line}\n{marker}\n{error:#}"
-                                    );
-                                }
-                                return Err(
-                                    error.context(format!("compiling {} instruction", slot.raw))
-                                );
+                                let (line, column, length) = source_location.unwrap_or((
+                                    slot.line_no as u32,
+                                    0,
+                                    slot.raw.chars().count() as u32,
+                                ));
+                                compiler.compile_diagnostics.push(crate::CompileDiagnostic {
+                                    schedule: key.to_owned(),
+                                    location: nineto5_lang::SourceMapInstruction {
+                                        raw: slot.raw.clone(),
+                                        line_no: line,
+                                        column,
+                                        length,
+                                        source_day: source_event_day,
+                                    },
+                                    source_line: source
+                                        .lines()
+                                        .nth(line.saturating_sub(1) as usize)
+                                        .unwrap_or("")
+                                        .to_owned(),
+                                    message: format!("{error:#}"),
+                                });
+                                continue;
                             }
                         };
                     let (source_line, source_column, source_length) =
