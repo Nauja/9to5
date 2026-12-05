@@ -37,10 +37,12 @@ the optional source map. The selected profile determines the ROM and RAM
 capacities.
 
 The compiler places only used primitive and composite types in the type table.
-Builtin syscall signatures contribute the primitive types their handlers
-consume or shelve. When embedding SCK, custom syscall mappings can declare the
-same contract with `insert_typed` so those types are included too. Its input
-list follows stack-pop order (top first); its output list follows shelf order.
+Builtin syscall stack contracts are defined in SCK and contribute the
+primitive types their handlers consume or shelve; they are compiler metadata
+and do not add source-language dependencies to the runtime crate. When
+embedding SCK, custom syscall mappings can declare the same contract with
+`insert_typed` so those types are included too. Its input list follows
+stack-pop order (top first); its output list follows shelf order.
 
 Register custom syscall names with numeric IDs using repeated options:
 

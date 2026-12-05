@@ -54,23 +54,6 @@ pub use bytecode_slot::BytecodeSlot;
 #[cfg(feature = "parser")]
 pub use compiler::Compiler;
 
-#[cfg(feature = "parser")]
-fn primitive_type_expr(kind: nineto5_lang::CalendarValueType) -> Option<TypeExpr> {
-    use nineto5_lang::CalendarValueType as K;
-    Some(match kind {
-        K::Label => TypeExpr::Label,
-        K::Bool => TypeExpr::Bool,
-        K::Char => TypeExpr::Char,
-        K::U7 => TypeExpr::U7,
-        K::I7 => TypeExpr::I7,
-        K::U14 => TypeExpr::U14,
-        K::I14 => TypeExpr::I14,
-        K::F14 => TypeExpr::F14,
-        K::Type => TypeExpr::Type,
-        _ => return None,
-    })
-}
-
 /// A custom syscall's numeric dispatch ID and statically known typed stack
 /// contract. `inputs` list consumed values from top of stack downward, while
 /// `outputs` list values in the order the handler shelves them.
@@ -86,6 +69,92 @@ pub struct SyscallDefinition {
     pub id: U14,
     pub inputs: Vec<TypeExpr>,
     pub outputs: Vec<TypeExpr>,
+}
+
+/// A stack input accepted by a syscall. These compiler-facing contracts stay
+/// in SCK so the runtime crate does not depend on source type expressions.
+#[cfg(feature = "parser")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum SyscallInput {
+    Any,
+    OneOf(&'static [TypeExpr]),
+}
+
+#[cfg(feature = "parser")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct SyscallSignature {
+    /// Inputs ordered from the top of the stack downward.
+    pub inputs: &'static [SyscallInput],
+    /// Results ordered as the handler shelves them.
+    pub outputs: &'static [TypeExpr],
+}
+
+#[cfg(feature = "parser")]
+fn builtin_syscall_signature(syscall: nineto5_lang::Syscall) -> SyscallSignature {
+    use nineto5_lang::Syscall as S;
+    use SyscallInput::{Any, OneOf};
+    const EMPTY: &[TypeExpr] = &[];
+    const BOOL: &[TypeExpr] = &[TypeExpr::Bool];
+    const TYPE: &[TypeExpr] = &[TypeExpr::Type];
+    const U7: &[TypeExpr] = &[TypeExpr::U7];
+    const U14: &[TypeExpr] = &[TypeExpr::U14];
+    const I14: &[TypeExpr] = &[TypeExpr::I14];
+    const F14: &[TypeExpr] = &[TypeExpr::F14];
+    const CHAR: &[TypeExpr] = &[TypeExpr::Char];
+    const TIME: &[TypeExpr] = &[TypeExpr::U7, TypeExpr::U7, TypeExpr::U7];
+    const MILLIS: &[TypeExpr] = &[TypeExpr::U14, TypeExpr::U14];
+    const NUMERIC: &[TypeExpr] = &[
+        TypeExpr::U7,
+        TypeExpr::I7,
+        TypeExpr::U14,
+        TypeExpr::I14,
+        TypeExpr::F14,
+    ];
+    const NONE: &[SyscallInput] = &[];
+    const ANY: &[SyscallInput] = &[Any];
+    const TYPE_IN: &[SyscallInput] = &[OneOf(TYPE)];
+    const TYPE_PAIR: &[SyscallInput] = &[OneOf(TYPE), OneOf(TYPE)];
+    const U7_IN: &[SyscallInput] = &[OneOf(U7)];
+    const U14_IN: &[SyscallInput] = &[OneOf(U14)];
+    const BOOL_U7_IN: &[SyscallInput] = &[OneOf(BOOL), OneOf(U7)];
+    const NUMERIC_IN: &[SyscallInput] = &[OneOf(NUMERIC)];
+    const NUMERIC_PAIR: &[SyscallInput] = &[OneOf(NUMERIC), OneOf(NUMERIC)];
+    const FLOAT_IN: &[SyscallInput] = &[OneOf(F14)];
+    const FLOAT_TRIPLE: &[SyscallInput] = &[OneOf(F14), OneOf(F14), OneOf(F14)];
+    let (inputs, outputs) = match syscall {
+        S::Brief | S::Peek => (NONE, CHAR),
+        S::Time => (NONE, TIME),
+        S::Millis => (NONE, MILLIS),
+        S::Type => (ANY, TYPE),
+        S::DataType => (NONE, TYPE),
+        S::Span | S::Length => (TYPE_IN, U14),
+        S::IsNumeric
+        | S::IsString
+        | S::IsBool
+        | S::IsType
+        | S::IsFloat
+        | S::IsSigned
+        | S::IsUnsigned
+        | S::IsInt
+        | S::IsPointer
+        | S::IsRecord
+        | S::IsArray
+        | S::IsChar
+        | S::IsLabel => (TYPE_IN, BOOL),
+        S::IsInstance => (TYPE_PAIR, BOOL),
+        S::Sleep => (U14_IN, EMPTY),
+        S::FToU => (FLOAT_IN, U14),
+        S::FToI => (FLOAT_IN, I14),
+        S::FCmp => (NUMERIC_PAIR, I14),
+        S::FFrom | S::FSqrt | S::FFloor | S::FCeil => (NUMERIC_IN, F14),
+        S::FAdd | S::FSub | S::FMul | S::FDiv | S::FMod => (NUMERIC_PAIR, F14),
+        S::FLerp => (FLOAT_TRIPLE, F14),
+        S::GpioGet => (U7_IN, BOOL),
+        S::GpioSet => (BOOL_U7_IN, EMPTY),
+        S::Print | S::Println => (ANY, EMPTY),
+        S::Noop | S::Break | S::Trace | S::Flush => (NONE, EMPTY),
+    };
+    SyscallSignature { inputs, outputs }
 }
 
 #[cfg(feature = "parser")]
@@ -648,26 +717,19 @@ impl Compiler {
                         }
                     }
                     if let Ok(syscall) = nineto5_lang::Syscall::try_from(id) {
-                        let signature = syscall.signature();
+                        let signature = builtin_syscall_signature(syscall);
                         required.extend(
                             signature
                                 .inputs
                                 .iter()
                                 .filter_map(|input| match input {
-                                    nineto5_lang::syscall::SyscallInput::Any => None,
-                                    nineto5_lang::syscall::SyscallInput::OneOf(kinds) => {
-                                        Some(*kinds)
-                                    }
+                                    SyscallInput::Any => None,
+                                    SyscallInput::OneOf(kinds) => Some(*kinds),
                                 })
                                 .flat_map(|group| group.iter())
-                                .filter_map(|kind| primitive_type_expr(*kind)),
+                                .copied(),
                         );
-                        required.extend(
-                            signature
-                                .outputs
-                                .iter()
-                                .filter_map(|kind| primitive_type_expr(*kind)),
-                        );
+                        required.extend(signature.outputs.iter().copied());
                     }
                     let mut compiler = compiler.borrow_mut();
                     for kind in required {
