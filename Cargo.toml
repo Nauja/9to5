@@ -5,6 +5,8 @@ members = ["crates/core", "crates/ast", "crates/lang", "crates/png", "crates/bf"
 [workspace.package]
 edition = "2021"
 license = "MIT"
+homepage = "https://nauja.github.io/9to5/"
+repository = "https://github.com/Nauja/9to5"
 
 [workspace.dependencies]
 nineto5-core = { version = "0.2.0", path = "crates/core", default-features = false }

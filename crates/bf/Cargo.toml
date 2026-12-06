@@ -4,6 +4,9 @@ version = "0.2.0"
 edition = "2021"
 description = "Brainfuck to 9to5 schedule compiler"
 license = "MIT"
+documentation = "https://docs.rs/nineto5-bf"
+homepage.workspace = true
+repository.workspace = true
 
 [dependencies]
 nineto5-core = { workspace = true, features = ["std"] }

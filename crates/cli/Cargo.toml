@@ -4,6 +4,9 @@ version = "0.2.0"
 edition = "2021"
 description = "Headless runner and terminal UI for the 9to5 language"
 license = "MIT"
+documentation = "https://docs.rs/nineto5-cli"
+homepage.workspace = true
+repository.workspace = true
 
 [features]
 default = ["clap", "tui", "sck"]
