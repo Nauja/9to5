@@ -1,4 +1,4 @@
-# 9to5 Language Support for VS Code
+# 9to5 Calendar Programming for VS Code
 
 This extension provides language-server features, syntax highlighting, formatting, and schedule commands for `.9t5` files.
 
