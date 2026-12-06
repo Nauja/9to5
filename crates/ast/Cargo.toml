@@ -4,6 +4,9 @@ version = "0.2.0"
 edition = "2021"
 description = "9to5 calendar language AST types and chumsky parser"
 license = "MIT"
+documentation = "https://docs.rs/nineto5-ast"
+homepage.workspace = true
+repository.workspace = true
 
 [lib]
 crate-type = ["rlib"]
