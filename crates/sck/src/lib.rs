@@ -166,6 +166,7 @@ fn builtin_syscall_signature(syscall: nineto5_lang::Syscall) -> SyscallSignature
         S::FLerp => (FLOAT_TRIPLE, F14),
         S::GpioGet => (U7_IN, BOOL),
         S::GpioSet => (BOOL_U7_IN, EMPTY),
+        S::GpioRelease => (U7_IN, EMPTY),
         S::Print | S::Println => (ANY, EMPTY),
         S::Noop | S::Break | S::Trace | S::Flush => (NONE, EMPTY),
     };

@@ -30,8 +30,10 @@ firmware = [
 # Embed a compiled calendar package in flash and initialize matching SRAM
 # storage from it instead of mounting an SD card at startup.
 embedded-calendar = ["firmware"]
-# Read UTC time from a DS3231-compatible RTC over I2C1.
+# Read UTC time from a DS3231-compatible RTC over I2C0 on GP4/GP5 by default.
 rtc-clock = ["firmware"]
+# Use the GP20/GP21 I2C terminal on the Pimoroni Pico Explorer Base.
+pimoroni = ["firmware"]
 
 [dependencies]
 embedded-hal = { version = "1.0", default-features = false, optional = true }

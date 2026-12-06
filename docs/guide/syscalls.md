@@ -51,8 +51,9 @@ the resulting value is stored in the compiled program.
 - **Control and I/O:** `noop`, `break`, `print`, `println`, `brief`, `peek`,
   `flush`, and `trace`.
 - **GPIO:** `gpioget` pops a `u7` pin and pushes a `bool`; `gpioset` pops a
-  `bool` state followed by a `u7` pin. A host without GPIO support reads low
-  and ignores writes.
+  `bool` state followed by a `u7` pin; `gpiorelease` pops a `u7` pin and returns
+  it to input mode, releasing the output driver. A host without GPIO support
+  reads low and ignores writes and releases.
 - **Timing:** `sleep` pops a `u14` duration in milliseconds. The host may
   provide its own sleep implementation. `time` takes no arguments and shelves
   the current UTC hour, minute, and second in that order as three `u7` values;

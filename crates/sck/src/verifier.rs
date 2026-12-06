@@ -380,10 +380,6 @@ fn apply_effect(
     instruction: &StackInstruction,
     state: &mut AbstractStack,
 ) -> Result<(), StackVerificationError> {
-    if instruction.effect.unknown {
-        *state = AbstractStack::unknown();
-        return Ok(());
-    }
     for input in &instruction.effect.inputs {
         let actual = match input.access {
             StackInputAccess::Consume => state.values.pop(),
@@ -414,6 +410,11 @@ fn apply_effect(
                 ));
             }
         }
+    }
+    if instruction.effect.unknown {
+        // Check any known minimum inputs before forgetting the stack shape.
+        *state = AbstractStack::unknown();
+        return Ok(());
     }
     state
         .values
@@ -604,6 +605,7 @@ pub(crate) fn builtin_stack_effect(id: U14) -> Option<StackEffect> {
             effect.inputs.push(consume(&[T::Bool]));
             effect.inputs.push(consume(&[T::U7]));
         }
+        Syscall::GpioRelease => effect.inputs.push(consume(&[T::U7])),
         Syscall::Noop | Syscall::Break | Syscall::Flush | Syscall::Trace => {}
     }
     Some(effect)

@@ -1,9 +1,16 @@
-//! UTC time read from a DS3231-compatible I2C RTC.
+//! UTC time service for a DS3231-compatible I2C RTC.
 
 use core::cell::RefCell;
-use embedded_hal::i2c::I2c;
+use embedded_hal::i2c::{Error as I2cError, ErrorKind, I2c};
 
 const ADDRESS: u8 = 0x68;
+const DEFAULT_TIME_REGISTERS: [u8; 8] = [0x00, 0x00, 0x00, 0x17, 0x07, 0x01, 0x01, 0x00];
+
+pub enum RtcStartupStatus {
+    AlreadyValid,
+    Initialized,
+    Failed(&'static str, Option<ErrorKind>),
+}
 
 pub struct Ds3231Clock<I> {
     i2c: RefCell<I>,
@@ -14,6 +21,54 @@ impl<I: I2c> Ds3231Clock<I> {
         Self {
             i2c: RefCell::new(i2c),
         }
+    }
+
+    /// Keep a valid RTC time, or seed an unset clock to 2000-01-01 17:00:00 UTC.
+    pub fn ensure_valid(&self) -> RtcStartupStatus {
+        if self.utc_seconds_since_midnight().is_some() {
+            return RtcStartupStatus::AlreadyValid;
+        }
+
+        let initialized = (|| {
+            let mut i2c = self.i2c.borrow_mut();
+            let mut control = [0u8; 1];
+            i2c.write_read(ADDRESS, &[0x0e], &mut control)
+                .map_err(|error| ("reading the control register", error.kind()))?;
+            i2c.write(ADDRESS, &[0x0e, control[0] & !0x80])
+                .map_err(|error| ("starting the RTC oscillator", error.kind()))?;
+            i2c.write(ADDRESS, &DEFAULT_TIME_REGISTERS)
+                .map_err(|error| ("writing the fallback time", error.kind()))?;
+            let mut status = [0u8; 1];
+            i2c.write_read(ADDRESS, &[0x0f], &mut status)
+                .map_err(|error| ("reading the status register", error.kind()))?;
+            i2c.write(ADDRESS, &[0x0f, status[0] & !0x80])
+                .map_err(|error| ("clearing the oscillator-stop flag", error.kind()))?;
+            Ok::<(), (&'static str, ErrorKind)>(())
+        })();
+
+        if let Err((stage, kind)) = initialized {
+            return RtcStartupStatus::Failed(stage, Some(kind));
+        }
+        if self.utc_seconds_since_midnight().is_some() {
+            RtcStartupStatus::Initialized
+        } else {
+            RtcStartupStatus::Failed("verifying the fallback time", None)
+        }
+    }
+
+    /// Scan the I2C bus using read-only address probes.
+    pub fn scan_i2c_addresses(&self) -> ([u8; 112], usize) {
+        let mut i2c = self.i2c.borrow_mut();
+        let mut addresses = [0; 112];
+        let mut count = 0;
+        for address in 0x08..0x78u8 {
+            let mut byte = [0u8; 1];
+            if i2c.read(address, &mut byte).is_ok() {
+                addresses[count] = address;
+                count += 1;
+            }
+        }
+        (addresses, count)
     }
 
     /// Read and validate the RTC's current time. An unset/stopped RTC or I2C

@@ -26,10 +26,11 @@ use hal::pac;
 #[cfg(not(feature = "embedded-calendar"))]
 use hal::spi::Spi;
 use hal::uart::{DataBits, StopBits, UartConfig, UartPeripheral};
+use nineto5_core::U7;
 #[cfg(not(feature = "embedded-calendar"))]
 use nineto5_lang::SD_BLOCK_SIZE;
 use nineto5_lang::{
-    EmbeddedReadService, GpioService, HalGpioService, Machine, MachineOptions, MachineStatus,
+    EmbeddedReadService, GpioService, Machine, MachineOptions, MachineStatus,
     Memory, MemoryError, PrintService, ReadService, SdBlockDevice, SdMemory, SyscallFlow,
     SyscallHandler, SyscallHandlerBuilder, TimeService, WritePrintServiceBuilder,
 };
@@ -39,6 +40,8 @@ use rp2040_hal as hal;
 #[cfg(feature = "rtc-clock")]
 mod clock;
 
+#[cfg(pico_calendar_64)]
+use nineto5_lang::Calendar128 as PicoCalendar;
 #[cfg(pico_calendar_8k)]
 use nineto5_lang::Calendar16k as PicoCalendar;
 #[cfg(pico_calendar_512)]
@@ -55,6 +58,8 @@ use nineto5_lang::Calendar4k as PicoCalendar;
 use nineto5_lang::Calendar512 as PicoCalendar;
 #[cfg(pico_calendar_4k)]
 use nineto5_lang::Calendar8k as PicoCalendar;
+#[cfg(pico_calendar_ram64)]
+use nineto5_lang::CalendarRam128 as PicoCalendar;
 #[cfg(pico_calendar_ram8k)]
 use nineto5_lang::CalendarRam16k as PicoCalendar;
 #[cfg(pico_calendar_ram512)]
@@ -101,6 +106,35 @@ enum PicoGpioPin {
     Reserved,
     Input(PicoInputPin),
     Output(PicoOutputPin),
+}
+
+struct PicoGpioService {
+    pins: core::cell::RefCell<[PicoGpioPin; 30]>,
+}
+
+impl PicoGpioService {
+    fn new(pins: [PicoGpioPin; 30]) -> Self {
+        Self { pins: core::cell::RefCell::new(pins) }
+    }
+}
+
+impl GpioService for PicoGpioService {
+    fn get(&self, pin: U7) -> bool {
+        self.pins.borrow_mut().get_mut(usize::from(pin))
+            .is_some_and(|pin| pin.is_high().unwrap_or(false))
+    }
+
+    fn set(&self, pin: U7, high: bool) {
+        if let Some(pin) = self.pins.borrow_mut().get_mut(usize::from(pin)) {
+            pin.set_output(high);
+        }
+    }
+
+    fn release(&self, pin: U7) {
+        if let Some(pin) = self.pins.borrow_mut().get_mut(usize::from(pin)) {
+            pin.release();
+        }
+    }
 }
 
 struct PicoTimeService<C> {
@@ -479,6 +513,20 @@ impl PicoGpioPin {
             }
         };
     }
+
+    fn release(&mut self) {
+        let current = core::mem::replace(self, PicoGpioPin::Reserved);
+        *self = match current {
+            PicoGpioPin::Reserved => PicoGpioPin::Reserved,
+            PicoGpioPin::Input(input) => PicoGpioPin::Input(input),
+            PicoGpioPin::Output(output) => match output
+                .try_into_function::<hal::gpio::FunctionSioInput>()
+            {
+                Ok(input) => PicoGpioPin::Input(input),
+                Err(output) => PicoGpioPin::Output(output),
+            },
+        };
+    }
 }
 
 impl OutputPin for PicoGpioPin {
@@ -587,8 +635,11 @@ fn main() -> ! {
     let mut gpio: [PicoGpioPin; 30] = core::array::from_fn(|_| PicoGpioPin::Reserved);
     gpio[2] = PicoGpioPin::Input(pins.gpio2.into_floating_input().into_dyn_pin());
     gpio[3] = PicoGpioPin::Input(pins.gpio3.into_floating_input().into_dyn_pin());
-    gpio[4] = PicoGpioPin::Input(pins.gpio4.into_floating_input().into_dyn_pin());
-    gpio[5] = PicoGpioPin::Input(pins.gpio5.into_floating_input().into_dyn_pin());
+    #[cfg(not(all(feature = "rtc-clock", not(feature = "pimoroni"))))]
+    {
+        gpio[4] = PicoGpioPin::Input(pins.gpio4.into_floating_input().into_dyn_pin());
+        gpio[5] = PicoGpioPin::Input(pins.gpio5.into_floating_input().into_dyn_pin());
+    }
     gpio[6] = PicoGpioPin::Input(pins.gpio6.into_floating_input().into_dyn_pin());
     gpio[7] = PicoGpioPin::Input(pins.gpio7.into_floating_input().into_dyn_pin());
     gpio[8] = PicoGpioPin::Input(pins.gpio8.into_floating_input().into_dyn_pin());
@@ -597,13 +648,13 @@ fn main() -> ! {
     gpio[11] = PicoGpioPin::Input(pins.gpio11.into_floating_input().into_dyn_pin());
     gpio[12] = PicoGpioPin::Input(pins.gpio12.into_floating_input().into_dyn_pin());
     gpio[13] = PicoGpioPin::Input(pins.gpio13.into_floating_input().into_dyn_pin());
-    #[cfg(not(feature = "rtc-clock"))]
+    gpio[14] = PicoGpioPin::Input(pins.gpio14.into_floating_input().into_dyn_pin());
+    gpio[15] = PicoGpioPin::Input(pins.gpio15.into_floating_input().into_dyn_pin());
+    #[cfg(not(all(feature = "rtc-clock", feature = "pimoroni")))]
     {
-        gpio[14] = PicoGpioPin::Input(pins.gpio14.into_floating_input().into_dyn_pin());
-        gpio[15] = PicoGpioPin::Input(pins.gpio15.into_floating_input().into_dyn_pin());
+        gpio[20] = PicoGpioPin::Input(pins.gpio20.into_floating_input().into_dyn_pin());
+        gpio[21] = PicoGpioPin::Input(pins.gpio21.into_floating_input().into_dyn_pin());
     }
-    gpio[20] = PicoGpioPin::Input(pins.gpio20.into_floating_input().into_dyn_pin());
-    gpio[21] = PicoGpioPin::Input(pins.gpio21.into_floating_input().into_dyn_pin());
     gpio[22] = PicoGpioPin::Input(pins.gpio22.into_floating_input().into_dyn_pin());
     gpio[23] = PicoGpioPin::Input(pins.gpio23.into_floating_input().into_dyn_pin());
     gpio[24] = PicoGpioPin::Input(pins.gpio24.into_floating_input().into_dyn_pin());
@@ -612,7 +663,7 @@ fn main() -> ! {
     gpio[27] = PicoGpioPin::Input(pins.gpio27.into_floating_input().into_dyn_pin());
     gpio[28] = PicoGpioPin::Input(pins.gpio28.into_floating_input().into_dyn_pin());
     gpio[29] = PicoGpioPin::Input(pins.gpio29.into_floating_input().into_dyn_pin());
-    let gpio_service = HalGpioService::new(gpio);
+    let gpio_service = PicoGpioService::new(gpio);
     let uart_pins = (pins.gpio0.into_function(), pins.gpio1.into_function());
     let uart = UartPeripheral::new(peripherals.UART0, uart_pins, &mut peripherals.RESETS)
         .enable(
@@ -622,26 +673,87 @@ fn main() -> ! {
         .unwrap();
 
     let timer = hal::Timer::new(peripherals.TIMER, &mut peripherals.RESETS, &clocks);
-    #[cfg(feature = "rtc-clock")]
+    #[cfg(all(feature = "rtc-clock", feature = "pimoroni"))]
     let clock = {
-        // DS3231-compatible modules commonly expose SDA on GP14 and SCL on GP15.
-        let i2c = I2C::i2c1(
-            peripherals.I2C1,
-            pins.gpio14
+        // The Pimoroni Pico Explorer Base's labeled I2C terminal uses GP20/GP21.
+        let i2c = I2C::i2c0(
+            peripherals.I2C0,
+            pins.gpio20
                 .into_function()
                 .into_pull_type::<hal::gpio::PullUp>(),
-            pins.gpio15
+            pins.gpio21
                 .into_function()
                 .into_pull_type::<hal::gpio::PullUp>(),
             100.kHz(),
             &mut peripherals.RESETS,
             clocks.peripheral_clock.freq(),
         );
-        clock::Ds3231Clock::new(i2c)
+        let clock = clock::Ds3231Clock::new(i2c);
+        let rtc_startup = clock.ensure_valid();
+        (clock, rtc_startup)
+    };
+    #[cfg(all(feature = "rtc-clock", not(feature = "pimoroni")))]
+    let clock = {
+        // Use the common Pico I2C0 pair GP4 (SDA) and GP5 (SCL).
+        let i2c = I2C::i2c0(
+            peripherals.I2C0,
+            pins.gpio4
+                .into_function()
+                .into_pull_type::<hal::gpio::PullUp>(),
+            pins.gpio5
+                .into_function()
+                .into_pull_type::<hal::gpio::PullUp>(),
+            100.kHz(),
+            &mut peripherals.RESETS,
+            clocks.peripheral_clock.freq(),
+        );
+        let clock = clock::Ds3231Clock::new(i2c);
+        let rtc_startup = clock.ensure_valid();
+        (clock, rtc_startup)
     };
     #[cfg(not(feature = "rtc-clock"))]
     let clock = ();
-    let (uart_reader, uart_writer) = uart.split();
+    let (uart_reader, mut uart_writer) = uart.split();
+    #[cfg(feature = "rtc-clock")]
+    let (clock, rtc_startup) = clock;
+    #[cfg(feature = "rtc-clock")]
+    {
+        use core::fmt::Write as _;
+        #[cfg(feature = "pimoroni")]
+        let _ = writeln!(&mut uart_writer, "RTC bus: I2C0 GP20 SDA, GP21 SCL");
+        #[cfg(not(feature = "pimoroni"))]
+        let _ = writeln!(&mut uart_writer, "RTC bus: I2C0 GP4 SDA, GP5 SCL");
+        match rtc_startup {
+            clock::RtcStartupStatus::AlreadyValid => {
+                let _ = writeln!(&mut uart_writer, "RTC: time is valid");
+            }
+            clock::RtcStartupStatus::Initialized => {
+                let _ = writeln!(
+                    &mut uart_writer,
+                    "RTC: initialized to 2000-01-01 17:00:00 UTC"
+                );
+            }
+            clock::RtcStartupStatus::Failed(stage, Some(kind)) => {
+                let _ = writeln!(
+                    &mut uart_writer,
+                    "RTC: initialization failed while {stage}: {kind:?}"
+                );
+                let (addresses, count) = clock.scan_i2c_addresses();
+                if count == 0 {
+                    let _ = writeln!(&mut uart_writer, "I2C scan: no devices found");
+                } else {
+                    let _ = write!(&mut uart_writer, "I2C scan:");
+                    for address in &addresses[..count] {
+                        let _ = write!(&mut uart_writer, " 0x{address:02x}");
+                    }
+                    let _ = writeln!(&mut uart_writer);
+                }
+            }
+            clock::RtcStartupStatus::Failed(stage, None) => {
+                let _ = writeln!(&mut uart_writer, "RTC: initialization failed while {stage}");
+            }
+        }
+    }
     let print_service = WritePrintServiceBuilder::default()
         .writer(uart_writer)
         .build()
