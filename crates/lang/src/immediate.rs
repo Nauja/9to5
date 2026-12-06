@@ -18,7 +18,7 @@ pub enum ImmediateValue {
 }
 
 // ImmediateValue is used while lowering and executing typed operands. Compact
-// arena instructions store its type in the opcode and the value in U14 words.
+// program instructions store its type in the opcode and the value in U14 words.
 
 impl ImmediateValue {
     /// Numeric value bits, sign-extended where the source type is signed.

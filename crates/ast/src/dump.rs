@@ -15,7 +15,7 @@ use nineto5_core::{F14, MONTHS_SHORT_TITLE};
 use crate::{
     AddressExpr, BranchCondition, CombineMode, DayRef, HeaderRecordField, HeaderValue, Instruction,
     LabelExpr, MergeSource, RecordPathStep, Relation, RelativeOffset, ShiftOperand, SourceSchedule,
-    SourceScheduleEntry, SourceScheduleHeader, ValueExpr,
+    SourceScheduleEntry, SourceScheduleHeader, UnshelveAsOperand, ValueExpr,
 };
 
 /// An AST construct that cannot be represented as valid 9to5 source.
@@ -179,7 +179,6 @@ fn dump_body(
         for field in &record.fields {
             writeln!(output, "  {} {}", field.kind, field.name).unwrap();
         }
-        output.push('\n');
     }
 
     for (entry_index, entry) in entries.iter().enumerate() {
@@ -359,10 +358,6 @@ pub fn dump_instruction(instruction: &Instruction) -> Result<String, DumpError> 
                 write!(output, " {}", dump_address(at)?).unwrap();
             }
         }
-        Instruction::AllotValue { value } => {
-            write!(output, "allot {}", dump_value(value)?).unwrap()
-        }
-        Instruction::AllotAddress { at } => write!(output, "allot {}", dump_address(at)?).unwrap(),
         Instruction::Inc { at } => write!(output, "inc {}", dump_address(at)?).unwrap(),
         Instruction::Dec { at } => write!(output, "dec {}", dump_address(at)?).unwrap(),
         Instruction::CompareValue { value } => {
@@ -427,6 +422,15 @@ pub fn dump_instruction(instruction: &Instruction) -> Result<String, DumpError> 
         }
         Instruction::UnshelveData => output.push_str("unshelve"),
         Instruction::UnshelveAt { at } => write!(output, "unshelve {}", dump_address(at)?).unwrap(),
+        Instruction::UnshelveAs { operand } => {
+            output.push_str("unshelve as ");
+            match operand {
+                UnshelveAsOperand::StackTag => {}
+                UnshelveAsOperand::Type(kind) => output.push_str(kind),
+                UnshelveAsOperand::Value(value) => output.push_str(&dump_value(value)?),
+                UnshelveAsOperand::Address(address) => output.push_str(&dump_address(address)?),
+            }
+        }
         Instruction::UnshelveDiscard => output.push_str("unshelve discard"),
     }
     Ok(output)
@@ -510,8 +514,8 @@ fn dump_value(value: &ValueExpr) -> Result<String, DumpError> {
         ValueExpr::Float(value) => float_literal(decode_f14(*value)?)?,
         ValueExpr::Syscall(name) => name.clone(),
         ValueExpr::TypeOf(kind) => format!("typeof({kind})"),
-        ValueExpr::SpanOf(kind) => format!("spanof({kind})"),
-        ValueExpr::LengthOf(kind) => format!("lengthof({kind})"),
+        ValueExpr::SpanOf(kind) => format!("span({kind})"),
+        ValueExpr::LengthOf(kind) => format!("length({kind})"),
         ValueExpr::AddrValue { addr } => dump_address(addr)?,
         ValueExpr::LabelReference { addr } => format!("&{}", dump_address(addr)?),
         ValueExpr::AddressLength { addr } => format!("#{}", dump_address(addr)?),
@@ -566,24 +570,30 @@ fn dump_address(address: &AddressExpr) -> Result<String, DumpError> {
             text
         }
         AddressExpr::RecordPath { base, steps } => {
-            let dereference_base = matches!(steps.last(), Some(RecordPathStep::Dereference));
-            let path_steps = if dereference_base {
-                &steps[..steps.len() - 1]
-            } else {
-                steps.as_slice()
-            };
-            let mut text = if dereference_base {
-                format!("*{}", dump_label(base))
-            } else {
-                dump_label(base)
-            };
-            for step in path_steps {
+            let mut text = dump_label(base);
+            for (index, step) in steps.iter().enumerate() {
                 match step {
-                    RecordPathStep::Field(field) => write!(text, ".{field}").unwrap(),
+                    RecordPathStep::Field(field) => {
+                        if text.ends_with("->") {
+                            write!(text, "{field}").unwrap();
+                        } else {
+                            write!(text, ".{field}").unwrap();
+                        }
+                    }
                     RecordPathStep::Index(offset) => {
                         write!(text, "[{}]", dump_offset(offset)?).unwrap();
                     }
-                    RecordPathStep::Dereference => text.push_str("->"),
+                    RecordPathStep::Dereference => match steps.get(index + 1) {
+                        Some(RecordPathStep::Field(_)) => text.push_str("->"),
+                        Some(RecordPathStep::Index(_)) => text = format!("(*{text})"),
+                        _ => text = format!("*{text}"),
+                    },
+                    RecordPathStep::AsType(kind) => {
+                        write!(text, " as {kind}").unwrap();
+                        if index + 1 < steps.len() {
+                            text = format!("({text})");
+                        }
+                    }
                 }
             }
             text

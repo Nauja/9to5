@@ -22,10 +22,11 @@ NINETO5_PICO_EMBEDDED_CALENDAR=public/examples/blink.9t5 \
   -p nineto5-pico --features embedded-calendar --bin 9to5-pico
 ```
 
-The schedule's `calendar` header selects the runtime memory size. Use `2k`,
-`4k`, `8k`, or `16k` according to the program's needs. The build copies the
-compiled calendar into flash; at startup, the firmware copies it into SRAM and
-runs the mutable SRAM copy.
+The schedule's `memory` header selects the runtime memory profile. Each
+profile name gives total ROM-plus-RAM capacity. Base profiles allocate 80% to
+ROM and 20% to RAM; `ram` profiles split capacity evenly. The build copies the compiled package into flash;
+at startup, the firmware copies its ROM image and RAM into SRAM and runs the
+mutable SRAM copy.
 
 ## Flash and debug from VS Code
 
@@ -55,3 +56,30 @@ UART0 uses GP0 for TX and GP1 for RX. Connect a 3.3 V USB-to-serial adapter
 with a shared ground (Pico GP0 to adapter RX; Pico GP1 to adapter TX), then
 open the serial port at 115200 baud. This is UART output, not USB serial from
 the Pico's USB connector.
+
+## Four-digit UTC clock example
+
+[`pico-seven-segment-clock.9t5`](/examples/pico-seven-segment-clock.9t5)
+drives a bare, multiplexed, common-cathode four-digit display. It uses GP2–GP8
+for segments A–G, each with a current-limiting resistor. GP9–GP12 drive the
+four digit commons, left to right, through active-high NPN or logic-level NMOS
+low-side switches. Use suitable base or gate resistors and pull-downs, share
+ground, and choose the LED supply and resistors so the Pico pins, drivers, and
+display remain within their current and voltage ratings. Leave the decimal
+points and colon disconnected. This wiring does not apply to TM1637 or MAX7219
+modules, which have their own controllers.
+
+The optional `rtc-clock` feature reads time from a DS3231-compatible RTC module
+over I2C1 (GP14 SDA, GP15 SCL, address `0x68`). Connect the module's 3.3 V,
+ground, SDA, and SCL pins to the Pico. The RTC must be set to UTC; its battery
+keeps time across Pico resets. The `time` syscall reports a runtime error if
+the RTC cannot be read or its oscillator-stop flag indicates invalid time.
+Without this feature, the `time` syscall reports a runtime error on Pico.
+
+From the repository root, build the example with:
+
+```sh
+NINETO5_PICO_EMBEDDED_CALENDAR="$(pwd)/public/examples/pico-seven-segment-clock.9t5" \
+  cargo build --release --target thumbv6m-none-eabi \
+  -p nineto5-pico --features embedded-calendar,rtc-clock --bin 9to5-pico
+```

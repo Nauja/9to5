@@ -20,6 +20,19 @@ Keep this model in mind when changing syntax, compilation, or runtime behavior.
 - Follow the existing distinction between source schedules (`.9t5`) and
   compiled calendars (`.9t5c`). Do not treat host-specific package behavior as
   part of the language format without checking the docs and implementation.
+- When writing programs or examples, avoid explicit instruction slot times;
+  let the schedule assign slots implicitly unless explicit times are required
+  for the task, such as demonstrating or testing that syntax.
+- Use an absolute date only for the first day containing instructions; use
+  undated day labels for subsequent instruction blocks unless the task
+  specifically requires explicit dates.
+- Prefer records to group related program data when doing so makes the code
+  clearer, such as grouping a clock's hour, minute, and digit state together.
+  Record field names use lowercase letters, digits, and underscores; use names
+  such as `digit_pin` rather than `digitPin`. Keep consecutive record
+  declarations together without blank lines or comments between them.
+- Omit explicit day and record initializer values when they are the defaults
+  for their day types or record fields; rely on the default initialization.
 
 ## Trace changes end to end
 
@@ -40,6 +53,8 @@ use the current grammar rather than adding compatibility syntax by default.
 Use the repository's current docs and ADRs as design context. Useful starting
 points include:
 
+- `public/9to5_instruction_set.html` — read the relevant entries when working
+  with instructions or syscalls; it describes their syntax and behavior.
 - `docs/guide/calendar-model.md`
 - `docs/guide/source-format.md`
 - `docs/guide/instructions.md`
@@ -49,6 +64,12 @@ points include:
 
 Check the source code when documentation and implementation disagree, then
 update the relevant documentation as part of a behavior change.
+
+When adding or changing an instruction or syscall, update the instruction manual
+source in `scripts/opcodes.mjs`, including its syntax, behavior, and stack
+diagrams as applicable. Regenerate `public/9to5_instruction_set.html` and its
+icons by running `npm run instruction-set:html`, and include the generated
+changes.
 
 ## Build and resource guidance
 

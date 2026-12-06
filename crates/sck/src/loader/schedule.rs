@@ -65,19 +65,22 @@ impl HomeScheduleLoader {
         }
         env::var_os("NINETO5_HOME").map(PathBuf::from)
     }
+
+    /// Path to a dependency in the configured schedule home, if it exists.
+    pub fn dependency_path(&self, name: &str) -> Result<Option<PathBuf>, PackerError> {
+        let name = normalize_schedule_lookup_name(name)?;
+        Ok(self
+            .resolve_home()
+            .map(|home| home.join("schedules").join(format!("{name}.9t5")))
+            .filter(|path| path.is_file()))
+    }
 }
 
 impl ScheduleLoader for HomeScheduleLoader {
     fn load_schedule_source(&mut self, name: &str) -> Result<Option<String>, PackerError> {
-        let name = normalize_schedule_lookup_name(name)?;
-        let txt = format!("{name}.9t5");
-        let Some(home) = self.resolve_home() else {
+        let Some(path) = self.dependency_path(name)? else {
             return Ok(None);
         };
-        let path = home.join("schedules").join(Path::new(&txt));
-        if !path.is_file() {
-            return Ok(None);
-        }
         let source = fs::read_to_string(&path).map_err(|source| PackerError::Io {
             context: format!("reading {}", path.display()),
             source,

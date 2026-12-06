@@ -136,6 +136,14 @@ fn address_pointer_path() {
 }
 
 #[test]
+fn address_supports_nested_record_path_type_overrides() {
+    let address = parse_address(b"(Data.x as View).y as u14".as_slice()).unwrap();
+    assert!(matches!(address, AddressExpr::RecordPath { steps, .. }
+        if matches!(&steps[..], [RecordPathStep::Field(a), RecordPathStep::AsType(b), RecordPathStep::Field(c), RecordPathStep::AsType(d)] if a == "x" && b == "View" && c == "y" && d == "u14")));
+    assert!(parse_address(b"Data.x as invalid".as_slice()).is_none());
+}
+
+#[test]
 fn address_rejects_garbage() {
     assert_eq!(parse_address(b"someday".as_slice()), None);
     assert_eq!(parse_address(b"2026-02-31".as_slice()), None);
@@ -261,19 +269,20 @@ fn instr_value_label_reference() {
 }
 
 #[test]
-fn settle_and_allot_are_instructions() {
+fn settle_is_an_instruction_and_div_is_a_syscall() {
     assert_eq!(ins("settle"), Instruction::Settle { at: None });
     assert!(matches!(
         ins("settle Value"),
         Instruction::Settle { at: Some(_) }
     ));
-    assert!(matches!(ins("allot 65"), Instruction::AllotValue { .. }));
     assert!(matches!(
-        ins("allot Value"),
-        Instruction::AllotAddress { .. }
+        ins("div"),
+        Instruction::Dispatch {
+            syscall: Some(name),
+            at: None
+        } if name == "div"
     ));
     assert!(fail("settle 65"));
-    assert!(fail("allot"));
 }
 
 #[test]
@@ -535,6 +544,34 @@ fn instr_unshelve_data_cursor_and_discard() {
         ins("unshelve Monday"),
         Instruction::UnshelveAt { .. }
     ));
+}
+
+#[test]
+fn instr_unshelve_as_type_value_and_address() {
+    assert_eq!(
+        ins("unshelve as u14"),
+        Instruction::UnshelveAs {
+            operand: UnshelveAsOperand::Type("u14".into())
+        }
+    );
+    assert_eq!(
+        ins("unshelve as typeof(Point)"),
+        Instruction::UnshelveAs {
+            operand: UnshelveAsOperand::Value(ValueExpr::TypeOf("Point".into()))
+        }
+    );
+    assert!(matches!(
+        ins("unshelve as Settings.kind"),
+        Instruction::UnshelveAs {
+            operand: UnshelveAsOperand::Address(_)
+        }
+    ));
+    assert_eq!(
+        ins("unshelve as"),
+        Instruction::UnshelveAs {
+            operand: UnshelveAsOperand::StackTag
+        }
+    );
 }
 
 #[test]

@@ -1,8 +1,8 @@
 //! Host GPIO access for the `gpioget` and `gpioset` builtins.
 
-#[cfg(feature = "gpio")]
+#[cfg(feature = "embedded")]
 use core::cell::RefCell;
-#[cfg(feature = "gpio")]
+#[cfg(feature = "embedded")]
 use embedded_hal::digital::{InputPin, OutputPin};
 use nineto5_core::U7;
 
@@ -27,12 +27,12 @@ impl GpioService for NullGpioService {
 ///
 /// The array is interior-mutable because [`GpioService`] uses shared references
 /// during syscall dispatch. Pins outside the array read low and ignore writes.
-#[cfg(feature = "gpio")]
+#[cfg(feature = "embedded")]
 pub struct HalGpioService<P, const N: usize> {
     pins: RefCell<[P; N]>,
 }
 
-#[cfg(feature = "gpio")]
+#[cfg(feature = "embedded")]
 impl<P, const N: usize> HalGpioService<P, N> {
     pub const fn new(pins: [P; N]) -> Self {
         Self {
@@ -41,7 +41,7 @@ impl<P, const N: usize> HalGpioService<P, N> {
     }
 }
 
-#[cfg(feature = "gpio")]
+#[cfg(feature = "embedded")]
 impl<P: InputPin + OutputPin, const N: usize> GpioService for HalGpioService<P, N> {
     fn get(&self, pin: U7) -> bool {
         self.pins

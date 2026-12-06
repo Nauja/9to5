@@ -115,7 +115,9 @@ function dayBytesFromCalendar(calendar: CalendarPackage): [number, number][] {
   for (const [compiledDayKey, byte] of Object.entries(calendar.source_map.event_bytes ?? {})) {
     const compiledDay = Number(compiledDayKey);
     if (compiledDay < schedule.start || compiledDay >= schedule.start + schedule.span) continue;
-    const sourceDay = calendar.source_map.compiled_to_source_day[compiledDayKey] ?? compiledDay;
+    const sourceDay = calendar.source_map.days[compiledDayKey]?.slots
+      .find((slot) => slot.instruction !== 0)?.source.source_day ??
+      calendar.source_map.compiled_to_source_day[compiledDayKey] ?? compiledDay;
     if (byte !== 0) out.push([hostToUnixDay(sourceDay), byte]);
   }
   return out;

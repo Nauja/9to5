@@ -4,9 +4,9 @@ use std::path::{Path, PathBuf};
 use nineto5_ast::{parse_schedule, SourceScheduleHeader};
 
 use crate::loader::error::PackerError;
-use crate::loader::{normalize_schedule_lookup_name, schedule_name_from_slug};
 use crate::loader::schedule::{default_schedule_loader, HomeScheduleLoader, ScheduleLoader};
 use crate::loader::Packer;
+use crate::loader::{normalize_schedule_lookup_name, schedule_name_from_slug};
 
 #[derive(Debug, Clone)]
 enum EntrySchedule {
@@ -107,6 +107,13 @@ impl SourcePacker {
         }
     }
 
+    /// Path to a dependency beside the entry schedule, if it exists.
+    pub fn local_dependency_path(&self, name: &str) -> Result<Option<PathBuf>, PackerError> {
+        let name = normalize_schedule_lookup_name(name)?;
+        let path = self.root.join(format!("{name}.9t5"));
+        Ok(path.is_file().then_some(path))
+    }
+
     /// Resolve `{name}.9t5` under `{root}/`, then the schedule fallback.
     ///
     /// `name` may include `/` segments (e.g. `lib/math`) for nested schedule
@@ -114,8 +121,7 @@ impl SourcePacker {
     pub fn load_schedule_source(&mut self, name: &str) -> Result<String, PackerError> {
         let name = normalize_schedule_lookup_name(name)?;
         let txt = format!("{name}.9t5");
-        let path = self.root.join(Path::new(&txt));
-        if path.is_file() {
+        if let Some(path) = self.local_dependency_path(name)? {
             return fs::read_to_string(&path).map_err(|source| PackerError::Io {
                 context: format!("reading {}", path.display()),
                 source,

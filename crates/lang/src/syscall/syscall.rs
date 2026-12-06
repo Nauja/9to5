@@ -1,10 +1,13 @@
 //! Host syscall dispatch and language builtin syscall defaults.
 
 use super::gpio::{GpioService, NullGpioService};
-use super::io::{DefaultIoService, IoReadError, IoService};
+use super::print::{DefaultPrintService, PrintService};
+use super::read::{DefaultReadService, IoReadError, ReadService};
+use super::time::{DefaultTimeService, TimeService};
 use crate::calendar::CalendarValueType;
-use crate::machine::{MachineError, SyscallContext, SyscallFlow};
-use nineto5_core::{mask_for_width, unpack_u32_7, ArenaIndex, U14, U7};
+use crate::machine::{Machine, MachineError, SyscallFlow, RETURN_STACK_CAPACITY};
+use crate::Memory;
+use nineto5_core::{mask_for_width, unpack_u32_7, U14, U7};
 use num_enum::{IntoPrimitive, TryFromPrimitive};
 
 /// System-call IDs shared by the compiler, language runtime, and host handlers.
@@ -17,10 +20,10 @@ pub enum Syscall {
     Brief,
     Peek,
     Flush,
-    TypeOf,
-    IsInstanceOf,
-    SpanOf,
-    LengthOf,
+    Type,
+    IsInstance,
+    Span,
+    Length,
     Println,
     FFrom,
     FToU,
@@ -52,6 +55,10 @@ pub enum Syscall {
     GpioGet,
     GpioSet,
     Sleep,
+    Time,
+    Millis,
+    DataType,
+    Div,
 }
 
 impl Syscall {
@@ -60,141 +67,141 @@ impl Syscall {
     }
 }
 
-/// Host implementation for syscall IDs not recognized by the language.
-/// Methods take shared references; hosts with mutable state use interior mutability.
-pub trait UnknownSyscallHandler {
-    fn dispatch_unknown(
-        &self,
-        id: U14,
-        context: &mut dyn SyscallContext,
-    ) -> Result<Option<SyscallFlow>, MachineError>;
-    fn reset(&self) {}
-    /// Wait for the requested number of milliseconds. Embedded hosts can
-    /// override this with their platform timer; std builds sleep by default.
-    fn sleep_ms(&self, millis: U14) {
-        #[cfg(feature = "std")]
-        std::thread::sleep(std::time::Duration::from_millis(u64::from(millis)));
-        #[cfg(not(feature = "std"))]
-        let _ = millis;
-    }
-    fn return_at_task_root(&self, _context: &mut dyn SyscallContext) -> Result<bool, MachineError> {
-        Ok(false)
-    }
-}
-
-/// Language builtin dispatcher with host fallback for unknown syscall IDs.
+/// Language builtin dispatcher. Returns `None` for IDs not defined here so a
+/// host dispatcher can try its own syscalls and then fall back to this handler.
+#[derive(derive_builder::Builder)]
+#[builder(pattern = "owned", no_std)]
 pub struct SyscallHandler<
-    U: UnknownSyscallHandler,
-    I: IoService = DefaultIoService,
+    P: PrintService = DefaultPrintService,
+    R: ReadService = DefaultReadService,
     G: GpioService = NullGpioService,
+    T: TimeService = DefaultTimeService,
 > {
-    pub(crate) unknown: U,
-    io_service: I,
+    print_service: P,
+    read_service: R,
     gpio_service: G,
+    time_service: T,
 }
 
-impl<U: UnknownSyscallHandler, I: IoService, G: GpioService> SyscallHandler<U, I, G> {
-    pub fn new(unknown: U, io_service: I, gpio_service: G) -> Self {
-        Self {
-            unknown,
-            io_service,
-            gpio_service,
-        }
+impl<P: PrintService, R: ReadService, G: GpioService, T: TimeService> SyscallHandler<P, R, G, T> {
+    pub fn print_service(&self) -> &P {
+        &self.print_service
     }
 
-    pub fn reset(&self) {
-        self.unknown.reset();
-    }
-
-    pub(crate) fn report_machine_error(&self, trace: &[crate::ArenaIndex], error: MachineError) {
-        self.io_service.report_machine_error(trace, error);
-        self.io_service.flush();
-    }
-
-    pub fn return_at_task_root(
-        &self,
-        context: &mut dyn SyscallContext,
-    ) -> Result<bool, MachineError> {
-        self.unknown.return_at_task_root(context)
-    }
-
-    pub fn dispatch(
+    pub fn dispatch<M: Memory>(
         &self,
         id: U14,
-        context: &mut dyn SyscallContext,
+        machine: &mut Machine<M>,
     ) -> Result<Option<SyscallFlow>, MachineError> {
         match Syscall::try_from(id) {
             Ok(Syscall::Noop) => Ok(Some(SyscallFlow::Advance)),
             Ok(Syscall::Break) => {
-                context.set_status(crate::machine::MachineStatus::Paused);
+                machine.set_status(crate::machine::MachineStatus::Paused);
                 Ok(Some(SyscallFlow::Advance))
             }
             Ok(syscall @ (Syscall::Print | Syscall::Println)) => {
-                print_stack_value(self, context, syscall == Syscall::Println)
+                print_stack_value(self, machine, syscall == Syscall::Println)
             }
             Ok(Syscall::Trace) => {
-                let trace = context.stack_trace();
-                self.io_service.print_trace(&trace);
-                self.io_service.flush();
+                let mut trace = [0; RETURN_STACK_CAPACITY + 1];
+                let mut len = 0;
+                let stack_len = machine.return_stack_len.min(RETURN_STACK_CAPACITY);
+                for frame in machine.return_stack[..stack_len].iter().rev() {
+                    trace[len] = frame.call_site;
+                    len += 1;
+                }
+                trace[len] = machine.instruction_pointer;
+                len += 1;
+                self.print_service.print_trace(&trace[..len]);
+                self.print_service.flush();
                 Ok(Some(SyscallFlow::Advance))
             }
-            Ok(Syscall::Brief) => match { self.io_service.read() } {
+            Ok(Syscall::Brief) => match { self.read_service.read() } {
                 Ok(character) if character as u32 <= U7::MAX as u32 => {
-                    context.push_scalar_value(character as u32, CalendarValueType::Char)?;
+                    machine.push_scalar_value(character as u32, CalendarValueType::Char)?;
                     Ok(Some(SyscallFlow::Advance))
                 }
                 Ok(_) => Err(MachineError::Runtime),
                 Err(IoReadError::NoInput) => Ok(Some(SyscallFlow::WaitForInput)),
                 Err(IoReadError::Eof) => Err(MachineError::Runtime),
             },
-            Ok(Syscall::Peek) => match { self.io_service.read() } {
+            Ok(Syscall::Peek) => match { self.read_service.read() } {
                 Ok(character) if character as u32 <= U7::MAX as u32 => {
-                    self.io_service.unread(character);
-                    context.push_scalar_value(character as u32, CalendarValueType::Char)?;
+                    self.read_service.unread(character);
+                    machine.push_scalar_value(character as u32, CalendarValueType::Char)?;
                     Ok(Some(SyscallFlow::Advance))
                 }
                 Ok(character) => {
-                    self.io_service.unread(character);
+                    self.read_service.unread(character);
                     Err(MachineError::Runtime)
                 }
                 Err(IoReadError::NoInput) => Ok(Some(SyscallFlow::WaitForInput)),
                 Err(IoReadError::Eof) => Err(MachineError::Runtime),
             },
             Ok(Syscall::Flush) => {
-                self.io_service.flush();
+                self.print_service.flush();
                 Ok(Some(SyscallFlow::Advance))
             }
             Ok(Syscall::Sleep) => {
-                let millis = context.pop_integer_width(14)? as U14;
-                self.unknown.sleep_ms(millis);
+                let millis = machine.pop_integer_width(14)? as U14;
+                self.time_service.sleep_ms(millis);
                 Ok(Some(SyscallFlow::Advance))
             }
-            Ok(Syscall::TypeOf) => {
-                let (type_index, _) = context.stack_value()?;
-                context.push_scalar_value(u32::from(type_index), CalendarValueType::Type)?;
+            Ok(Syscall::Time) => {
+                let seconds = self
+                    .time_service
+                    .utc_seconds_since_midnight()
+                    .ok_or(MachineError::Runtime)?
+                    % 86_400;
+                for value in [seconds / 3600, (seconds / 60) % 60, seconds % 60] {
+                    machine
+                        .push_scalar_value((value / 10) * 16 + value % 10, CalendarValueType::U7)?;
+                }
                 Ok(Some(SyscallFlow::Advance))
             }
-            Ok(Syscall::SpanOf) | Ok(Syscall::LengthOf) => {
+            Ok(Syscall::Millis) => {
+                let millis = self
+                    .time_service
+                    .monotonic_millis()
+                    .ok_or(MachineError::Runtime)?;
+                machine
+                    .push_scalar_value(((millis >> 14) & 0x3fff) as u32, CalendarValueType::U14)?;
+                machine.push_scalar_value((millis & 0x3fff) as u32, CalendarValueType::U14)?;
+                Ok(Some(SyscallFlow::Advance))
+            }
+            Ok(Syscall::Type) => {
+                let type_index = machine.stack_value_type_index()?;
+                machine.push_scalar_value(u32::from(type_index), CalendarValueType::Type)?;
+                Ok(Some(SyscallFlow::Advance))
+            }
+            Ok(Syscall::DataType) => {
+                machine.push_scalar_value(
+                    u32::from(machine.data_pointer_type_index()),
+                    CalendarValueType::Type,
+                )?;
+                Ok(Some(SyscallFlow::Advance))
+            }
+            Ok(Syscall::Span) | Ok(Syscall::Length) => {
                 let syscall = Syscall::try_from(id).expect("matched syscall id");
-                let type_index = stack_type_argument(context, syscall)?;
-                let value = if syscall == Syscall::SpanOf {
-                    u32::from(context.type_span(type_index)?)
+                let type_index = stack_type_argument(machine, syscall)?;
+                let value = if syscall == Syscall::Span {
+                    u32::from(machine.syscall_type_span(type_index)?)
                 } else {
-                    let kind = context
+                    let kind = machine
                         .get_type(type_index)
                         .map_err(|_| MachineError::Runtime)?;
                     if let Some(element) = kind.array_element() {
-                        let total = context.type_span(type_index)?;
-                        let stride = context.type_span(ArenaIndex::from(element))?.max(1);
+                        let total = machine.syscall_type_span(type_index)?;
+                        let stride = machine.syscall_type_span(U14::from(element))?.max(1);
                         u32::from(total / stride)
                     } else {
                         1
                     }
                 };
-                context.push_scalar_value(value, CalendarValueType::U14)?;
+                machine.push_scalar_value(value, CalendarValueType::U14)?;
                 Ok(Some(SyscallFlow::Advance))
             }
-            Ok(Syscall::IsNumeric) => type_predicate(context, Syscall::IsNumeric, |_, kind| {
+            Ok(Syscall::IsNumeric) => type_predicate(machine, Syscall::IsNumeric, |_, kind| {
                 Ok(matches!(
                     kind,
                     CalendarValueType::I7
@@ -204,34 +211,34 @@ impl<U: UnknownSyscallHandler, I: IoService, G: GpioService> SyscallHandler<U, I
                         | CalendarValueType::F14
                 ))
             }),
-            Ok(Syscall::IsString) => type_predicate(context, Syscall::IsString, |context, kind| {
+            Ok(Syscall::IsString) => type_predicate(machine, Syscall::IsString, |machine, kind| {
                 Ok(kind
                     .array_element()
-                    .and_then(|element| context.get_type(ArenaIndex::from(element)).ok())
+                    .and_then(|element| machine.get_type(U14::from(element)).ok())
                     == Some(CalendarValueType::Char))
             }),
-            Ok(Syscall::IsBool) => type_predicate(context, Syscall::IsBool, |_, kind| {
+            Ok(Syscall::IsBool) => type_predicate(machine, Syscall::IsBool, |_, kind| {
                 Ok(kind == CalendarValueType::Bool)
             }),
-            Ok(Syscall::IsType) => type_predicate(context, Syscall::IsType, |_, kind| {
+            Ok(Syscall::IsType) => type_predicate(machine, Syscall::IsType, |_, kind| {
                 Ok(kind == CalendarValueType::Type)
             }),
-            Ok(Syscall::IsFloat) => type_predicate(context, Syscall::IsFloat, |_, kind| {
+            Ok(Syscall::IsFloat) => type_predicate(machine, Syscall::IsFloat, |_, kind| {
                 Ok(kind == CalendarValueType::F14)
             }),
-            Ok(Syscall::IsSigned) => type_predicate(context, Syscall::IsSigned, |_, kind| {
+            Ok(Syscall::IsSigned) => type_predicate(machine, Syscall::IsSigned, |_, kind| {
                 Ok(matches!(
                     kind,
                     CalendarValueType::I7 | CalendarValueType::I14
                 ))
             }),
-            Ok(Syscall::IsUnsigned) => type_predicate(context, Syscall::IsUnsigned, |_, kind| {
+            Ok(Syscall::IsUnsigned) => type_predicate(machine, Syscall::IsUnsigned, |_, kind| {
                 Ok(matches!(
                     kind,
                     CalendarValueType::U7 | CalendarValueType::U14
                 ))
             }),
-            Ok(Syscall::IsInt) => type_predicate(context, Syscall::IsInt, |_, kind| {
+            Ok(Syscall::IsInt) => type_predicate(machine, Syscall::IsInt, |_, kind| {
                 Ok(matches!(
                     kind,
                     CalendarValueType::I7
@@ -241,66 +248,68 @@ impl<U: UnknownSyscallHandler, I: IoService, G: GpioService> SyscallHandler<U, I
                 ))
             }),
             Ok(Syscall::IsPointer) => {
-                type_predicate(context, Syscall::IsPointer, |_, kind| Ok(kind.is_pointer()))
+                type_predicate(machine, Syscall::IsPointer, |_, kind| Ok(kind.is_pointer()))
             }
             Ok(Syscall::IsRecord) => {
-                type_predicate(context, Syscall::IsRecord, |_, kind| Ok(kind.is_record()))
+                type_predicate(machine, Syscall::IsRecord, |_, kind| Ok(kind.is_record()))
             }
             Ok(Syscall::IsArray) => {
-                type_predicate(context, Syscall::IsArray, |_, kind| Ok(kind.is_array()))
+                type_predicate(machine, Syscall::IsArray, |_, kind| Ok(kind.is_array()))
             }
-            Ok(Syscall::IsChar) => type_predicate(context, Syscall::IsChar, |_, kind| {
+            Ok(Syscall::IsChar) => type_predicate(machine, Syscall::IsChar, |_, kind| {
                 Ok(kind == CalendarValueType::Char)
             }),
-            Ok(Syscall::IsLabel) => type_predicate(context, Syscall::IsLabel, |_, kind| {
+            Ok(Syscall::IsLabel) => type_predicate(machine, Syscall::IsLabel, |_, kind| {
                 Ok(kind == CalendarValueType::Label)
             }),
-            Ok(Syscall::IsInstanceOf) => {
-                let (requested_type_index, _) = context.stack_value()?;
-                let (requested_kind, requested_index) = context.pop_scalar_calendar_type()?;
+            Ok(Syscall::IsInstance) => {
+                let requested_type_index = machine.stack_value_type_index()?;
+                let (requested_kind, requested_index) = machine.pop_scalar_calendar_type()?;
                 if requested_kind != CalendarValueType::Type {
                     return Err(type_mismatch(
-                        context,
-                        Syscall::IsInstanceOf,
+                        machine,
+                        Syscall::IsInstance,
                         requested_type_index,
                     ));
                 }
-                let (value_type_index, value_payload) = context.stack_value()?;
-                let value_kind = context
+                let value_type_index = machine.stack_value_type_index()?;
+                let value_kind = machine
                     .get_type(value_type_index)
                     .map_err(|_| MachineError::Runtime)?;
                 if value_kind != CalendarValueType::Type {
                     return Err(type_mismatch(
-                        context,
-                        Syscall::IsInstanceOf,
+                        machine,
+                        Syscall::IsInstance,
                         value_type_index,
                     ));
                 }
-                let actual_index = unpack_u32_7(&value_payload) as ArenaIndex;
-                context.push_scalar_value(
-                    u32::from(context.same_type(actual_index, requested_index as ArenaIndex)),
+                let mut value_payload = [0; 2];
+                let (_, value_payload_len) = machine.stack_value_into(&mut value_payload)?;
+                let actual_index = unpack_u32_7(&value_payload[..value_payload_len]) as U14;
+                machine.push_scalar_value(
+                    u32::from(machine.same_type(actual_index, requested_index as U14)),
                     CalendarValueType::Bool,
                 )?;
                 Ok(Some(SyscallFlow::Advance))
             }
             Ok(Syscall::FFrom) => {
-                let value = pop_number(context)?;
-                push_f14(context, value)?;
+                let value = pop_number(machine)?;
+                push_f14(machine, value)?;
                 Ok(Some(SyscallFlow::Advance))
             }
             Ok(Syscall::FToU) => {
-                let value = pop_f14(context)? as u32 & 0x3fff;
-                context.push_scalar_value(value, CalendarValueType::U14)?;
+                let value = pop_f14(machine)? as u32 & 0x3fff;
+                machine.push_scalar_value(value, CalendarValueType::U14)?;
                 Ok(Some(SyscallFlow::Advance))
             }
             Ok(Syscall::FToI) => {
-                let value = (pop_f14(context)? as i32 as u32) & 0x3fff;
-                context.push_scalar_value(value, CalendarValueType::I14)?;
+                let value = (pop_f14(machine)? as i32 as u32) & 0x3fff;
+                machine.push_scalar_value(value, CalendarValueType::I14)?;
                 Ok(Some(SyscallFlow::Advance))
             }
             Ok(Syscall::FCmp) => {
-                let b = pop_number(context)?;
-                let a = pop_number(context)?;
+                let b = pop_number(machine)?;
+                let a = pop_number(machine)?;
                 let comparison = if a.is_nan() || b.is_nan() {
                     0
                 } else if a < b {
@@ -310,113 +319,127 @@ impl<U: UnknownSyscallHandler, I: IoService, G: GpioService> SyscallHandler<U, I
                 } else {
                     0
                 };
-                context.push_scalar_value((comparison as u32) & 0x3fff, CalendarValueType::I14)?;
+                machine.push_scalar_value((comparison as u32) & 0x3fff, CalendarValueType::I14)?;
                 Ok(Some(SyscallFlow::Advance))
             }
             Ok(Syscall::FAdd) => {
-                let b = pop_number(context)?;
-                let a = pop_number(context)?;
-                push_f14(context, a + b)?;
+                let b = pop_number(machine)?;
+                let a = pop_number(machine)?;
+                push_f14(machine, a + b)?;
                 Ok(Some(SyscallFlow::Advance))
             }
             Ok(Syscall::FSub) => {
-                let b = pop_number(context)?;
-                let a = pop_number(context)?;
-                push_f14(context, a - b)?;
+                let b = pop_number(machine)?;
+                let a = pop_number(machine)?;
+                push_f14(machine, a - b)?;
                 Ok(Some(SyscallFlow::Advance))
             }
             Ok(Syscall::FMul) => {
-                let b = pop_number(context)?;
-                let a = pop_number(context)?;
-                push_f14(context, a * b)?;
+                let b = pop_number(machine)?;
+                let a = pop_number(machine)?;
+                push_f14(machine, a * b)?;
                 Ok(Some(SyscallFlow::Advance))
             }
             Ok(Syscall::FDiv) => {
-                let b = pop_number(context)?;
-                let a = pop_number(context)?;
-                push_f14(context, a / b)?;
+                let b = pop_number(machine)?;
+                let a = pop_number(machine)?;
+                push_f14(machine, a / b)?;
                 Ok(Some(SyscallFlow::Advance))
             }
             Ok(Syscall::FLerp) => {
-                let t = pop_f14(context)?;
-                let b = pop_f14(context)?;
-                let a = pop_f14(context)?;
-                push_f14(context, a + (b - a) * t)?;
+                let t = pop_f14(machine)?;
+                let b = pop_f14(machine)?;
+                let a = pop_f14(machine)?;
+                push_f14(machine, a + (b - a) * t)?;
                 Ok(Some(SyscallFlow::Advance))
             }
             Ok(Syscall::FSqrt) => {
-                let value = pop_number(context)?;
-                push_f14(context, sqrt(value))?;
+                let value = pop_number(machine)?;
+                push_f14(machine, sqrt(value))?;
                 Ok(Some(SyscallFlow::Advance))
             }
             Ok(Syscall::FFloor) => {
-                let value = pop_number(context)?;
-                push_f14(context, floor(value))?;
+                let value = pop_number(machine)?;
+                push_f14(machine, floor(value))?;
                 Ok(Some(SyscallFlow::Advance))
             }
             Ok(Syscall::FCeil) => {
-                let value = pop_number(context)?;
-                push_f14(context, ceil(value))?;
+                let value = pop_number(machine)?;
+                push_f14(machine, ceil(value))?;
                 Ok(Some(SyscallFlow::Advance))
             }
             Ok(Syscall::FMod) => {
-                let b = pop_number(context)?;
-                let a = pop_number(context)?;
-                push_f14(context, a % b)?;
+                let b = pop_number(machine)?;
+                let a = pop_number(machine)?;
+                push_f14(machine, a % b)?;
+                Ok(Some(SyscallFlow::Advance))
+            }
+            Ok(Syscall::Div) => {
+                let divisor = machine.pop_integer_width(14)?;
+                let dividend = machine.pop_integer_width(14)?;
+                let (quotient, remainder) = if divisor == 0 {
+                    (0, 0)
+                } else {
+                    (dividend / divisor, dividend % divisor)
+                };
+                machine.push_scalar_value(quotient, CalendarValueType::U14)?;
+                machine.push_scalar_value(remainder, CalendarValueType::U14)?;
                 Ok(Some(SyscallFlow::Advance))
             }
             Ok(Syscall::GpioGet) => {
-                let (kind, pin) = context.pop_scalar_calendar_type()?;
+                let (kind, pin) = machine.pop_scalar_calendar_type()?;
                 if kind != CalendarValueType::U7 {
                     return Err(MachineError::Runtime);
                 }
-                context.push_scalar_value(
+                machine.push_scalar_value(
                     u32::from(self.gpio_service.get(pin as U7)),
                     CalendarValueType::Bool,
                 )?;
                 Ok(Some(SyscallFlow::Advance))
             }
             Ok(Syscall::GpioSet) => {
-                let (value_kind, value) = context.pop_scalar_calendar_type()?;
+                let (value_kind, value) = machine.pop_scalar_calendar_type()?;
                 if value_kind != CalendarValueType::Bool {
                     return Err(MachineError::Runtime);
                 }
-                let (pin_kind, pin) = context.pop_scalar_calendar_type()?;
+                let (pin_kind, pin) = machine.pop_scalar_calendar_type()?;
                 if pin_kind != CalendarValueType::U7 {
                     return Err(MachineError::Runtime);
                 }
                 self.gpio_service.set(pin as U7, value != 0);
                 Ok(Some(SyscallFlow::Advance))
             }
-            _ => self.unknown.dispatch_unknown(id, context),
+            _ => Ok(None),
         }
     }
 }
 
-fn stack_type_argument(
-    context: &mut dyn SyscallContext,
+fn stack_type_argument<M: Memory>(
+    machine: &mut Machine<M>,
     syscall: Syscall,
-) -> Result<ArenaIndex, MachineError> {
-    let (value_type, payload) = context.stack_value()?;
-    let kind = context
+) -> Result<U14, MachineError> {
+    let value_type = machine.stack_value_type_index()?;
+    let kind = machine
         .get_type(value_type)
         .map_err(|_| MachineError::Runtime)?;
     if kind != CalendarValueType::Type {
-        return Err(type_mismatch(context, syscall, value_type));
+        return Err(type_mismatch(machine, syscall, value_type));
     }
-    Ok(unpack_u32_7(&payload) as ArenaIndex)
+    let mut payload = [0; 2];
+    let (_, payload_len) = machine.stack_value_into(&mut payload)?;
+    Ok(unpack_u32_7(&payload[..payload_len]) as U14)
 }
 
-fn type_mismatch(
-    context: &mut dyn SyscallContext,
+fn type_mismatch<M: Memory>(
+    machine: &mut Machine<M>,
     syscall: Syscall,
-    actual_type_index: ArenaIndex,
+    actual_type_index: U14,
 ) -> MachineError {
     let expected_type_index =
         CalendarValueType::index_of_type_with(CalendarValueType::Type, &mut |index| {
-            context.get_type(index).ok()
+            machine.get_type(index).ok()
         })
-        .unwrap_or(8);
+        .unwrap_or(nineto5_core::U7_MAX.into());
     MachineError::ExpectedTypeOnStack {
         syscall_id: syscall.id(),
         expected_type_index,
@@ -424,34 +447,34 @@ fn type_mismatch(
     }
 }
 
-fn print_stack_value<U: UnknownSyscallHandler, I: IoService, G: GpioService>(
-    handler: &SyscallHandler<U, I, G>,
-    context: &mut dyn SyscallContext,
+fn print_stack_value<M: Memory, P: PrintService, R: ReadService, G: GpioService, T: TimeService>(
+    handler: &SyscallHandler<P, R, G, T>,
+    machine: &mut Machine<M>,
     newline: bool,
 ) -> Result<Option<SyscallFlow>, MachineError> {
-    let (type_index, _) = context.stack_value()?;
-    handler.io_service.print_value(
-        context.stack_value_address(),
+    let type_index = machine.stack_value_type_index()?;
+    handler.print_service.print_value(
+        machine.stack_value_address(),
         type_index,
-        context.memory(),
+        machine.syscall_memory(),
         newline,
     )?;
-    context.pop_value()?;
-    handler.io_service.flush();
+    machine.discard_stack_record()?;
+    handler.print_service.flush();
     Ok(Some(SyscallFlow::Advance))
 }
 
-fn type_predicate(
-    context: &mut dyn SyscallContext,
+fn type_predicate<M: Memory>(
+    machine: &mut Machine<M>,
     syscall: Syscall,
-    predicate: impl FnOnce(&mut dyn SyscallContext, CalendarValueType) -> Result<bool, MachineError>,
+    predicate: impl FnOnce(&mut Machine<M>, CalendarValueType) -> Result<bool, MachineError>,
 ) -> Result<Option<SyscallFlow>, MachineError> {
-    let type_index = stack_type_argument(context, syscall)?;
-    let kind = context
+    let type_index = stack_type_argument(machine, syscall)?;
+    let kind = machine
         .get_type(type_index)
         .map_err(|_| MachineError::Runtime)?;
-    let result = predicate(context, kind)?;
-    context.push_scalar_value(u32::from(result), CalendarValueType::Bool)?;
+    let result = predicate(machine, kind)?;
+    machine.push_scalar_value(u32::from(result), CalendarValueType::Bool)?;
     Ok(Some(SyscallFlow::Advance))
 }
 
@@ -513,8 +536,8 @@ fn signed_value(value: u32, width: u8) -> i32 {
     ((value << shift) as i32) >> shift
 }
 
-fn pop_number(context: &mut dyn SyscallContext) -> Result<f64, MachineError> {
-    let (kind, value) = context.pop_scalar_calendar_type()?;
+fn pop_number<M: Memory>(machine: &mut Machine<M>) -> Result<f64, MachineError> {
+    let (kind, value) = machine.pop_scalar_calendar_type()?;
     let number = match kind {
         CalendarValueType::F14 => f14_to_f64(value),
         CalendarValueType::U7 | CalendarValueType::U14 => {
@@ -532,16 +555,16 @@ fn pop_number(context: &mut dyn SyscallContext) -> Result<f64, MachineError> {
     Ok(number)
 }
 
-fn pop_f14(context: &mut dyn SyscallContext) -> Result<f64, MachineError> {
-    let (kind, value) = context.pop_scalar_calendar_type()?;
+fn pop_f14<M: Memory>(machine: &mut Machine<M>) -> Result<f64, MachineError> {
+    let (kind, value) = machine.pop_scalar_calendar_type()?;
     if kind != CalendarValueType::F14 {
         return Err(MachineError::Runtime);
     }
     Ok(f14_to_f64(value))
 }
 
-fn push_f14(context: &mut dyn SyscallContext, value: f64) -> Result<(), MachineError> {
-    context.push_scalar_value(f64_to_f14(value), CalendarValueType::F14)
+fn push_f14<M: Memory>(machine: &mut Machine<M>, value: f64) -> Result<(), MachineError> {
+    machine.push_scalar_value(f64_to_f14(value), CalendarValueType::F14)
 }
 
 /// Square root using Newton iteration so the runtime remains `no_std`.

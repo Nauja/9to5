@@ -1,19 +1,36 @@
 /** A CalendarValueType descriptor encoded in one U14 word. */
 export type CalendarTypeWord = number;
-export type ArenaIndex = number;
-export type LabelTarget = { day: number; kind: ArenaIndex };
-export type RecordField = { name: string; kind: ArenaIndex; offset: number };
-export type RecordType = { name: string; fields: RecordField[]; span: number };
+export type U14 = number;
+export type LabelTarget = { day: number; kind: U14 };
+export type RecordField = { name: string; kind: U14; offset: number };
+export type RecordType = { name: string; schedule: string; fields: RecordField[]; span: number };
 
 /** Raw U14 word image stored by `nineto5_lang::Package`. */
 export type Calendar = number[];
 
-export type CalendarType = 'Calendar16k' | 'Calendar8k' | 'Calendar4k' | 'Calendar2k';
+export type CalendarType =
+  | 'Calendar128' | 'CalendarRam128' | 'Calendar256' | 'CalendarRam256'
+  | 'Calendar512' | 'CalendarRam512' | 'Calendar1k' | 'CalendarRam1k'
+  | 'Calendar2k' | 'CalendarRam2k' | 'Calendar4k' | 'CalendarRam4k'
+  | 'Calendar8k' | 'CalendarRam8k' | 'Calendar16k' | 'CalendarRam16k'
+  | 'Calendar32k' | 'CalendarRam32k' | 'Vec';
 
-export type SourceMapInstruction = { raw: string; line_no: number; source_day: number };
+export type SourceMapInstruction = {
+  raw: string;
+  line_no: number;
+  source_day: number;
+  column: number;
+  length: number;
+};
 export type SourceMapSlot = { instruction: number; source: SourceMapInstruction };
 export type SourceMapDay = { slots: SourceMapSlot[] };
-export type SourceMapLabel = { name: string; schedule: number; source_day: number; global: boolean };
+export type SourceMapLabel = {
+  name: string;
+  schedule: number;
+  source_day: number;
+  global: boolean;
+  is_data: boolean;
+};
 export type ScheduleHeaderValue =
   | 'Null'
   | { Bool: boolean }
@@ -38,7 +55,7 @@ export type Schedule = {
 };
 export type SourceMap = {
   opcode_end: number;
-  arena_size: number;
+  program_size: number;
   program_map_size: number;
   entry: number;
   schedules: Schedule[];
@@ -47,7 +64,8 @@ export type SourceMap = {
   event_bytes: Record<string, number>;
   labels: Record<string, SourceMapLabel>;
   compiled_to_source_day: Record<string, number>;
-  arena_to_compiled_day: Record<string, number>;
+  program_to_compiled_day: Record<string, number>;
+  program_map: Record<string, number>;
   days: Record<string, SourceMapDay>;
 };
 
@@ -55,11 +73,15 @@ export type SourceMap = {
 export type CalendarPackage = {
   version: string;
   calendar_type: CalendarType;
-  calendar: Calendar;
+  type_count: number;
+  label_count: number;
+  program_count: number;
+  rom: Calendar;
+  ram: number[];
   source_map: SourceMap;
 };
 
-export type VmStatus = 'running' | 'paused' | 'waiting-for-input' | 'halted' | 'error';
+export type VmStatus = 'running' | 'dispatch-required' | 'task-root-return-required' | 'paused' | 'waiting-for-input' | 'halted' | 'error';
 export type SnapshotLabelTarget = {
   index: number;
   name: string;

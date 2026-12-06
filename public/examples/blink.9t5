@@ -1,17 +1,19 @@
 name: Blink
 blurb: Blink the Raspberry Pi Pico LED with GPIO
-calendar: 2k
 ---
+record Data:
+  u7 led
+  bool state
+
 Mon 30 Nov 2026 Loop:
-  on State
+  on Data.state
   book flip
-  shelve Led
-  shelve State
+  shelve Data.led
+  shelve Data.state
   gpioset
   shelve 500
   sleep
   handoff Loop
 
 # GP5 of the Pico
-u7 Led = 5
-bool State = false
+Data Data = Data(led=5, state=false)

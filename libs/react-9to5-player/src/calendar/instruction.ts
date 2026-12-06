@@ -45,7 +45,6 @@ const OPS = [
   'recur',
   'surplus',
   'settle',
-  'allot',
   'inc',
   'dec',
   'compare',

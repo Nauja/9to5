@@ -4,7 +4,9 @@ Built-in syscall names can be written directly as instructions, such as
 `print`, `brief`, or `sleep`. `dispatch <name>` is the equivalent explicit
 form; `dispatch <address>` reads the syscall ID from a typed value. Syscalls
 exchange typed arguments and results through the data stack. Hosts can add
-their own IDs through `UnknownSyscallHandler`.
+their own IDs in a host dispatcher that tries them before falling back to the
+language `SyscallHandler`. Clock and delay behavior for `sleep`, `time`, and
+`millis` is provided separately through `TimeService`.
 
 This example combines `print`, `println`, and `flush` to write text through
 the host I/O service:
@@ -22,22 +24,29 @@ prints the current call stack through the host I/O service.
 
 ## Type inspection
 
-`typeof` inspects the top stack value without removing it and pushes its type
-index. `spanof` and `lengthof` inspect a `type` value without removing it, then
-push the type's storage span or array length (`1` for non-array types).
+`type` inspects the top stack value without removing it and pushes its type
+index. `datatype` pushes the type index of the value selected by the data
+pointer, without changing that value. `span` and `length` inspect a `type`
+value without removing it, then push the type's storage span or array length
+(`1` for non-array types).
 `isnumeric`, `isstring`, `isbool`, `istype`, `isfloat`, `issigned`,
 `isunsigned`, `isint`, `ispointer`, `isrecord`, `isarray`, `ischar`, and
 `islabel` inspect a `type` value and push a `bool`.
 
-`isinstanceof` expects a typed value of type `type` below the expected `type`
+`isinstance` expects a typed value of type `type` below the expected `type`
 argument. It removes the expected type, leaves the inspected type on the stack,
 and pushes whether their type descriptions match recursively.
 
-The value expressions `typeof(...)`, `spanof(...)`, and `lengthof(...)` are
+The value expressions `typeof(...)`, `span(...)`, and `length(...)` are
 resolved when the schedule is compiled. They accept a type expression or label;
 the resulting value is stored in the compiled program.
 
 ## Other built-ins
+
+- **Integer division:** `div` takes a dividend followed by a divisor (the
+  divisor is on top), converts both to `u14`, and shelves the quotient followed
+  by the remainder. The remainder is on top of the stack. A zero divisor
+  produces `0, 0`.
 
 - **Control and I/O:** `noop`, `break`, `print`, `println`, `brief`, `peek`,
   `flush`, and `trace`.
@@ -45,7 +54,20 @@ the resulting value is stored in the compiled program.
   `bool` state followed by a `u7` pin. A host without GPIO support reads low
   and ignores writes.
 - **Timing:** `sleep` pops a `u14` duration in milliseconds. The host may
-  provide its own sleep implementation.
+  provide its own sleep implementation. `time` takes no arguments and shelves
+  the current UTC hour, minute, and second in that order as three `u7` values;
+  the second is on top, so callers unshelve second, minute, then hour. Each value
+  is packed BCD, with the tens digit in the
+  high nibble (for example, 23 is `0x23`). A host without a wall clock reports
+  a runtime error. Hosts can provide a clock through
+  `TimeService::utc_seconds_since_midnight`.
+  `millis` shelves monotonic milliseconds as two `u14` values: high 14 bits
+  first, then low 14 bits on top. Callers unshelve low, then high. The origin
+  is unspecified and the 28-bit
+  count wraps every 268,435,456 ms (about 3.1 days); calculate elapsed time
+  modulo 2²⁸. Resolution and behavior during system sleep depend on the host.
+  A host without a monotonic clock reports a runtime error; embedded hosts can
+  implement `TimeService::monotonic_millis`.
 - **Floating point:** `ffrom`, `ftou`, `ftoi`, `fcmp`, `fadd`, `fsub`, `fmul`,
   `fdiv`, `flerp`, `fsqrt`, `ffloor`, `fceil`, and `fmod`. Numeric operations
   accept integer or `f14` operands unless stated otherwise; `ftou` and `ftoi`

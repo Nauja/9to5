@@ -280,7 +280,11 @@ fn compact_label_caption(day: i64, app: &App, width: usize) -> (String, bool) {
         return (String::new(), false);
     };
     let is_start = label.day == day;
-    let is_end = day == label.last_day;
+    let is_end = app
+        .view
+        .labels
+        .iter()
+        .any(|candidate| candidate.last_day == day);
     let text = if is_start && is_end {
         let name_budget = width.saturating_sub(2).max(1);
         let name: String = label.name.chars().take(name_budget).collect();

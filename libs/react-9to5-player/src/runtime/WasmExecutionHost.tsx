@@ -50,13 +50,14 @@ export function WasmExecutionHost({
       const key = String(compiledDay);
       const sourceDay = sourceMap.days[key]?.slots.find((slot) => slot.instruction !== 0)
         ?.source.source_day;
-      return sourceMap.compiled_to_source_day[key] ?? sourceDay ?? compiledDay;
+      return sourceDay ?? sourceMap.compiled_to_source_day[key] ?? compiledDay;
     };
     const addressToSourceDay = (address: number) => {
       const key = String(address);
-      const compiledDay = sourceMap.arena_to_compiled_day[key];
-      return sourceMap.compiled_to_source_day[key] ??
-        (compiledDay === undefined ? address : toSourceDay(compiledDay));
+      const compiledDay = sourceMap.program_to_compiled_day[key];
+      return compiledDay === undefined
+        ? sourceMap.compiled_to_source_day[key] ?? address
+        : toSourceDay(compiledDay);
     };
     const mappedSnapshot: MachineSnapshot = {
       ...snap,
@@ -74,14 +75,15 @@ export function WasmExecutionHost({
     }
     for (const day of Object.keys(dayBytes)) knownDayBytes.current.add(day);
     mappedSnapshot.dayBytes = dayBytes;
-    const romEnd = packageImage.calendar[1] ?? 0;
     const labelValueBytes: Record<string, number> = {};
     for (const target of snap.calendar) {
-      if (!target || target.day < romEnd) continue;
+      if (!target) continue;
       const sourceLabel = sourceMap.labels[String(target.index)];
-      if (!sourceLabel) continue;
+      // Source metadata distinguishes schedule labels from typed data labels,
+      // including data labels whose value is itself a label pointer.
+      if (!sourceLabel?.is_data) continue;
       for (let offset = 0; offset < target.span; offset++) {
-        const dataDay = programMapSize + target.day - romEnd + offset;
+        const dataDay = programMapSize + target.day + 1 + offset;
         const byte = snap.dayBytes?.[String(dataDay)];
         if (byte !== undefined) {
           const sourceUnixDay = hostToUnixDay(sourceLabel.source_day);
@@ -166,7 +168,18 @@ export function WasmExecutionHost({
         setMachineGeneration((generation) => generation + 1);
         publish(created.snapshot(), calendar);
         for (const message of pendingOutbox.current.splice(0)) {
-          if (message.type === 'step') created.stepOnce();
+          if (message.type === 'step') {
+            created.stepOnce();
+            void (async () => {
+              if (created!.snapshot().status === 'dispatch-required') {
+                await created!.dispatchPendingSyscall();
+              }
+              if (created!.snapshot().status === 'task-root-return-required') {
+                created!.completeTaskRootReturn();
+              }
+              if (!cancelled) publish(created!.snapshot(), calendar);
+            })();
+          }
           if (message.type === 'submit-brief-input') created.pushInput(message.text);
         }
       } catch (error) {
@@ -188,6 +201,7 @@ export function WasmExecutionHost({
   // Drain step and input commands after the machine is ready.
   useEffect(() => {
     const box = state.workerOutbox;
+    const abortController = new AbortController();
     for (let i = outboxSeen.current; i < box.length; i++) {
       const message = box[i];
       if (!('runId' in message) || message.runId !== state.runId) continue;
@@ -196,12 +210,21 @@ export function WasmExecutionHost({
         pendingOutbox.current.push(message);
       } else if (message.type === 'step') {
         vm.stepOnce();
-        if (calendar) publish(vm.snapshot(), calendar);
+        const status = vm.snapshot().status;
+        void (async () => {
+          if (status === 'dispatch-required') {
+            await vm.dispatchPendingSyscall(abortController.signal);
+          }
+          if (abortController.signal.aborted) return;
+          if (vm.snapshot().status === 'task-root-return-required') vm.completeTaskRootReturn();
+          if (calendar) publish(vm.snapshot(), calendar);
+        })();
       } else if (message.type === 'submit-brief-input') {
         vm.pushInput(message.text);
       }
     }
     outboxSeen.current = box.length;
+    return () => abortController.abort();
   }, [calendar, publish, state.workerOutbox, state.runId]);
 
   // Pace text schedules according to the player's speed setting.
@@ -209,10 +232,11 @@ export function WasmExecutionHost({
     const vm = vmRef.current;
     if (!vm || !calendar || state.mode !== 'run' || !state.ticking) return;
     let timer: ReturnType<typeof setTimeout> | undefined;
+    const abortController = new AbortController();
     let previousTime = 0;
     let lastPublished = 0;
     let accumulator = 0;
-    const tick = () => {
+    const tick = async () => {
       const time = performance.now();
       const elapsed = previousTime ? Math.min(time - previousTime, 250) : 0;
       previousTime = time;
@@ -225,7 +249,15 @@ export function WasmExecutionHost({
         count = Math.min(1000, Math.floor(accumulator / speed));
         accumulator -= count * speed;
       }
-      if (count > 0) vm.runBounded(count);
+      if (count > 0) {
+        vm.runBounded(count);
+        const status = vm.snapshot().status;
+        if (status === 'dispatch-required') {
+          await vm.dispatchPendingSyscall(abortController.signal);
+          if (abortController.signal.aborted) return;
+        }
+        if (status === 'task-root-return-required') vm.completeTaskRootReturn();
+      }
       const snapshot = vm.snapshot();
       if (time - lastPublished >= 100 || snapshot.status !== 'running') {
         publish(snapshot, calendar);
@@ -234,7 +266,10 @@ export function WasmExecutionHost({
       if (snapshot.status === 'running') timer = setTimeout(tick, 16);
     };
     timer = setTimeout(tick, 0);
-    return () => { if (timer !== undefined) clearTimeout(timer); };
+    return () => {
+      abortController.abort();
+      if (timer !== undefined) clearTimeout(timer);
+    };
   }, [calendar, machineGeneration, publish, state.mode, state.speedMs, state.ticking]);
 
   return null;

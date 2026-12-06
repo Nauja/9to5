@@ -23,13 +23,13 @@ interpretation. Instructions that access a label use its declared type to
 read, write, and convert values. Arrays and records describe values composed
 of other typed values, and pointers describe typed references to values.
 
-Keep the physical storage calendar-centered: values occupy calendar days, and
-the type describes how those days form a value. The data pointer selects a
-typed value, so ordinary operations do not need to repeat its type or width.
-Each calendar word is 14 bits. For a typed data value, its first word stores
-the type-table index in the high seven bits and the first seven-bit value cell
-in the low bits. Later words of a multi-cell value store the remaining cells
-in their low seven bits.
+Keep executable code in U14 calendar words and store writable values in a
+zero-based RAM byte address space. A value label points
+to a type-index byte followed by its payload; the label's type entry marks the
+address as RAM. Payload spans count bytes and do not include the type prefix.
+Calendar words provide two consecutive seven-bit byte lanes, so payload bytes
+pack continuously across words. The data pointer selects a typed payload, so
+ordinary operations do not need to repeat its type or width.
 
 The language uses these value types:
 

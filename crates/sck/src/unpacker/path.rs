@@ -1,4 +1,4 @@
-//! Local `.9t5c` / packaged PNG → [`Calendar16k`].
+//! Local `.9t5c` / packaged PNG → [`Calendar32k`].
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -62,7 +62,7 @@ impl Unpacker for PathUnpacker {
                     nineto5_png::load_calendar_path(&self.path).map_err(|error| match error {
                         nineto5_png::error::LoadError::NoEmbeddedCalendar => {
                             UnpackError::NoEmbeddedPackage(format!(
-                                "{label}: PNG has no embedded .9t5c Calendar16k"
+                                "{label}: PNG has no embedded .9t5c Calendar32k"
                             ))
                         }
                         nineto5_png::error::LoadError::Io(source) => UnpackError::Io {
@@ -70,7 +70,7 @@ impl Unpacker for PathUnpacker {
                             source,
                         },
                         other => UnpackError::Deserialize(format!(
-                            "reading embedded .9t5c Calendar16k from {label}: {other}"
+                            "reading embedded .9t5c Calendar32k from {label}: {other}"
                         )),
                     })
                 }

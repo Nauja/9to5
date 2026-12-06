@@ -1,0 +1,34 @@
+# 9to5 Language Support for VS Code
+
+This extension provides language-server features, syntax highlighting, formatting, and schedule commands for `.9t5` files.
+
+## Features
+
+- Recognizes `.9t5` files and highlights comments, strings, types, instructions, labels, dates, and times.
+- Opens `.9t5c` packages in a read-only, syntax-highlighted preview of the embedded entry schedule.
+- The 9to5 analyzer reports parser and compiler diagnostics and provides completion, hover help, go-to-definition, find references, document symbols, and formatting.
+- Provides the 9to5 CLI formatter through VS Code's **Format Document** command.
+- **9to5: Run Schedule** runs an active `.9t5`, `.bf`, `.ook`, `.9t5c`, or PNG calendar in the integrated terminal.
+- **9to5: Debug Schedule** starts a VS Code debug session for the active `.9t5` file. Set gutter breakpoints on executable instructions in that file, then use the standard Continue, Pause, and Step controls. Inspect the call stack and machine state in **Run and Debug**, and read program output in the Debug Console. The configured CLI must support `9to5 debug-adapter`.
+- **9to5: Pack Schedule** packages an active `.9t5`, `.bf`, or `.ook` source as `<filename-slug>.9t5c` beside the source file.
+- **9to5: Pack Schedule as PNG** writes a calendar PNG with the package embedded from an active `.9t5`, `.bf`, `.ook`, or `.9t5c` file, using the same filename slug.
+- **9to5: BF to 9to5** converts an active `.bf` or `.ook` file to `<filename-slug>.9t5` and opens the result.
+- **9to5: Schedule Info** displays the normal CLI info report for a source schedule or calendar.
+- **9to5: Schedule Info (Full)** displays the expanded report, including the program, types, labels, metadata, and events.
+- **9to5: Unpack Calendar** extracts `.9t5` source files from a `.9t5c` package or PNG calendar.
+- **9to5: Format Schedule** formats the active saved schedule and updates the editor buffer.
+- **9to5: Update CLI** downloads the latest CLI release when the extension manages the executable.
+
+The first time you open a `.9t5` file, the extension downloads the separate `9to5-analyzer` executable from the matching GitHub release. The first time you run a schedule command, it downloads the full `9to5` CLI. Both are cached in VS Code's extension storage. Automatic downloads are available for Linux x86-64, macOS Apple Silicon, and Windows x86-64. Set `9to5.analyzerPath` or `9to5.cliPath` in VS Code settings to use existing executables. The CLI resolves schedule dependencies using its normal rules; set `NINETO5_HOME` in the VS Code environment when needed.
+
+## Development
+
+Open this directory in VS Code and press **F5** to install the extension's dependencies and launch an Extension Development Host with the repository's `public/examples` folder open. Choose a `.9t5` file in that new window to try the language server and commands. If you launch the host from the command line, run `npm ci` in this directory first.
+
+## Publishing
+
+The GitHub Actions workflow publishes this extension to the Visual Studio Marketplace when a GitHub Release is published. Before publishing, bump `version` in `package.json` and create a release with the matching `v<version>` tag (for example, `v0.1.0`). Add a `VSCE_PAT` repository secret containing a Marketplace publishing token for the `nauja` publisher. The workflow packages and publishes the extension with `@vscode/vsce`.
+
+## License
+
+MIT. See the repository license.

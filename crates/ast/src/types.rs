@@ -146,6 +146,8 @@ pub enum RecordPathStep {
     Index(RelativeOffset),
     /// Follow a typed pointer before resolving the next field or index.
     Dereference,
+    /// Interpret the completed path as this record-field type.
+    AsType(String),
 }
 
 /// A parsed label address, optionally qualified by its schedule.
@@ -168,7 +170,7 @@ pub enum AddressExpr {
         offset: Option<RelativeOffset>,
     },
     /// A record path. Its base label and steps compile into one opcode plus
-    /// arena extra arguments.
+    /// instruction extension arguments.
     RecordPath {
         base: LabelExpr,
         steps: Vec<RecordPathStep>,
@@ -206,9 +208,9 @@ pub enum ValueExpr {
     Syscall(String),
     /// `typeof(record-field-type)` — the SCK resolves and interns this type.
     TypeOf(String),
-    /// `spanof(record-field-type | label)` — the SCK resolves its storage span.
+    /// `span(record-field-type | label)` — the SCK resolves its storage span.
     SpanOf(String),
-    /// `lengthof(record-field-type | label)` — the SCK resolves its array length.
+    /// `length(record-field-type | label)` — the SCK resolves its array length.
     LengthOf(String),
     /// The byte stored at a given address (`day's byte` = working-hour
     /// bitmask). Always a whole-day address — no `at time` specificity.
@@ -352,17 +354,6 @@ pub enum Instruction {
     Settle {
         at: Option<AddressExpr>,
     },
-    /// Divide the data pointer value by a value operand; store the quotient
-    /// at DP and push the remainder.
-    AllotValue {
-        value: ValueExpr,
-    },
-    /// Divide the data pointer value by the value at an address; store the
-    /// quotient at DP and push the remainder.
-    AllotAddress {
-        at: AddressExpr,
-    },
-
     /// Increment the active-width value at `at` in place without moving the data pointer.
     Inc {
         at: AddressExpr,
@@ -453,7 +444,25 @@ pub enum Instruction {
     UnshelveAt {
         at: AddressExpr,
     },
+    /// Pop a stack value while interpreting its serialized payload as a
+    /// specified type. A named type may also refer to a type-valued label.
+    UnshelveAs {
+        operand: UnshelveAsOperand,
+    },
     UnshelveDiscard,
+}
+
+/// Type source for `unshelve as ...`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub enum UnshelveAsOperand {
+    /// Use the type tag stored at the data pointer to interpret the stack payload.
+    StackTag,
+    /// A built-in or record-field type, resolved by the compiler.
+    Type(String),
+    /// An immediate type value such as `typeof(u14)`.
+    Value(ValueExpr),
+    /// An address whose stored value must have type `type`.
+    Address(AddressExpr),
 }
 
 impl Instruction {
@@ -480,7 +489,6 @@ impl Instruction {
             | Instruction::UnderbookAddress { .. } => "underbook",
             Instruction::RecurValue { .. } | Instruction::RecurAddress { .. } => "recur",
             Instruction::Settle { .. } => "settle",
-            Instruction::AllotValue { .. } | Instruction::AllotAddress { .. } => "allot",
             Instruction::Inc { .. } => "inc",
             Instruction::Dec { .. } => "dec",
             Instruction::CompareValue { .. } | Instruction::CompareAddress { .. } => "compare",
@@ -506,6 +514,7 @@ impl Instruction {
             | Instruction::ShelveAddress { .. } => "shelve",
             Instruction::UnshelveData
             | Instruction::UnshelveAt { .. }
+            | Instruction::UnshelveAs { .. }
             | Instruction::UnshelveDiscard => "unshelve",
         }
     }

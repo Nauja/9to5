@@ -80,7 +80,9 @@ export function applySnapshot(
     let sourceDay = schedule.source_start_day;
     for (let offset = 0; offset < schedule.span; offset++) {
       const compiledDay = schedule.start + offset;
-      sourceDayByCompiledDay[String(compiledDay)] ??= sourceDay;
+      // Program-day and RAM-offset maps share numeric keys. The schedule's
+      // mapping is authoritative for compiled program days.
+      sourceDayByCompiledDay[String(compiledDay)] = sourceDay;
       do {
         sourceDay++;
       } while (sourceDay % 7 >= 5);

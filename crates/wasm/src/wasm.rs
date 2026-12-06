@@ -1,15 +1,16 @@
 //! Browser API for the Schedule Compiler Kit (`--features wasm`).
 //!
 //! Built with `wasm-bindgen` + `serde-wasm-bindgen` (JSON-compatible objects):
-//! - [`compile_schedule`] — schedule `.9t5` + optional schedule map → [`Calendar16k`]
+//! - [`compile_schedule`] — schedule `.9t5` + optional schedule map → [`Calendar32k`]
 //! - [`run_schedule`] — compile and execute a schedule with standard input and output
 //!
 //! Schedules are supplied in-memory via [`MemPacker`]. PNG calendar
 //! embed/extract is provided by the Rust PNG codec; rendering stays native.
 
 use nineto5_lang::{
-    ArenaIndex, Calendar, IoReadError, IoService, Machine, MachineError, MachineOptions,
-    MachineStatus, Memory, RecordType, SyscallContext, SyscallFlow, UnknownSyscallHandler,
+    Calendar, IoReadError, Machine, MachineError, MachineOptions, MachineStatus, Memory,
+    NullGpioService, PrintService, ReadService, RecordType, Syscall, SyscallFlow, SyscallHandler,
+    SyscallHandlerBuilder, TimeService, U14,
 };
 use nineto5_sck::{compile_packer, MemPacker, Package};
 use serde::de::DeserializeOwned;
@@ -47,6 +48,12 @@ fn err_js(message: impl Into<String>) -> JsValue {
         error: message.into(),
     })
     .unwrap_or_else(|e| e)
+}
+
+fn machine_error_message(error: MachineError) -> String {
+    let mut message = String::new();
+    let _ = nineto5_lang::write_machine_error(&mut message, error);
+    message
 }
 
 fn schedules_from_js(schedules: JsValue) -> Result<BTreeMap<String, String>, JsValue> {
@@ -93,19 +100,37 @@ pub fn run_schedule(schedule: &str, input: &str, schedules: JsValue) -> Result<J
         record_types: Arc::new(package.source_map.record_types.clone()),
         ..BrowserIo::default()
     };
-    let mut machine = Machine::from_bytecode_calendar_with_services(
-        package.clone(),
-        MachineOptions,
-        BrowserSyscalls::default(),
-        host,
-    );
-    machine.run_bounded(100_000);
+    let mut machine = Machine::from_bytecode_calendar(package.clone(), MachineOptions);
+    let handler = BrowserSyscallHandler::new(host);
+    let mut remaining = 100_000u64;
+    while remaining > 0 {
+        let before = machine.steps;
+        machine.run_bounded(remaining);
+        remaining = remaining.saturating_sub(machine.steps.saturating_sub(before));
+        if matches!(machine.status, MachineStatus::DispatchRequired(_)) {
+            let MachineStatus::DispatchRequired(id) = machine.status else {
+                unreachable!()
+            };
+            let result = handler.dispatch(id, &mut machine);
+            let _ = machine.complete_pending_syscall(id, result);
+        } else if machine.status == MachineStatus::TaskRootReturnRequired {
+            let _ = machine.complete_task_root_return(false);
+        } else {
+            break;
+        }
+    }
     let error = match machine.status {
         MachineStatus::Halted => None,
         MachineStatus::Paused => Some("Program paused".to_owned()),
         MachineStatus::WaitingForInput => Some("Program waiting for input".to_owned()),
         MachineStatus::Running => Some("Program reached the browser instruction limit".to_owned()),
-        MachineStatus::Error(error) => Some(error.message()),
+        MachineStatus::DispatchRequired(id) => {
+            Some(format!("Program requires syscall dispatch ({id})"))
+        }
+        MachineStatus::TaskRootReturnRequired => {
+            Some("Program requires task return handling".to_owned())
+        }
+        MachineStatus::Error(error) => Some(machine_error_message(error)),
     };
     drop(machine);
     let output = output.lock().map(|text| text.clone()).unwrap_or_default();
@@ -117,29 +142,99 @@ struct BrowserIo {
     input: Arc<Mutex<VecDeque<u8>>>,
     output: Arc<Mutex<String>>,
     record_types: Arc<Vec<RecordType>>,
-    unread: Mutex<Option<char>>,
+    unread: Arc<Mutex<Option<char>>>,
     waiting_input: Arc<Mutex<bool>>,
     wait_when_empty: bool,
 }
+impl Clone for BrowserIo {
+    fn clone(&self) -> Self {
+        Self {
+            input: self.input.clone(),
+            output: self.output.clone(),
+            record_types: self.record_types.clone(),
+            unread: self.unread.clone(),
+            waiting_input: self.waiting_input.clone(),
+            wait_when_empty: self.wait_when_empty,
+        }
+    }
+}
 
-#[derive(Default)]
-struct BrowserSyscalls;
+#[wasm_bindgen]
+extern "C" {
+    #[wasm_bindgen(js_namespace = Date, js_name = now)]
+    fn date_now() -> f64;
+    #[wasm_bindgen(js_namespace = performance, js_name = now)]
+    fn performance_now() -> f64;
+}
 
-impl UnknownSyscallHandler for BrowserSyscalls {
-    fn dispatch_unknown(
+struct BrowserTimeService;
+
+impl TimeService for BrowserTimeService {
+    fn sleep_ms(&self, _millis: U14) {
+        // Browser execution remains synchronous; the null behavior is the
+        // compatible choice for `sleep` in this host.
+    }
+
+    fn monotonic_millis(&self) -> Option<u64> {
+        let millis = performance_now();
+        if millis.is_finite() && millis >= 0.0 {
+            Some(millis as u64)
+        } else {
+            None
+        }
+    }
+    fn utc_seconds_since_midnight(&self) -> Option<u32> {
+        let millis = date_now();
+        if millis.is_finite() && millis >= 0.0 {
+            Some(((millis / 1000.0) as u64 % 86_400) as u32)
+        } else {
+            None
+        }
+    }
+}
+
+struct BrowserSyscallHandler {
+    language: SyscallHandler<BrowserIo, BrowserIo, NullGpioService, BrowserTimeService>,
+}
+
+impl BrowserSyscallHandler {
+    fn new(io: BrowserIo) -> Self {
+        Self {
+            language: SyscallHandlerBuilder::default()
+                .print_service(io.clone())
+                .read_service(io)
+                .gpio_service(NullGpioService)
+                .time_service(BrowserTimeService)
+                .build()
+                .expect("browser syscall handler has all required services"),
+        }
+    }
+
+    fn dispatch<M: Memory>(
+        &self,
+        id: nineto5_core::U14,
+        machine: &mut Machine<M>,
+    ) -> Result<Option<SyscallFlow>, MachineError> {
+        if let Some(result) = self.dispatch_extra(id, machine)? {
+            return Ok(Some(result));
+        }
+        self.language.dispatch(id, machine)
+    }
+
+    fn dispatch_extra<M: Memory>(
         &self,
         _id: nineto5_core::U14,
-        _context: &mut dyn SyscallContext,
+        _machine: &mut Machine<M>,
     ) -> Result<Option<SyscallFlow>, MachineError> {
         Ok(None)
     }
 }
 
-impl IoService for BrowserIo {
+impl PrintService for BrowserIo {
     fn print_value(
         &self,
         day_index: nineto5_core::U14,
-        type_index: ArenaIndex,
+        type_index: U14,
         memory: &dyn Memory,
         newline: bool,
     ) -> Result<(), MachineError> {
@@ -159,6 +254,11 @@ impl IoService for BrowserIo {
         Ok(())
     }
 
+    fn print_trace(&self, _instruction_pointers: &[U14]) {}
+    fn flush(&self) {}
+}
+
+impl ReadService for BrowserIo {
     fn read(&self) -> Result<char, IoReadError> {
         let unread = self
             .unread
@@ -197,7 +297,8 @@ impl IoService for BrowserIo {
 #[wasm_bindgen]
 pub struct WasmMachine {
     package: Package,
-    machine: Machine<Package, BrowserSyscalls, BrowserIo>,
+    machine: Machine<Package>,
+    handler: BrowserSyscallHandler,
     output: Arc<Mutex<String>>,
     input: Arc<Mutex<VecDeque<u8>>>,
     waiting_input: Arc<Mutex<bool>>,
@@ -219,15 +320,12 @@ impl WasmMachine {
             wait_when_empty: true,
             ..BrowserIo::default()
         };
-        let machine = Machine::from_bytecode_calendar_with_services(
-            package.clone(),
-            MachineOptions,
-            BrowserSyscalls::default(),
-            host,
-        );
+        let machine = Machine::from_bytecode_calendar(package.clone(), MachineOptions);
+        let handler = BrowserSyscallHandler::new(host);
         Ok(Self {
             package,
             machine,
+            handler,
             output,
             input,
             waiting_input,
@@ -240,6 +338,39 @@ impl WasmMachine {
         let before = self.machine.steps;
         self.machine.run_bounded(u64::from(max_steps));
         (self.machine.steps - before).min(u64::from(u32::MAX)) as u32
+    }
+
+    #[wasm_bindgen(js_name = dispatchPendingSyscall)]
+    pub fn dispatch_pending_syscall(&mut self) -> Result<(), JsValue> {
+        let MachineStatus::DispatchRequired(id) = self.machine.status else {
+            return Err(err_js("machine has no pending syscall"));
+        };
+        let result = self.handler.dispatch(id, &mut self.machine);
+        self.machine
+            .complete_pending_syscall(id, result)
+            .map_err(|error| err_js(machine_error_message(error)))
+    }
+
+    #[wasm_bindgen(js_name = pendingSleepMillis)]
+    pub fn pending_sleep_millis(&self) -> Result<Option<u32>, JsValue> {
+        match self.machine.status {
+            MachineStatus::DispatchRequired(id) if id == Syscall::Sleep.id() => self
+                .machine
+                .peek_stack_integer_width(14)
+                .map(Some)
+                .map_err(|error| err_js(machine_error_message(error))),
+            _ => Ok(None),
+        }
+    }
+
+    #[wasm_bindgen(js_name = completeTaskRootReturn)]
+    pub fn complete_task_root_return(&mut self) -> Result<(), JsValue> {
+        if self.machine.status != MachineStatus::TaskRootReturnRequired {
+            return Err(err_js("machine has no pending task-root return"));
+        }
+        self.machine
+            .complete_task_root_return(false)
+            .map_err(|error| err_js(machine_error_message(error)))
     }
 
     #[wasm_bindgen(js_name = runFrameBounded)]
@@ -268,6 +399,8 @@ impl WasmMachine {
     pub fn snapshot(&self) -> Result<JsValue, JsValue> {
         let status = match self.machine.status {
             MachineStatus::Running => "running",
+            MachineStatus::DispatchRequired(_) => "dispatch-required",
+            MachineStatus::TaskRootReturnRequired => "task-root-return-required",
             MachineStatus::Paused => "paused",
             MachineStatus::WaitingForInput => "waiting-for-input",
             MachineStatus::Halted => "halted",
@@ -326,27 +459,40 @@ impl WasmMachine {
                         .unwrap_or_else(|| {
                             day.checked_sub(self.package.source_map.program_map_size)
                                 .filter(|_| *day >= self.package.source_map.program_map_size)
-                                .and_then(|offset| {
-                                    self.package.metadata().rom_end.checked_add(offset)
-                                })
-                                .and_then(|address| self.machine.memory.read_low_byte(address).ok())
+                                .and_then(|offset| Some(offset))
+                                .and_then(|address| self.machine.memory.read_ram_byte(address).ok())
                                 .unwrap_or(0)
                         }),
                 );
             }
         }
-        let data_start = usize::from(self.package.metadata().rom_end);
-        let arena_end =
-            self.package.arena_start() + usize::from(self.package.source_map.arena_size);
-        for address in data_start..arena_end {
-            let logical_base =
-                usize::from(self.package.source_map.program_map_size) + (address - data_start);
+        let data_bytes = self
+            .package
+            .source_map
+            .labels
+            .iter()
+            .filter_map(|(index, _)| self.package.get_label(*index).ok())
+            .filter(|label| {
+                self.package.get_type(U14::from(label.kind)).ok()
+                    != Some(nineto5_lang::CalendarValueType::Label)
+            })
+            .filter_map(|label| {
+                self.package
+                    .get_type_span(U14::from(label.kind))
+                    .ok()
+                    .map(|span| usize::from(label.day) + 1 + usize::from(span))
+            })
+            .max()
+            .unwrap_or(0)
+            .min(self.package.ram.len());
+        for address in 0..data_bytes {
+            let logical_base = usize::from(self.package.source_map.program_map_size) + address;
             if let Ok(day) = u16::try_from(logical_base) {
                 day_bytes.insert(
                     day.to_string(),
                     self.machine
                         .memory
-                        .read_low_byte(address as nineto5_core::U14)
+                        .read_ram_byte(address as nineto5_core::U14)
                         .unwrap_or(0),
                 );
             }
@@ -356,7 +502,7 @@ impl WasmMachine {
             .lock()
             .map(|text| text.clone())
             .unwrap_or_default();
-        let error = self.machine.status.error().map(|error| error.message());
+        let error = self.machine.status.error().map(machine_error_message);
         to_js(&serde_json::json!({
             "status": status,
             "steps": self.machine.steps,

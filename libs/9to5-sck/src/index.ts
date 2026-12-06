@@ -2,7 +2,7 @@ export {
   SckError,
   type Calendar,
   type CalendarTypeWord,
-  type ArenaIndex,
+  type U14,
   type CalendarPackage,
   type MachineSnapshot,
   type LabelTarget,

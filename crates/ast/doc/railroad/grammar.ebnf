@@ -26,18 +26,20 @@ schedule-body = ( blank-line | comment-line )* record-declaration*
 # be label-only and are resolved relative to the source schedule's dates. This
 # is a semantic constraint on the first day-block, enforced by parse_schedule.
 
-day-block = ( absolute-header header-declaration? | header-declaration )
+day-block = ( absolute-header header-declaration?
+            | absolute-header line-end blank-line* header-declaration
+            | header-declaration )
             ( "=" header-value line-end
             | ":" line-end day-content*
             | line-end ) ;
 day-content = blank-line | comment-line | event-line ;
 record-declaration = "record" record-name ":" line-end
-                     ( record-field-type field-name line-end )+ ;
+                     ( blank-line* record-field-type field-name line-end )+ ;
 scalar-type = "bool" | "char"
             | "label" | "type"
             | "u7" | "i7" | "u14" | "i14"
             | "f14" ;
-# An omitted array size is inferred from a label initializer, or remains 0 in typeof.
+# An omitted array size is inferred from a label initializer, or remains 0 in type.
 record-field-type = ( scalar-type | record-name ) ( "[" digit* "]" )? "*"* ;
 
 absolute-header = ( weekday-name day-number )? month-name year-number ;
@@ -50,7 +52,8 @@ absolute-header = ( weekday-name day-number )? month-name year-number ;
 header-declaration = label-name | record-field-type label-name ;
 
 header-value = boolean | header-string | time-list | character
-             | integer-literal | value | header-array | record-initializer ;
+             | integer-literal | record-field-type | value
+             | header-array | record-initializer ;
 header-string = triple-quoted-string | quoted-string ;
 triple-quoted-string = "\"\"\"" triple-string-char* "\"\"\"" ;
 quoted-string = "\"" quoted-string-char* "\"" ;
@@ -94,7 +97,7 @@ pm-time = ( "1" | "2" | "3" | "4" )
           ( "pm" | "PM" | "pM" | "Pm" ) ;
 time-list = time ( "," time ){0,6} ;
 
-address = ( "*" )? label ( record-path-step )* ;
+address = ( "*" )? ( label | "(" address ")" ) ( record-path-step )* ( "as" record-field-type )? ;
 record-path-step = "[" index-offset "]"
                  | "." field-name
                  | "->" field-name ;
@@ -124,8 +127,8 @@ alphanumeric = digit | uppercase-letter | lowercase-letter ;
 # Length values return the declared element count of an array; other resolved
 # types fault at runtime.
 value = "typeof" "(" ( record-field-type | label ) ")"
-      | "spanof" "(" ( record-field-type | label ) ")"
-      | "lengthof" "(" ( record-field-type | label ) ")"
+      | "span" "(" ( record-field-type | label ) ")"
+      | "length" "(" ( record-field-type | label ) ")"
       | "#" address
       | "&" address
       | boolean
@@ -159,7 +162,7 @@ letter = uppercase-letter | lowercase-letter ;
 # Event lines contain only instructions. A set bit without a bytecode instruction
 # is displayed as a busy slot.
 
-instruction = halt | return | on | book | overbook | underbook | recur | settle | allot | inc | dec
+instruction = halt | return | on | book | overbook | underbook | recur | settle | inc | dec
             | compare | dispatch | syscall
             | free | merge | shift
             | handoff | consult | swap | shelve | unshelve ;
@@ -173,7 +176,6 @@ overbook = "overbook" ( ( value | address ) )? ;
 underbook = "underbook" ( ( value | address ) )? ;
 recur = "recur" ( value | address ) ;
 settle = "settle" address? ;
-allot = "allot" ( value | address ) ;
 inc = "inc" address ;
 dec = "dec" address ;
 compare = "compare" ( value | address ) ;
@@ -185,7 +187,7 @@ handoff = "handoff" address handoff-condition? ;
 consult = "consult" address handoff-condition? ;
 swap = "swap" address ;
 shelve = "shelve" ( ( value | address ) )? ;
-unshelve = "unshelve" ( ( "discard" | address ) )? ;
+unshelve = "unshelve" ( "discard" | "as" ( value | address | record-field-type )? | address )? ;
 
 handoff-condition = "if" ( relation ( value | address )? | "true" | "false" ) ;
 relation = "==" | "!=" | "<" | ">" | "<=" | ">=" ;

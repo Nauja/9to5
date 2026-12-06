@@ -11,6 +11,7 @@ This site is the practical guide and reference for writing, compiling, and runni
 
 - [Downloads](guide/downloads.md) compares the available CLI and compiler builds.
 - [Usage](guide/usage.md) gives quick examples for the CLI and SCK.
+- [VS Code extension](guide/vscode.md) explains editor setup, commands, formatting, and CLI downloads.
 
 ## Read the guides
 
@@ -20,8 +21,9 @@ This site is the practical guide and reference for writing, compiling, and runni
 - [Run and package schedules](guide/running-and-packaging.md) covers the CLI and dependency lookup.
 - [Embed on the web](guide/embed-on-the-web.md) shows how to load schedules in an iframe player.
 - [Run on the Pico](guide/run-on-the-pico.md) covers building and running schedules on RP2040 boards.
+- [Add a 9to5 host](guide/adding-a-host.md) explains how to connect a new platform to the runtime.
 
-Continue with [addresses and labels](guide/addresses.md), [data types](guide/data-types.md), [instructions](guide/instructions.md), [data widths and the stack](guide/data-and-stack.md), [the memory model](guide/memory-model.md), and [control flow](guide/control-flow.md). For host integration, see [host APIs](guide/display.md) and [text I/O and syscalls](guide/syscalls.md).
+Continue with [addresses and labels](guide/addresses.md), [data types](guide/data-types.md), [instructions](guide/instructions.md), [data widths and the stack](guide/data-and-stack.md), [the memory model](guide/memory-model.md), and [control flow](guide/control-flow.md). For host integration, see [host APIs](guide/display.md), [text I/O and syscalls](guide/syscalls.md), and [adding a host](guide/adding-a-host.md).
 
 ## Reference
 

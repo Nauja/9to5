@@ -1,8 +1,13 @@
 use anyhow::{bail, Context, Result};
 #[cfg(feature = "clap")]
 use clap::{Parser, Subcommand};
-use nineto5_cli::{format_slot, host_services::CliIoService, stack_trace, syscalls::CliSyscalls};
-use nineto5_lang::{Machine, MachineOptions, MachineStatus, Package};
+use nineto5_cli::{
+    format_source_slot, host_services::CliIoService, source_day_for_slot, stack_trace,
+    syscalls::CliSyscallHandler,
+};
+use nineto5_lang::{
+    Calendar, CalendarValueType, Machine, MachineError, MachineOptions, MachineStatus, Package,
+};
 #[cfg(feature = "sck")]
 use nineto5_sck::cli::{ConvertArgs, FormatArgs, InfoArgs, PackArgs, UnpackArgs};
 use nineto5_sck::unpack_path;
@@ -10,6 +15,7 @@ use nineto5_sck::unpack_path;
 use nineto5_sck::{compile_packer, packer_from_path_with_home};
 use std::error::Error;
 use std::fmt;
+use std::fmt::Write as _;
 use std::io::{self, Write};
 use std::path::Path;
 #[cfg(feature = "clap")]
@@ -42,6 +48,9 @@ impl Error for RuntimeFailure {}
 #[cfg(feature = "clap")]
 #[derive(Subcommand)]
 enum Command {
+    /// Serve the VS Code Debug Adapter Protocol over standard input and output.
+    #[cfg(feature = "sck")]
+    DebugAdapter,
     /// Run a schedule headlessly with stdin and stdout.
     Run {
         schedule: PathBuf,
@@ -113,15 +122,23 @@ fn run(schedule: &Path, home: Option<&Path>, max_steps: u64) -> Result<()> {
     let package = load_calendar(schedule, home)?;
     let io = CliIoService::default();
     io.set_source_map(&package.source_map);
-    let mut machine = Machine::from_bytecode_calendar_with_services(
-        package.clone(),
-        MachineOptions,
-        CliSyscalls::default(),
-        io,
-    );
+    let mut machine = Machine::from_bytecode_calendar(package.clone(), MachineOptions);
+    let handler = CliSyscallHandler::new(io);
 
     let mut steps_left = (max_steps != 0).then_some(max_steps);
     loop {
+        if matches!(machine.status, MachineStatus::DispatchRequired(_)) {
+            let MachineStatus::DispatchRequired(id) = machine.status else {
+                unreachable!()
+            };
+            let result = handler.dispatch(id, &mut machine);
+            let _ = machine.complete_pending_syscall(id, result);
+            continue;
+        }
+        if machine.status == MachineStatus::TaskRootReturnRequired {
+            let _ = machine.complete_task_root_return(false);
+            continue;
+        }
         match steps_left {
             Some(0) => bail!("exceeded --max-steps={max_steps}"),
             Some(remaining) => {
@@ -132,14 +149,25 @@ fn run(schedule: &Path, home: Option<&Path>, max_steps: u64) -> Result<()> {
             None => machine.run(),
         }
         match machine.status {
+            MachineStatus::DispatchRequired(_) => {
+                let MachineStatus::DispatchRequired(id) = machine.status else {
+                    unreachable!()
+                };
+                let result = handler.dispatch(id, &mut machine);
+                let _ = machine.complete_pending_syscall(id, result);
+            }
+            MachineStatus::TaskRootReturnRequired => {
+                let _ = machine.complete_task_root_return(false);
+            }
             MachineStatus::Halted | MachineStatus::Paused | MachineStatus::WaitingForInput => {
                 return Ok(());
             }
             MachineStatus::Error(error) => {
-                let message = error.message();
+                let message = runtime_error_message(error, &package);
                 let mut report = String::from("Traceback (most recent call last):");
                 for (slot, instruction) in stack_trace(&machine, &package.source_map) {
-                    let location = format_slot(slot.0, slot.1);
+                    let location =
+                        format_source_slot(source_day_for_slot(&package.source_map, slot), slot.1);
                     report.push_str(&format!("\n  at {location}"));
                     if let Some(instruction) = instruction {
                         report.push_str(": ");
@@ -154,9 +182,74 @@ fn run(schedule: &Path, home: Option<&Path>, max_steps: u64) -> Result<()> {
     }
 }
 
+fn runtime_error_message(error: MachineError, package: &Package) -> String {
+    let mut message = String::new();
+    let _ = nineto5_lang::write_machine_error_with(&mut message, error, |output, index| {
+        output.write_str(&calendar_type_name(package, index, 0))
+    });
+    message
+}
+
+fn calendar_type_name(package: &Package, index: u16, depth: u8) -> String {
+    if depth >= 8 {
+        return format!("type#{index}");
+    }
+    let types = package.types();
+    match CalendarValueType::from_slice(index, types) {
+        Some(CalendarValueType::Label) => "label".into(),
+        Some(CalendarValueType::Bool) => "bool".into(),
+        Some(CalendarValueType::Char) => "char".into(),
+        Some(CalendarValueType::U7) => "u7".into(),
+        Some(CalendarValueType::I7) => "i7".into(),
+        Some(CalendarValueType::U14) => "u14".into(),
+        Some(CalendarValueType::I14) => "i14".into(),
+        Some(CalendarValueType::F14) => "f14".into(),
+        Some(CalendarValueType::Type) => "type".into(),
+        Some(kind) if kind.is_pointer() => format!(
+            "{}*",
+            calendar_type_name(
+                package,
+                u16::from(kind.pointer_target().unwrap_or_default()),
+                depth + 1
+            )
+        ),
+        Some(kind) if kind.is_array() => {
+            let element = u16::from(kind.array_element().unwrap_or_default());
+            let span = package
+                .type_spans()
+                .get(usize::from(index))
+                .copied()
+                .unwrap_or(0);
+            let stride = package
+                .type_spans()
+                .get(usize::from(element))
+                .copied()
+                .unwrap_or(0)
+                .max(1);
+            format!(
+                "{}[{}]",
+                calendar_type_name(package, element, depth + 1),
+                span / stride
+            )
+        }
+        Some(kind) if kind.is_record() => {
+            let record_index = usize::from(kind.record_index().unwrap_or_default());
+            package
+                .source_map
+                .record_types
+                .get(record_index)
+                .map(|record| record.name.clone())
+                .unwrap_or_else(|| format!("record#{record_index}"))
+        }
+        _ => format!("type#{index}"),
+    }
+}
+
 #[cfg(feature = "clap")]
 fn try_main() -> Result<()> {
     match Cli::parse().command {
+        #[cfg(feature = "sck")]
+        Command::DebugAdapter => nineto5_cli::debug_adapter::run(),
         Command::Run {
             schedule,
             home_dir,
@@ -208,4 +301,33 @@ fn main() -> ExitCode {
         return ExitCode::FAILURE;
     }
     ExitCode::SUCCESS
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn runtime_errors_include_readable_type_names() {
+        let package = Package::default();
+        let mut package = package;
+        let types_start = package.types_start();
+        package.as_u14_words_mut()[types_start + 9] = CalendarValueType::Record(0).to_word();
+        package
+            .source_map
+            .record_types
+            .push(nineto5_lang::RecordType {
+                name: "Point".into(),
+                schedule: "main".into(),
+                fields: Vec::new(),
+                span: 2,
+            });
+        assert_eq!(
+            runtime_error_message(
+                MachineError::UnshelveAsTypeTooLargeForStack { type_index: 9 },
+                &package
+            ),
+            "Point is too large for the available stack in unshelve as"
+        );
+    }
 }

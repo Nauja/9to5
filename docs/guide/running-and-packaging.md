@@ -29,9 +29,15 @@ The language runner accepts source text and compiled `.9t5c` calendars. Use `--m
 9to5-sck info path/to/program.ook
 ```
 
-By default, `pack` chooses the output format from the output extension or writes a `.9t5c` calendar. `--png` writes a calendar image with the compiled calendar embedded; `--png-single-month` limits the rendered image while keeping the embedded calendar complete. `--no-source` omits source text from the compiled calendar, while `--no-source-map` omits per-instruction source metadata. `info` reports entry metadata, used size, type and label totals, and schedule versions when present; `--schedules` includes per-schedule details.
+By default, `pack` chooses the output format from the output extension or writes a `.9t5c` calendar. `--png` writes a calendar image with the compiled calendar embedded; `--png-single-month` limits the rendered image while keeping the embedded calendar complete. `--no-source` omits source text from the compiled calendar, while `--no-source-map` omits per-instruction source metadata. `info` reports entry metadata, total memory use, ROM and RAM use, type and label totals, and schedule details. `--schedules` adds per-schedule labels and optional metadata.
 
-The `.9t5c` package contains a compiled calendar image, with optional source-map data after it:
+When a source schedule does not specify `memory`, `pack` selects the smallest
+fixed profile that fits its ROM and RAM requirements. If an explicitly selected
+profile is too small, `pack` prints the concise memory report against that
+profile's limits, highlighting every section that exceeds its limit.
+
+The `.9t5c` package contains a compiled ROM image and dedicated RAM, with
+optional source-map data after them:
 
 ```text
 ┌──────────────────────────────────────────┐
@@ -41,8 +47,10 @@ The `.9t5c` package contains a compiled calendar image, with optional source-map
 ├──────────────────────────────────────────┤
 │ Calendar type: one byte                  │
 ├──────────────────────────────────────────┤
-│ Compiled calendar: fixed U14-word image  │
-│   metadata, types, labels, and arena     │
+│ ROM image: fixed U14-word image          │
+│   metadata, types, labels, and program     │
+├──────────────────────────────────────────┤
+│ RAM length: 2 bytes + dedicated RAM      │
 ├──────────────────────────────────────────┤
 │ Optional map: 4-byte length + payload    │
 └──────────────────────────────────────────┘
@@ -83,15 +91,16 @@ model guide](memory-model.md):
 ```
 
 ```text
-name: Records
-calendar: 16k
-size: 96 / 32768 B (0.29%)
-types: 11 / 128 (8.59%)
-labels: 2 / 1024 (0.20%)
-schedules:
-  - Records
-    start: 0x0502
-    size: 52 / 96 B (54.17%)
+Name: Records
+Memory: 96 / 32768 B (0.29%)
+ROM: 48 / 13107 W (0.37%)
+Types: 11 / 128 (8.59%)
+Labels: 2 / 1024 (0.20%)
+RAM: 0 / 6554 B (0.00%)
+Schedules:
+└── Records
+    ├── Start: 0x0000
+    └── Memory: 52 / 96 B (54.17%)
 ```
 
 ## Dependencies

@@ -13,6 +13,8 @@ pub mod bytecode;
 #[cfg(feature = "alloc")]
 pub mod calendar;
 #[cfg(feature = "alloc")]
+pub mod diagnostic;
+#[cfg(feature = "alloc")]
 pub mod immediate;
 #[cfg(feature = "alloc")]
 pub mod machine;
@@ -24,7 +26,7 @@ pub mod package;
 pub mod schedule;
 #[cfg(feature = "alloc")]
 pub mod source_map;
-#[cfg(feature = "spi")]
+#[cfg(feature = "embedded")]
 pub mod spi;
 #[cfg(feature = "alloc")]
 pub mod syscall;
@@ -34,9 +36,9 @@ pub use immediate::ImmediateValue;
 pub use nineto5_core::date;
 pub use nineto5_core::{
     civil_from_days, day_from_iso, day_from_ymd, day_to_date, days_from_civil, monday_of,
-    weekday_of, working_hour_at, working_hour_index, ArenaIndex, ArenaWord, CalDate, CalendarDay,
-    DataPointer, BITS_PER_DAY, F14, HOURS_PER_DAY, I14, U14, U14_MAX, U7, U7_MAX, WORKING_HOURS,
-    WORK_END, WORK_START,
+    weekday_of, working_hour_at, working_hour_index, CalDate, CalendarDay, DataPointer,
+    BITS_PER_DAY, F14, HOURS_PER_DAY, I14, U14, U14_MAX, U7, U7_MAX, WORKING_HOURS, WORK_END,
+    WORK_START,
 };
 
 #[cfg(feature = "alloc")]
@@ -48,13 +50,16 @@ pub use nineto5_core::std;
 
 #[cfg(feature = "alloc")]
 pub use bytecode::{
-    BranchArgKind, BranchCondition, BranchExpression, Bytecode, BytecodeSlot, ExtendedArgKind,
-    ImmediateArgKind, Offset, RecordPathItem, RecordPathStep, BYTECODE_OPCODE_COUNT,
+    BranchArgKind, BranchCondition, BranchExpression, Bytecode, ExtendedArgKind, ImmediateArgKind,
+    Offset, RecordPathItem, RecordPathStep, BYTECODE_OPCODE_COUNT,
 };
 #[cfg(feature = "alloc")]
 pub use calendar::{
-    Calendar, Calendar16k, Calendar2k, Calendar4k, Calendar8k, CalendarMetadata, CalendarN,
-    CalendarTypeIndex, CalendarValueType, Label,
+    Calendar, Calendar128, Calendar16k, Calendar1k, Calendar256, Calendar2k, Calendar32k,
+    Calendar4k, Calendar512, Calendar8k, CalendarFixedRam, CalendarFixedRom, CalendarMetadata,
+    CalendarRam, CalendarRam128, CalendarRam16k, CalendarRam1k, CalendarRam256, CalendarRam2k,
+    CalendarRam32k, CalendarRam4k, CalendarRam512, CalendarRam8k, CalendarRom, CalendarRomRam,
+    CalendarTypeIndex, CalendarValueType, CalendarVec, Label,
 };
 #[cfg(feature = "alloc")]
 pub use memory::{Memory, MemoryError};
@@ -68,32 +73,31 @@ pub use source_map::SourceMap;
 pub use source_map::{
     RecordField, RecordType, SourceMapDay, SourceMapInstruction, SourceMapLabel, SourceMapSlot,
 };
-#[cfg(feature = "spi")]
+#[cfg(feature = "embedded")]
 pub use spi::{SdBlockDevice, SdMemory, SpiMemory, SpiZeroMemory, SD_BLOCK_SIZE};
 
 #[cfg(feature = "alloc")]
+pub use diagnostic::{
+    report_error, report_machine_error, write_machine_error, write_machine_error_with,
+};
+#[cfg(feature = "alloc")]
 pub use machine::{
     BranchCond, CombineOp, ExecutionContextState, Machine, MachineError, MachineOptions,
-    MachineStatus, NoUnknownSyscalls, ReturnFrame, SyscallContext, SyscallFlow,
-    RETURN_STACK_CAPACITY,
+    MachineStatus, ReturnFrame, SyscallFlow, RETURN_STACK_CAPACITY,
 };
-#[cfg(all(feature = "alloc", feature = "gpio"))]
+#[cfg(feature = "embedded")]
+pub use syscall::EmbeddedReadService;
+#[cfg(feature = "embedded")]
 pub use syscall::HalGpioService;
-#[cfg(all(feature = "alloc", feature = "std"))]
-pub use syscall::StdIoService;
-#[cfg(feature = "uart")]
-pub use syscall::UartIoService;
 #[cfg(feature = "alloc")]
-pub use syscall::{DefaultIoService, IoReadError, IoService, NullIoService};
+pub use syscall::{
+    DefaultPrintService, DefaultReadService, IoReadError, NullPrintService, NullReadService,
+    PrintService, ReadService, WritePrintService, WritePrintServiceBuilder,
+};
 #[cfg(feature = "alloc")]
-pub use syscall::{GpioService, NullGpioService, Syscall, SyscallHandler, UnknownSyscallHandler};
-
-/// Read a day's event byte from the shared calendar byte array.
-#[cfg(feature = "alloc")]
-pub fn byte_of_day(memory: &impl Memory, day: i32) -> u8 {
-    if !(0..=i32::from(U14_MAX)).contains(&day) {
-        return 0;
-    }
-
-    memory.read_low_byte(day as U14).unwrap_or(0)
-}
+pub use syscall::{
+    DefaultTimeService, GpioService, NullGpioService, NullTimeService, StdTimeService, Syscall,
+    SyscallHandler, SyscallHandlerBuilder, TimeService,
+};
+#[cfg(feature = "std")]
+pub use syscall::{StdReadService, StdoutWriter};

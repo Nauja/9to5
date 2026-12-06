@@ -1,7 +1,7 @@
 use std::path::PathBuf;
 use thiserror::Error;
 
-/// Errors from opening or decoding a packaged [`crate::Calendar16k`].
+/// Errors from opening or decoding a packaged [`crate::Calendar32k`].
 #[derive(Debug, Error)]
 pub enum UnpackError {
     /// Path is not a supported package kind.

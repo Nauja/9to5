@@ -1,6 +1,6 @@
 [package]
 name = "nineto5-cli"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2021"
 description = "Headless runner and terminal UI for the 9to5 language"
 license = "MIT"
@@ -11,6 +11,7 @@ clap = ["dep:clap"]
 tui = ["clap", "dep:crossterm", "dep:ratatui"]
 sck = [
     "clap",
+    "dep:url",
     "nineto5-sck/cli",
     "nineto5-sck/packer",
     "nineto5-sck/bf",
@@ -25,11 +26,19 @@ crossterm = { version = "0.28", optional = true }
 nineto5-core = { workspace = true, features = ["std"] }
 nineto5-lang = { workspace = true, features = ["std", "source-map"] }
 nineto5-sck = { workspace = true, features = ["std", "png"] }
+nineto5-ast = { workspace = true, features = ["std", "yaml", "parser"] }
+serde_json = { workspace = true, features = ["std"] }
 ratatui = { version = "0.29", optional = true }
+url = { version = "2", optional = true }
 
 [[bin]]
 name = "9to5"
 path = "src/main.rs"
+
+[[bin]]
+name = "9to5-analyzer"
+path = "src/bin/9to5-analyzer.rs"
+required-features = ["sck"]
 
 [dev-dependencies]
 rstest = "0.26"

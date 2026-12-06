@@ -141,36 +141,116 @@ where
         .ignore_then(field)
         .map(|field| vec![RecordPathStep::Dereference, RecordPathStep::Field(field)]);
     let path_step = choice((pointer_field_step, index.map(|step| vec![step]), field_step));
-    let record_path = label_parts_parser()
-        .then(path_step.repeated().at_least(1).collect::<Vec<_>>())
-        .map(|((lib, name), chunks)| AddressExpr::RecordPath {
-            base: LabelExpr { lib, name },
-            steps: chunks.into_iter().flatten().collect(),
+    let type_name = any()
+        .filter(|c: &u8| c.is_ascii_alphanumeric() || *c == b'_')
+        .repeated()
+        .at_least(1)
+        .collect::<Vec<u8>>()
+        .map(ascii_bytes_to_string);
+    let array_suffix = just(b'[')
+        .then(
+            any()
+                .filter(|c: &u8| c.is_ascii_digit())
+                .repeated()
+                .collect::<Vec<u8>>(),
+        )
+        .then(just(b']'))
+        .or_not();
+    let cast_type = type_name
+        .then(array_suffix)
+        .then(just(b'*').repeated().collect::<Vec<u8>>())
+        .try_map(|((name, array), pointers), span| {
+            if !matches!(
+                name.as_str(),
+                "bool" | "char" | "label" | "type" | "u7" | "i7" | "u14" | "i14" | "f14"
+            ) && !is_label_name(&name)
+            {
+                return Err(Rich::custom(span, "expected a record-field-type"));
+            }
+            let mut result = name;
+            if let Some(((_, digits), _)) = array {
+                result.push('[');
+                result.push_str(&ascii_bytes_to_string(digits));
+                result.push(']');
+            }
+            result.push_str(&ascii_bytes_to_string(pointers));
+            Ok(result)
         });
-    let label = label_parts_parser().map(|(lib, name)| AddressExpr::Label {
-        base: LabelExpr { lib, name },
-        offset: None,
-    });
-    let address = choice((record_path, label));
-    just(b'*')
-        .or_not()
-        .then(address)
-        .map(|(dereference, mut address)| {
-            if dereference.is_some() {
-                match &mut address {
-                    AddressExpr::Label { base, .. } => {
-                        address = AddressExpr::RecordPath {
-                            base: base.clone(),
-                            steps: vec![RecordPathStep::Dereference],
-                        };
-                    }
-                    AddressExpr::RecordPath { steps, .. } => {
-                        steps.push(RecordPathStep::Dereference);
+    let cast = any()
+        .filter(|c: &u8| *c == b' ' || *c == b'\t')
+        .repeated()
+        .at_least(1)
+        .ignore_then(just(b"as".as_slice()))
+        .ignore_then(
+            any()
+                .filter(|c: &u8| *c == b' ' || *c == b'\t')
+                .repeated()
+                .at_least(1),
+        )
+        .ignore_then(cast_type)
+        .or_not();
+    recursive(|address| {
+        let label = label_parts_parser().map(|(lib, name)| AddressExpr::Label {
+            base: LabelExpr { lib, name },
+            offset: None,
+        });
+        let grouped = just(b'(')
+            .ignore_then(ws_opt())
+            .ignore_then(address)
+            .then_ignore(ws_opt())
+            .then_ignore(just(b')'));
+        let base = choice((grouped, label));
+        let path = base
+            .then(path_step.clone().repeated().collect::<Vec<_>>())
+            .map(|(mut base, chunks)| {
+                let extra: Vec<_> = chunks.into_iter().flatten().collect();
+                if !extra.is_empty() {
+                    match &mut base {
+                        AddressExpr::Label { base: label, .. } => {
+                            base = AddressExpr::RecordPath {
+                                base: label.clone(),
+                                steps: extra,
+                            }
+                        }
+                        AddressExpr::RecordPath { steps, .. } => steps.extend(extra),
                     }
                 }
-            }
-            address
-        })
-        .labelled("address")
-        .boxed()
+                base
+            });
+        just(b'*')
+            .or_not()
+            .then(path)
+            .map(|(dereference, mut address)| {
+                if dereference.is_some() {
+                    match &mut address {
+                        AddressExpr::Label { base, .. } => {
+                            address = AddressExpr::RecordPath {
+                                base: base.clone(),
+                                steps: vec![RecordPathStep::Dereference],
+                            };
+                        }
+                        AddressExpr::RecordPath { steps, .. } => {
+                            steps.push(RecordPathStep::Dereference);
+                        }
+                    }
+                }
+                address
+            })
+            .then(cast)
+            .try_map(|(mut address, cast), span| {
+                if let Some(kind) = cast {
+                    match &mut address {
+                        AddressExpr::RecordPath { steps, .. } => {
+                            steps.push(RecordPathStep::AsType(kind))
+                        }
+                        _ => {
+                            return Err(Rich::custom(span, "type override requires a record path"))
+                        }
+                    }
+                }
+                Ok(address)
+            })
+            .labelled("address")
+    })
+    .boxed()
 }

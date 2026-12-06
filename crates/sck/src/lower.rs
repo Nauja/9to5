@@ -1,12 +1,13 @@
 //! Lower parsed AST instructions directly into bytecode slots.
+use crate::bytecode_slot::BytecodeSlot;
 use nineto5_ast::{
     AddressExpr, BranchCondition as AstBranchCondition, CombineMode as AstCombineMode, Instruction,
-    MergeSource, RecordPathStep as AstRecordPathStep, Relation, ValueExpr,
+    MergeSource, RecordPathStep as AstRecordPathStep, Relation, UnshelveAsOperand, ValueExpr,
 };
 use nineto5_core::{Char, U14, U7, U7_MAX};
 use nineto5_lang::bytecode::{
-    BranchArgKind, BranchCondition, BranchExpression, Bytecode as B, BytecodeSlot,
-    ExtendedArgKind as K, ImmediateArgKind as I, LabelBase, Offset,
+    BranchArgKind, BranchCondition, BranchExpression, Bytecode as B, ExtendedArgKind as K,
+    ImmediateArgKind as I, LabelBase, Offset,
 };
 use nineto5_lang::{ImmediateValue, Syscall, F14, I14};
 
@@ -16,6 +17,7 @@ pub enum PendingRecordPathStep {
     LiteralIndex(U14),
     LabelIndex(U14),
     Dereference,
+    AsType,
     Reference,
     Length,
     Stop,
@@ -54,10 +56,10 @@ fn builtin_syscall_id(name: &str) -> Option<U14> {
         "brief" => Some(Syscall::Brief.id()),
         "peek" => Some(Syscall::Peek.id()),
         "flush" => Some(Syscall::Flush.id()),
-        "typeof" => Some(Syscall::TypeOf.id()),
-        "isinstanceof" => Some(Syscall::IsInstanceOf.id()),
-        "spanof" => Some(Syscall::SpanOf.id()),
-        "lengthof" => Some(Syscall::LengthOf.id()),
+        "type" => Some(Syscall::Type.id()),
+        "isinstance" => Some(Syscall::IsInstance.id()),
+        "span" => Some(Syscall::Span.id()),
+        "length" => Some(Syscall::Length.id()),
         "println" => Some(Syscall::Println.id()),
         "ffrom" => Some(Syscall::FFrom.id()),
         "ftou" => Some(Syscall::FToU.id()),
@@ -89,11 +91,15 @@ fn builtin_syscall_id(name: &str) -> Option<U14> {
         "gpioget" => Some(Syscall::GpioGet.id()),
         "gpioset" => Some(Syscall::GpioSet.id()),
         "sleep" => Some(Syscall::Sleep.id()),
+        "time" => Some(Syscall::Time.id()),
+        "millis" => Some(Syscall::Millis.id()),
+        "datatype" => Some(Syscall::DataType.id()),
+        "div" => Some(Syscall::Div.id()),
         _ => None,
     }
 }
 pub(crate) fn resolve_syscall_id(map: &crate::SyscallMapping, name: &str) -> Option<U14> {
-    builtin_syscall_id(name).or_else(|| map.get(name).copied())
+    builtin_syscall_id(name).or_else(|| map.get(name).map(|definition| definition.id))
 }
 fn relation(r: &Relation) -> BranchCondition {
     match r {
@@ -151,8 +157,8 @@ fn val(v: &ValueExpr, syscall: &mut impl FnMut(&str) -> U14) -> ImmediateValue {
         // The resolver is shared with the SCK's compiler-owned type interner;
         // this sentinel cannot collide with a source syscall name.
         ValueExpr::TypeOf(kind) => ImmediateValue::Type(syscall(&format!("\0typeof:{kind}"))),
-        ValueExpr::SpanOf(kind) => ImmediateValue::U14(syscall(&format!("\0spanof:{kind}"))),
-        ValueExpr::LengthOf(kind) => ImmediateValue::U14(syscall(&format!("\0lengthof:{kind}"))),
+        ValueExpr::SpanOf(kind) => ImmediateValue::U14(syscall(&format!("\0span:{kind}"))),
+        ValueExpr::LengthOf(kind) => ImmediateValue::U14(syscall(&format!("\0length:{kind}"))),
         _ => ImmediateValue::U14(0),
     }
 }
@@ -179,9 +185,19 @@ fn path_steps(
     let mut parent = Vec::new();
     for s in steps {
         match s {
-            AstRecordPathStep::Dereference => out.push(PendingRecordPathItem::new(
-                PendingRecordPathStep::Dereference,
-            )),
+            AstRecordPathStep::AsType(kind) => {
+                out.push(PendingRecordPathItem::with_operand(
+                    PendingRecordPathStep::AsType,
+                    syscall(&format!("\0as_type:{kind}")),
+                ));
+                parent.push(format!("\0as:{kind}"));
+            }
+            AstRecordPathStep::Dereference => {
+                out.push(PendingRecordPathItem::new(
+                    PendingRecordPathStep::Dereference,
+                ));
+                parent.push(String::new());
+            }
             AstRecordPathStep::Field(f) => {
                 out.push(PendingRecordPathItem::new(PendingRecordPathStep::Field(
                     field(base_expr.lib.as_deref(), &base_expr.name, &parent, f) & U7_MAX,
@@ -376,7 +392,7 @@ fn branch(
     } else {
         condition(c)
     };
-    let op = match (consult, relation) {
+    let mut op = match (consult, relation) {
         (false, BranchCondition::Always) => B::Handoff(arg),
         (false, BranchCondition::CompareEq) => B::HandoffEq(arg),
         (false, BranchCondition::CompareNe) => B::HandoffNe(arg),
@@ -398,8 +414,14 @@ fn branch(
         (true, BranchCondition::CompareFalse) => B::ConsultFalse(arg),
         (true, BranchCondition::CompareExpr) => B::ConsultExpr(arg),
     };
+    if !is_record && idx <= U14::from(U7_MAX) && relation != BranchCondition::CompareExpr {
+        op = op.with_compact_branch_label(idx as U7).unwrap_or(op);
+    }
     *bexpr = expr;
-    let mut slot = BytecodeSlot::new(op).with_operand(idx);
+    let mut slot = BytecodeSlot::new(op);
+    if op.small_label_index().is_none() {
+        slot = slot.with_operand(idx);
+    }
     if is_record {
         slot.extra_args = steps.into();
     }
@@ -595,10 +617,6 @@ pub fn lower_instruction_with_record_fields_and_extra_and_syscalls_and_reference
         Instruction::RecurAddress { at } => addr!(at, RecurImmediate, RecurExtended),
         Instruction::Settle { at: None } => BytecodeSlot::new(B::Settle),
         Instruction::Settle { at: Some(at) } => addr!(at, SettleImmediate, SettleExtended),
-        Instruction::AllotValue { value } => {
-            valop!(value, AllotChar, AllotImmediate, AllotExtended)
-        }
-        Instruction::AllotAddress { at } => addr!(at, AllotImmediate, AllotExtended),
         Instruction::Inc { at } => addr!(at, IncImmediate, IncExtended),
         Instruction::Dec { at } => addr!(at, DecImmediate, DecExtended),
         Instruction::CompareValue { value } => {
@@ -695,6 +713,25 @@ pub fn lower_instruction_with_record_fields_and_extra_and_syscalls_and_reference
         Instruction::ShelveAddress { at } => addr!(at, ShelveImmediate, ShelveExtended),
         Instruction::UnshelveData => BytecodeSlot::new(B::UnshelveData(false)),
         Instruction::UnshelveAt { at } => addr!(at, UnshelveImmediate, UnshelveExtended),
+        Instruction::UnshelveAs { operand } => match operand {
+            UnshelveAsOperand::StackTag => BytecodeSlot::new(B::UnshelveAsData),
+            UnshelveAsOperand::Type(kind) => immediate(
+                ImmediateValue::Type(syscall(&format!("\0unshelve_as_type:{kind}"))),
+                B::ShelveChar,
+                B::UnshelveImmediate,
+            ),
+            UnshelveAsOperand::Value(value) => {
+                immediate(val(&value, syscall), B::ShelveChar, B::UnshelveAsImmediate)
+            }
+            UnshelveAsOperand::Address(at) => address(
+                &at,
+                label,
+                syscall,
+                field,
+                B::UnshelveAsImmediate,
+                B::UnshelveAsExtended,
+            ),
+        },
         Instruction::UnshelveDiscard => BytecodeSlot::new(B::UnshelveData(true)),
     };
     if slot.extra_args.is_empty() && !extra.is_empty() {
@@ -708,6 +745,45 @@ pub fn lower_instruction_with_record_fields_and_extra_and_syscalls_and_reference
 mod tests {
     use super::*;
     use nineto5_ast::parser::parse_instruction;
+    #[test]
+    fn time_resolves_as_a_builtin_syscall() {
+        for source in [b"time".as_slice(), b"dispatch time".as_slice()] {
+            let slot = lower_unlinked(parse_instruction(source).unwrap());
+            assert_eq!(slot.bytecode, B::DispatchSyscall(Syscall::Time.id() as U7));
+        }
+    }
+    #[test]
+    fn millis_resolves_as_a_builtin_syscall() {
+        for source in [b"millis".as_slice(), b"dispatch millis".as_slice()] {
+            let slot = lower_unlinked(parse_instruction(source).unwrap());
+            assert_eq!(
+                slot.bytecode,
+                B::DispatchSyscall(Syscall::Millis.id() as U7)
+            );
+        }
+    }
+    #[test]
+    fn datatype_resolves_as_a_builtin_syscall() {
+        for source in [b"datatype".as_slice(), b"dispatch datatype".as_slice()] {
+            let slot = lower_unlinked(parse_instruction(source).unwrap());
+            assert_eq!(
+                slot.bytecode,
+                B::DispatchSyscall(Syscall::DataType.id() as U7)
+            );
+        }
+    }
+    #[test]
+    fn renamed_diagnostic_syscalls_resolve_as_builtins() {
+        for (source, syscall) in [
+            (b"type".as_slice(), Syscall::Type),
+            (b"isinstance".as_slice(), Syscall::IsInstance),
+            (b"span".as_slice(), Syscall::Span),
+            (b"length".as_slice(), Syscall::Length),
+        ] {
+            let slot = lower_unlinked(parse_instruction(source).unwrap());
+            assert_eq!(slot.bytecode, B::DispatchSyscall(syscall.id() as U7));
+        }
+    }
     #[test]
     fn reference_is_lowered_as_record_extension() {
         let mut l = |_: Option<&str>, _: &str| 0x35a;

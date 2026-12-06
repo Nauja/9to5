@@ -1,18 +1,47 @@
 //! CLI-specific syscalls that are not built into the language machine.
 
-use nineto5_core::U14;
-use nineto5_lang::{MachineError, SyscallContext, SyscallFlow, UnknownSyscallHandler};
+use crate::host_services::CliIoService;
+use nineto5_lang::{
+    Machine, MachineError, NullGpioService, StdTimeService, SyscallFlow, SyscallHandler,
+    SyscallHandlerBuilder,
+};
 
-#[derive(Default)]
-pub struct CliSyscalls;
+/// CLI dispatcher. CLI-specific syscall IDs can be handled before falling
+/// back to the language builtins.
+pub struct CliSyscallHandler {
+    language: SyscallHandler<CliIoService, CliIoService>,
+}
 
-impl UnknownSyscallHandler for CliSyscalls {
-    fn dispatch_unknown(
+impl CliSyscallHandler {
+    pub fn new(io: CliIoService) -> Self {
+        Self {
+            language: SyscallHandlerBuilder::default()
+                .print_service(io.clone())
+                .read_service(io)
+                .gpio_service(NullGpioService)
+                .time_service(StdTimeService)
+                .build()
+                .expect("CLI syscall handler has all required services"),
+        }
+    }
+
+    pub fn dispatch<M: nineto5_lang::Memory>(
         &self,
-        _syscall_id: U14,
-        context: &mut dyn SyscallContext,
+        id: nineto5_core::U14,
+        machine: &mut Machine<M>,
     ) -> Result<Option<SyscallFlow>, MachineError> {
-        let _ = context;
+        let host_result = self.dispatch_extra(id, machine)?;
+        host_result.map_or_else(
+            || self.language.dispatch(id, machine),
+            |result| Ok(Some(result)),
+        )
+    }
+
+    fn dispatch_extra<M: nineto5_lang::Memory>(
+        &self,
+        _id: nineto5_core::U14,
+        _machine: &mut Machine<M>,
+    ) -> Result<Option<SyscallFlow>, MachineError> {
         Ok(None)
     }
 }

@@ -30,10 +30,7 @@ function formatDayHeader(day: number): string {
  */
 function spanValueSuffix(span: number): string {
   if (span <= 1) return '';
-  if (span === 2) return ' = 0u16';
-  if (span === 3) return ' = 0u24';
-  if (span === 4) return ' = 0u32';
-  return ` = [0; ${span}]`;
+  return ` = [0u7; ${span}]`;
 }
 
 /**

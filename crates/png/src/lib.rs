@@ -2,7 +2,7 @@
 //!
 //! The `.9t5c` bytes are stored under the `9to5` keyword.
 //! With the `render` feature, [`render`] can render a compiled
-//! [`nineto5_lang::Calendar16k`] as a calendar image.
+//! [`nineto5_lang::Calendar32k`] as a calendar image.
 #![doc = include_str!("../README.md")]
 
 mod codec;

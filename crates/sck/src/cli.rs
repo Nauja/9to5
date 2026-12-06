@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{bail, Context, Result};
 use clap::Args;
-use nineto5_core::{working_hour_at, ArenaIndex, U14, U14_MAX};
+use nineto5_core::{working_hour_at, U14, U14_MAX};
 use nineto5_lang::bytecode::{
     decode_branch_expression, decode_record_path_step, BranchExpression, Bytecode,
     ImmediateArgKind, RecordPathStep,
@@ -18,6 +18,7 @@ use nineto5_lang::{Calendar, CalendarValueType, ImmediateValue, Memory, Package,
 use crate::write_pack_with_source_options_and_png_month_limit_and_setup;
 #[cfg(feature = "bf")]
 use crate::BfPacker;
+pub use crate::{print_calendar_metadata_with_limits, CalendarLimits};
 use crate::{unpack_path, unpacker_from_path};
 #[cfg(feature = "parser")]
 use crate::{Compiler, SyscallMapping};
@@ -26,7 +27,7 @@ use crate::{Compiler, SyscallMapping};
 #[cfg(feature = "packer")]
 #[derive(Debug, Args)]
 pub struct PackArgs {
-    /// Path to a `.9t5` schedule, `.b` / `.bf` Brainfuck source, or `.ook` Ook! source to pack.
+    /// Path to source to pack, or a `.9t5c` package when `--png` is used.
     pub schedule: PathBuf,
 
     /// Home directory for schedule lookup (`{home}/schedules`).
@@ -205,11 +206,11 @@ fn add_cli_syscalls(syscalls: &mut SyscallMapping, arguments: &[String]) -> Resu
             bail!("syscall `{name}` is specified more than once with --syscall");
         }
     }
-    for (name, id) in cli_syscalls.drain() {
+    for (name, definition) in cli_syscalls.drain() {
         if syscalls.contains_key(&name) {
             bail!("syscall `{name}` is already present in the supplied syscall mapping");
         }
-        syscalls.insert(name, id);
+        syscalls.insert(name, definition.id);
     }
     Ok(())
 }
@@ -372,7 +373,7 @@ pub struct InfoArgs {
     #[arg(long)]
     pub schedules: bool,
 
-    /// List labels in the ROM address range (program labels).
+    /// Display the ROM subsection, including types, labels, program, and metadata.
     #[arg(long)]
     pub rom: bool,
 
@@ -380,19 +381,11 @@ pub struct InfoArgs {
     #[arg(long)]
     pub ram: bool,
 
-    /// Include instruction events and their times for code labels.
-    #[arg(long)]
-    pub event: bool,
-
-    /// Include program, arena, types, labels, ROM, RAM, metadata, and events.
+    /// Include the program, types, labels, ROM, RAM, metadata, and events.
     #[arg(long)]
     pub full: bool,
 
-    /// List the program map, opcodes, and data in the arena.
-    #[arg(long)]
-    pub arena: bool,
-
-    /// List the program section and its compiled opcodes.
+    /// List compiled opcodes.
     #[arg(long)]
     pub program: bool,
 
@@ -427,15 +420,15 @@ impl InfoArgs {
         setup: impl FnOnce(&mut Compiler) -> Result<()>,
     ) -> Result<()> {
         let full = self.full;
-        let arena = full || self.arena;
-        let program = full || self.program || arena;
-        let types = full || self.types;
-        let labels_table = full || self.labels;
-        let metadata = full || self.metadata;
+        let program = full || self.program || self.rom;
+        let types = full || self.types || self.rom;
+        let labels_table = full || self.labels || self.rom;
+        let metadata = full || self.metadata || self.rom;
+        let group = full || self.group;
         let labels = LabelDumpOptions {
-            rom: full || self.rom || arena || self.event,
-            ram: full || self.ram || arena || self.event,
-            events: full || self.event,
+            rom: full || self.rom || self.program,
+            ram: full || self.ram,
+            events: full,
         };
         let input = self.input.trim();
         let path = Path::new(input);
@@ -456,9 +449,42 @@ impl InfoArgs {
                 program,
                 types,
                 labels_table,
-                self.group,
+                group,
                 metadata,
+                match package
+                    .source_map
+                    .schedules
+                    .get(package.source_map.entry as usize)
+                    .and_then(|schedule| schedule.header.calendar_type)
+                {
+                    Some(nineto5_lang::CalendarType::Vec) => None,
+                    Some(calendar_type)
+                        if package.calendar_type == nineto5_lang::CalendarType::Vec =>
+                    {
+                        Some(CalendarLimits::for_type(calendar_type))
+                    }
+                    Some(_) => None,
+                    None if package.calendar_type == nineto5_lang::CalendarType::Vec => Some(
+                        CalendarLimits::for_type(nineto5_lang::CalendarType::Calendar32k),
+                    ),
+                    None => None,
+                },
             );
+            if package.calendar_type == nineto5_lang::CalendarType::Vec {
+                if let Some(calendar_type) = package
+                    .source_map
+                    .schedules
+                    .get(package.source_map.entry as usize)
+                    .and_then(|schedule| schedule.header.calendar_type)
+                    .filter(|calendar_type| *calendar_type != nineto5_lang::CalendarType::Vec)
+                {
+                    println!();
+                    bail!(
+                        "selected calendar type {} cannot fit this image; memory usage is shown above",
+                        calendar_type.name()
+                    );
+                }
+            }
             Ok(())
         } else {
             print_calendar_metadata_from_path(
@@ -468,7 +494,7 @@ impl InfoArgs {
                 program,
                 types,
                 labels_table,
-                self.group,
+                group,
                 metadata,
             )
         }
@@ -527,6 +553,7 @@ fn print_calendar_metadata_from_path(
         include_label_table,
         group_by_schedule,
         include_metadata,
+        None,
     );
     Ok(())
 }
@@ -541,6 +568,7 @@ pub fn print_calendar_metadata(package: &Package, include_schedules: bool) {
         false,
         false,
         false,
+        None,
     );
 }
 
@@ -553,64 +581,121 @@ fn print_calendar_metadata_with_labels(
     include_label_table: bool,
     group_by_schedule: bool,
     include_metadata: bool,
+    limits: Option<CalendarLimits>,
 ) {
     let color = std::io::stdout().is_terminal();
     let schedule = &package.source_map.schedules[package.source_map.entry as usize];
     let name = schedule.header.name.as_deref().unwrap_or("schedule");
-    print_info_field("name:", name, color);
-    print_info_field("calendar:", package.calendar_type().name(), color);
+    print_info_field("Name:", name, color);
     if let Some(mode) = schedule
         .header
         .extra
         .get("mode")
         .and_then(nineto5_lang::ScheduleHeaderValue::as_str)
     {
-        print_info_field("mode:", mode, color);
+        print_info_field("Mode:", mode, color);
     }
     let schedule_sizes = schedule_memory_sizes_bytes(package);
-    let calendar_used_words = calendar_used_words(package);
-    let calendar_used_bytes = calendar_used_words.saturating_mul(2);
-    let calendar_capacity_bytes = package.memory_words().saturating_mul(2);
+    let program_words = usize::from(package.source_map.program_size);
+    let rom_capacity_words = limits.map_or(package.memory_words(), |limit| limit.rom_words);
+    let program_capacity_words =
+        limits.map_or(package.program_capacity(), |limit| limit.program_words);
+    let rom_used_words = limits.map_or_else(
+        || calendar_used_words(package),
+        |limit| {
+            limit
+                .program_start_words
+                .saturating_add(program_words)
+                .saturating_add(nineto5_lang::calendar::CalendarMetadata::WORD_COUNT)
+        },
+    );
+    let calendar_used_rom_bytes = rom_used_words.saturating_mul(2);
+    let calendar_used_ram_bytes =
+        calendar_used_ram_bytes(package).saturating_add(if limits.is_some() { 3 } else { 0 });
+    let ram_capacity_bytes = limits.map_or(package.ram.len(), |limit| limit.ram_bytes);
+    let calendar_used_bytes = calendar_used_rom_bytes.saturating_add(calendar_used_ram_bytes);
+    let calendar_capacity_bytes = rom_capacity_words
+        .saturating_mul(2)
+        .saturating_add(ram_capacity_bytes);
     let calendar_used_percent = if calendar_capacity_bytes == 0 {
         0.0
     } else {
         calendar_used_bytes as f64 / calendar_capacity_bytes as f64 * 100.0
     };
     let total_labels = package.source_map.label_count();
-    let label_capacity = package.calendar_type().label_capacity();
+    let label_capacity = limits.map_or(package.label_capacity(), |limit| limit.label_slots);
     let total_label_percent = total_labels as f64 / label_capacity as f64 * 100.0;
-    print_info_field(
-        "size:",
+    print_limited_info_field(
+        "Memory:",
         &format!(
             "{calendar_used_bytes} / {calendar_capacity_bytes} B ({calendar_used_percent:.2}%)"
         ),
         color,
+        limits.is_some() && calendar_used_bytes > calendar_capacity_bytes,
     );
-    let total_types = package
-        .source_map
-        .type_count
-        .min(package.calendar_type().type_capacity());
-    let type_capacity = package.calendar_type().type_capacity();
+    let rom_percent = if rom_capacity_words == 0 {
+        0.0
+    } else {
+        rom_used_words as f64 / rom_capacity_words as f64 * 100.0
+    };
+    print_limited_info_field(
+        "ROM:",
+        &format!("{rom_used_words} / {rom_capacity_words} W ({rom_percent:.2}%)"),
+        color,
+        limits.is_some()
+            && (rom_used_words > rom_capacity_words || program_words > program_capacity_words),
+    );
+    let total_types = package.source_map.type_count;
+    let type_capacity = limits.map_or(package.type_capacity(), |limit| limit.type_slots);
     let total_type_percent = total_types as f64 / type_capacity as f64 * 100.0;
-    print_info_field(
-        "types:",
+    print_limited_info_field(
+        "Types:",
         &format!("{total_types} / {type_capacity} ({total_type_percent:.2}%)"),
         color,
+        limits.is_some() && total_types > type_capacity,
     );
-    print_info_field(
-        "labels:",
+    print_limited_info_field(
+        "Labels:",
         &format!(
             "{total_labels} / {} ({total_label_percent:.2}%)",
             label_capacity
         ),
         color,
+        limits.is_some() && total_labels > label_capacity,
     );
-    println!("{}", info_paint("schedules:", "1;36", color));
+    let ram_percent = if ram_capacity_bytes == 0 {
+        0.0
+    } else {
+        calendar_used_ram_bytes as f64 / ram_capacity_bytes as f64 * 100.0
+    };
+    print_limited_info_field(
+        "RAM:",
+        &format!("{calendar_used_ram_bytes} / {ram_capacity_bytes} B ({ram_percent:.2}%)"),
+        color,
+        limits.is_some() && calendar_used_ram_bytes > ram_capacity_bytes,
+    );
+    print_limited_info_field(
+        "Program:",
+        &format!("{program_words} / {program_capacity_words} W"),
+        color,
+        limits.is_some() && program_words > program_capacity_words,
+    );
+    println!("{}", info_paint("Schedules:", "1;36", color));
     for (index, schedule) in package.source_map.schedules.iter().enumerate() {
         let key = schedule.header.name.as_deref().unwrap_or("?");
+        let branch = if index + 1 == package.source_map.schedules.len() {
+            "└──"
+        } else {
+            "├──"
+        };
+        let child_prefix = if index + 1 == package.source_map.schedules.len() {
+            "    "
+        } else {
+            "│   "
+        };
         println!(
-            "  {} {}",
-            info_paint("-", "90", color),
+            "{} {}",
+            info_paint(branch, "90", color),
             info_paint(key, "1;32", color)
         );
         let version = schedule.header.version.as_deref().or_else(|| {
@@ -620,25 +705,33 @@ fn print_calendar_metadata_with_labels(
             }
         });
         if let Some(version) = version {
-            print_info_field("    version:", version, color);
+            print_info_tree_field(child_prefix, "├──", "Version:", version, color);
         }
-        print_info_field(
-            "    start:",
+        print_info_tree_field(
+            child_prefix,
+            "├──",
+            "Start:",
             &schedule_first_instruction(package, index)
                 .map(|address| format!("0x{address:04X}"))
                 .unwrap_or_else(|| "—".to_owned()),
             color,
         );
         let schedule_size_bytes = schedule_sizes.get(index).copied().unwrap_or(0);
-        let schedule_size_percent = if calendar_used_bytes > 0 {
-            schedule_size_bytes as f64 / calendar_used_bytes as f64 * 100.0
+        let schedule_size_percent = if calendar_used_rom_bytes > 0 {
+            schedule_size_bytes as f64 / calendar_used_rom_bytes as f64 * 100.0
         } else {
             0.0
         };
-        print_info_field(
-            "    size:",
+        print_info_tree_field(
+            child_prefix,
+            if include_schedules {
+                "├──"
+            } else {
+                "└──"
+            },
+            "Memory:",
             &format!(
-                "{schedule_size_bytes} / {calendar_used_bytes} B ({schedule_size_percent:.2}%)"
+                "{schedule_size_bytes} / {calendar_used_rom_bytes} B ({schedule_size_percent:.2}%)"
             ),
             color,
         );
@@ -661,16 +754,47 @@ fn print_calendar_metadata_with_labels(
         } else {
             0.0
         };
-        print_info_field(
-            "    labels:",
+        print_info_tree_field(
+            child_prefix,
+            if schedule
+                .header
+                .author
+                .as_deref()
+                .is_some_and(|s| !s.is_empty())
+                || schedule
+                    .header
+                    .blurb
+                    .as_deref()
+                    .is_some_and(|s| !s.is_empty())
+            {
+                "├──"
+            } else {
+                "└──"
+            },
+            "Labels:",
             &format!("{label_count} ({label_percent:.2}%)"),
             color,
         );
         if let Some(author) = schedule.header.author.as_deref().filter(|s| !s.is_empty()) {
-            print_info_field("    author:", author, color);
+            print_info_tree_field(
+                child_prefix,
+                if schedule
+                    .header
+                    .blurb
+                    .as_deref()
+                    .is_some_and(|s| !s.is_empty())
+                {
+                    "├──"
+                } else {
+                    "└──"
+                },
+                "Author:",
+                author,
+                color,
+            );
         }
         if let Some(blurb) = schedule.header.blurb.as_deref().filter(|s| !s.is_empty()) {
-            print_info_field("    blurb:", blurb, color);
+            print_info_tree_field(child_prefix, "└──", "Blurb:", blurb, color);
         }
     }
 
@@ -681,7 +805,7 @@ fn print_calendar_metadata_with_labels(
         || labels.events
         || include_metadata
     {
-        print_arena(
+        print_program(
             package,
             color,
             include_program,
@@ -690,11 +814,12 @@ fn print_calendar_metadata_with_labels(
             include_label_table,
             group_by_schedule,
             include_metadata,
+            limits,
         );
     }
 }
 
-fn print_arena(
+fn print_program(
     package: &Package,
     color: bool,
     include_program: bool,
@@ -703,18 +828,13 @@ fn print_arena(
     include_labels: bool,
     group_by_schedule: bool,
     include_metadata: bool,
+    limits: Option<CalendarLimits>,
 ) {
-    let arena_start = package.arena_start();
-    let opcode_start = arena_start;
+    let program_start = package.program_start();
+    let opcode_start = program_start;
     let opcode_limit = usize::from(package.source_map.opcode_end);
-    let day_map_start = usize::from(
-        package
-            .metadata()
-            .rom_end
-            .saturating_sub(package.source_map.program_map_size),
-    );
-    let opcode_end = arena_start + opcode_limit;
-    let data_end = usize::from(package.source_map.arena_size);
+    let opcode_end = program_start + opcode_limit;
+    let data_end = usize::from(package.source_map.program_size);
     println!();
 
     let opcode_starts: BTreeSet<_> = package
@@ -733,20 +853,27 @@ fn print_arena(
         .map(|slot| (slot.instruction, slot.source.raw.as_str()))
         .collect();
     let opcode_range = address_range(opcode_start as i32, opcode_end as i32);
-    let ram_start = usize::from(package.metadata().rom_end);
-    let calendar_words = package.calendar_type().memory_words();
-    let max_arena_words = calendar_words.saturating_sub(arena_start);
-    let arena_words = data_end.min(max_arena_words);
-    let memory_words = arena_start + arena_words;
+    let calendar_words = limits.map_or(package.memory_words(), |limit| limit.rom_words);
+    let max_program_words = limits.map_or(package.program_capacity(), |limit| limit.program_words);
+    let program_words = data_end;
+    let memory_words = limits.map_or_else(
+        || program_start + program_words + nineto5_lang::calendar::CalendarMetadata::WORD_COUNT,
+        |limit| {
+            limit
+                .program_start_words
+                .saturating_add(program_words)
+                .saturating_add(nineto5_lang::calendar::CalendarMetadata::WORD_COUNT)
+        },
+    );
     let memory_percent = memory_words as f64 / calendar_words as f64 * 100.0;
-    let type_capacity = package.calendar_type().type_capacity();
-    let label_capacity = package.calendar_type().label_capacity();
-    let type_count = package.source_map.type_count.min(type_capacity);
+    let type_capacity = limits.map_or(package.type_capacity(), |limit| limit.type_slots);
+    let label_capacity = limits.map_or(package.label_capacity(), |limit| limit.label_slots);
+    let type_count = package.source_map.type_count;
     let type_percent = type_count as f64 / type_capacity as f64 * 100.0;
     let label_count = package.source_map.label_count();
     let label_percent = label_count as f64 / label_capacity as f64 * 100.0;
     let opcode_words = usize::from(package.source_map.opcode_end);
-    let opcode_percent = opcode_words as f64 / max_arena_words as f64 * 100.0;
+    let opcode_percent = opcode_words as f64 / max_program_words as f64 * 100.0;
 
     println!();
     println!(
@@ -754,78 +881,112 @@ fn print_arena(
         info_paint("Memory:", "1;36", color),
         info_paint(
             format!(
-                "{memory_words} / {calendar_words} U14 words used ({memory_percent:.2}%; arena {}/{max_arena_words})",
-                package.source_map.arena_size,
+                "{memory_words} / {calendar_words} U14 words used ({memory_percent:.2}%; program {}/{max_program_words})",
+                package.source_map.program_size,
             ),
-            "39",
+            if limits.is_some()
+                && (memory_words > calendar_words || program_words > max_program_words)
+            {
+                "1;31"
+            } else {
+                "39"
+            },
             color
         ),
     );
-    if include_metadata {
-        let metadata_start = 0;
-        let metadata_end = 2;
-        let metadata_percent =
-            (metadata_end - metadata_start) as f64 / calendar_words as f64 * 100.0;
+    let rom_used_words = limits.map_or_else(
+        || calendar_used_words(package),
+        |limit| {
+            limit
+                .program_start_words
+                .saturating_add(program_words)
+                .saturating_add(nineto5_lang::calendar::CalendarMetadata::WORD_COUNT)
+        },
+    );
+    let rom_percent = rom_used_words as f64 / calendar_words as f64 * 100.0;
+    let has_rom_section =
+        include_types || include_labels || include_program || label_dump.rom || include_metadata;
+    if has_rom_section {
         println!(
-            "{}{} {} ({}):",
-            info_paint("|-- ", "90", color),
+            "{}{} {} {}:",
+            info_paint("├── ", "90", color),
             info_paint(
-                address_range(metadata_start as i32, metadata_end as i32),
-                "1;34",
+                address_range(0, rom_used_words as i32),
+                if limits.is_some() && rom_used_words > calendar_words {
+                    "1;31"
+                } else {
+                    "1;34"
+                },
                 color,
             ),
-            info_paint("Metadata", "33", color),
-            info_paint(format!("{metadata_percent:.2}%"), "39", color),
-        );
-        let metadata = package.metadata();
-        println!(
-            "{}{} {} 0x{:04X}",
-            info_paint("|   ", "90", color),
-            info_paint("|--", "90", color),
-            info_paint("start_address", "36", color),
-            metadata.start_address,
-        );
-        println!(
-            "{}{} {} 0x{:04X}",
-            info_paint("|   ", "90", color),
-            info_paint("`--", "90", color),
-            info_paint("rom_end", "36", color),
-            metadata.rom_end,
+            info_paint("ROM", "33", color),
+            info_paint(
+                format!("({rom_percent:.2}%)"),
+                if limits.is_some() && rom_used_words > calendar_words {
+                    "1;31"
+                } else {
+                    "39"
+                },
+                color,
+            ),
         );
     }
     if include_types {
         println!(
             "{}{} {} {}:",
-            info_paint("|-- ", "90", color),
-            info_paint(format!("{type_count}/{type_capacity}"), "1;34", color),
+            info_paint("│   ├── ", "90", color),
+            info_paint(
+                format!("{type_count}/{type_capacity}"),
+                if limits.is_some() && type_count > type_capacity {
+                    "1;31"
+                } else {
+                    "1;34"
+                },
+                color,
+            ),
             info_paint("Types", "33", color),
             info_paint(format!("({type_percent:.2}%)"), "39", color),
         );
 
-        let builtin_count = type_count.min(nineto5_lang::calendar::PRIMITIVE_CALENDAR_TYPES.len());
+        let builtin_indices: Vec<_> = package
+            .types()
+            .iter()
+            .take(type_count)
+            .enumerate()
+            .filter_map(|(index, kind)| {
+                nineto5_lang::calendar::PRIMITIVE_CALENDAR_TYPES
+                    .contains(kind)
+                    .then_some(index)
+            })
+            .collect();
+        let builtin_count = builtin_indices.len();
         if group_by_schedule {
             let mut types_by_schedule = BTreeMap::<u32, Vec<usize>>::new();
             for (index, schedule) in type_schedule_owners(package, type_count)
                 .into_iter()
                 .enumerate()
-                .skip(builtin_count)
             {
+                if package.types().get(index).is_some_and(|kind| {
+                    nineto5_lang::calendar::PRIMITIVE_CALENDAR_TYPES.contains(kind)
+                }) {
+                    continue;
+                }
                 types_by_schedule
                     .entry(schedule.unwrap_or(u32::MAX))
                     .or_default()
                     .push(index);
             }
             let root_child_count = builtin_count + types_by_schedule.len();
-            for index in 0..builtin_count {
+            for (builtin_ordinal, index) in builtin_indices.iter().copied().enumerate() {
                 print_type_row(
                     package,
                     index,
-                    if index + 1 == root_child_count {
-                        "`--"
+                    if builtin_ordinal + 1 == root_child_count {
+                        "└──"
                     } else {
-                        "|--"
+                        "├──"
                     },
-                    "|   ",
+                    "│   │   ",
                     color,
                 );
             }
@@ -842,8 +1003,16 @@ fn print_arena(
                 let percent = indices.len() as f64 / type_capacity as f64 * 100.0;
                 println!(
                     "{}{} {} {} ({}):",
-                    info_paint("|   ", "90", color),
-                    info_paint(if last_group { "`-- " } else { "|-- " }, "90", color),
+                    info_paint("│   │   ", "90", color),
+                    info_paint(
+                        if last_group {
+                            "└── "
+                        } else {
+                            "├── "
+                        },
+                        "90",
+                        color
+                    ),
                     info_paint(
                         format!("{}/{}", indices.len(), type_capacity),
                         "1;34",
@@ -852,15 +1021,19 @@ fn print_arena(
                     info_paint(schedule_name, "1;32", color),
                     info_paint(format!("{percent:.2}%"), "39", color),
                 );
-                let child_indent = if last_group { "|       " } else { "|   |   " };
+                let child_indent = if last_group {
+                    "│   │       "
+                } else {
+                    "│   │   │   "
+                };
                 for (ordinal, index) in indices.iter().copied().enumerate() {
                     print_type_row(
                         package,
                         index,
                         if ordinal + 1 == indices.len() {
-                            "`--"
+                            "└──"
                         } else {
-                            "|--"
+                            "├──"
                         },
                         child_indent,
                         color,
@@ -873,11 +1046,11 @@ fn print_arena(
                     package,
                     index,
                     if index + 1 == type_count {
-                        "`--"
+                        "└──"
                     } else {
-                        "|--"
+                        "├──"
                     },
-                    "|   ",
+                    "│   │   ",
                     color,
                 );
             }
@@ -887,8 +1060,16 @@ fn print_arena(
     if include_labels {
         println!(
             "{}{} {} {}:",
-            info_paint("|-- ", "90", color),
-            info_paint(format!("{label_count}/{label_capacity}"), "1;34", color),
+            info_paint("│   ├── ", "90", color),
+            info_paint(
+                format!("{label_count}/{label_capacity}"),
+                if limits.is_some() && label_count > label_capacity {
+                    "1;31"
+                } else {
+                    "1;34"
+                },
+                color,
+            ),
             info_paint("Labels", "33", color),
             info_paint(format!("({label_percent:.2}%)"), "39", color),
         );
@@ -920,11 +1101,11 @@ fn print_arena(
                 print_label_table_row(
                     package,
                     *index,
-                    "|   ",
+                    "│   │   ",
                     if ordinal + 1 == root_child_count {
-                        "`--"
+                        "└──"
                     } else {
-                        "|--"
+                        "├──"
                     },
                     color,
                 );
@@ -943,8 +1124,16 @@ fn print_arena(
                 let schedule_label_percent = indices.len() as f64 / label_capacity as f64 * 100.0;
                 println!(
                     "{}{} {} {} ({}):",
-                    info_paint("|   ", "90", color),
-                    info_paint(if last_schedule { "`-- " } else { "|-- " }, "90", color),
+                    info_paint("│   │   ", "90", color),
+                    info_paint(
+                        if last_schedule {
+                            "└── "
+                        } else {
+                            "├── "
+                        },
+                        "90",
+                        color
+                    ),
                     info_paint(
                         format!("{}/{}", indices.len(), label_capacity),
                         "1;34",
@@ -954,9 +1143,9 @@ fn print_arena(
                     info_paint(format!("{schedule_label_percent:.2}%"), "39", color),
                 );
                 let label_indent = if last_schedule {
-                    "|       "
+                    "│   │       "
                 } else {
-                    "|   |   "
+                    "│   │   │   "
                 };
                 for (label_ordinal, index) in indices.iter().enumerate() {
                     print_label_table_row(
@@ -964,9 +1153,9 @@ fn print_arena(
                         *index,
                         label_indent,
                         if label_ordinal + 1 == indices.len() {
-                            "`--"
+                            "└──"
                         } else {
-                            "|--"
+                            "├──"
                         },
                         color,
                     );
@@ -977,11 +1166,11 @@ fn print_arena(
                 print_label_table_row(
                     package,
                     index,
-                    "|   ",
+                    "│   │   ",
                     if ordinal + 1 == label_count {
-                        "`--"
+                        "└──"
                     } else {
-                        "|--"
+                        "├──"
                     },
                     color,
                 );
@@ -992,10 +1181,26 @@ fn print_arena(
     if include_program {
         println!(
             "{}{} {} {}:",
-            info_paint("|-- ", "90", color),
-            info_paint(opcode_range, "1;34", color),
+            info_paint("│   ├── ", "90", color),
+            info_paint(
+                opcode_range,
+                if limits.is_some() && opcode_words > max_program_words {
+                    "1;31"
+                } else {
+                    "1;34"
+                },
+                color,
+            ),
             info_paint("Program", "33", color),
-            info_paint(format!("({opcode_percent:.2}%)"), "39", color),
+            info_paint(
+                format!("({opcode_percent:.2}%)"),
+                if limits.is_some() && opcode_words > max_program_words {
+                    "1;31"
+                } else {
+                    "39"
+                },
+                color,
+            ),
         );
         print_opcode_listing(
             package,
@@ -1007,78 +1212,94 @@ fn print_arena(
     }
 
     if label_dump.rom {
-        let rom_words = ram_start.saturating_sub(day_map_start);
-        let rom_percent = rom_words as f64 / max_arena_words as f64 * 100.0;
-        println!(
-            "{}{} {} ({}):",
-            info_paint("|-- ", "90", color),
-            info_paint(
-                address_range(day_map_start as i32, ram_start as i32),
-                "1;34",
-                color
-            ),
-            info_paint("ROM", "33", color),
-            info_paint(format!("{rom_percent:.2}%"), "39", color),
-        );
-        for day in 0..usize::from(package.source_map.program_map_size) {
-            let offset = day_map_start + day;
-            let Some(&address) = package.calendar.get(offset) else {
-                continue;
-            };
-            let address = usize::from(address);
-            let arena_start = package.arena_start();
-            if address < arena_start
-                || address >= arena_start + usize::from(package.source_map.opcode_end)
-            {
-                continue;
-            }
-            let Ok(pc) = ArenaIndex::try_from(address) else {
-                continue;
-            };
-            let source_text = package
-                .source_map
-                .compiled_day_for_instruction(pc)
-                .and_then(|compiled_day| package.source_map.days.get(&compiled_day))
-                .and_then(|day| {
-                    day.slots
-                        .iter()
-                        .find(|slot| slot.instruction == pc && !slot.source.raw.is_empty())
-                })
-                .map(|slot| slot.source.raw.as_str())
-                .unwrap_or("");
-            println!(
-                "{} {} {} {}",
-                info_paint("|   |--", "90", color),
-                info_paint(format!("0x{day:04X}"), "34", color),
-                info_paint(source_text, "39", color),
-                info_paint(format!("[CalendarDay(0x{:04X})]", pc), "2", color,),
-            );
-        }
         if label_dump.includes(LabelGroup::Rom) || label_dump.events {
             print_memory_group_labels(
                 package,
                 LabelGroup::Rom,
                 label_dump,
                 color,
-                "|   ",
+                "│   │   ",
                 group_by_schedule,
             );
         }
     }
 
-    if label_dump.ram {
-        let ram_words = (arena_start + data_end).saturating_sub(ram_start);
-        let ram_percent = ram_words as f64 / max_arena_words as f64 * 100.0;
+    if include_metadata {
+        let metadata_start = package.metadata_start();
+        let metadata_end = metadata_start + nineto5_lang::calendar::CalendarMetadata::WORD_COUNT;
+        let metadata_percent =
+            (metadata_end - metadata_start) as f64 / calendar_words as f64 * 100.0;
         println!(
             "{}{} {} ({}):",
-            info_paint("|-- ", "90", color),
+            info_paint("│   ├── ", "90", color),
             info_paint(
-                address_range(ram_start as i32, (arena_start + data_end) as i32),
+                address_range(metadata_start as i32, metadata_end as i32),
                 "1;34",
                 color,
             ),
+            info_paint("Metadata", "33", color),
+            info_paint(format!("{metadata_percent:.2}%"), "39", color),
+        );
+        let metadata = package.metadata();
+        println!(
+            "{}{} {} 0x{:04X}",
+            info_paint("│   │   ", "90", color),
+            info_paint("├──", "90", color),
+            info_paint("start_address", "36", color),
+            metadata.start_address,
+        );
+    }
+
+    if label_dump.ram {
+        let value_end = package
+            .source_map
+            .labels
+            .iter()
+            .filter_map(|(index, _)| package.get_label(*index).ok())
+            .filter(|label| !is_code_label(package, label.kind))
+            .filter_map(|label| {
+                package
+                    .get_type_span(U14::from(label.kind))
+                    .ok()
+                    .map(|span| usize::from(label.day) + 1 + usize::from(span))
+            })
+            .max()
+            .unwrap_or(0);
+        let event_end = package
+            .source_map
+            .event_bytes
+            .keys()
+            .filter(|day| **day >= package.source_map.program_map_size)
+            .map(|day| usize::from(*day - package.source_map.program_map_size) + 1)
+            .max()
+            .unwrap_or(0);
+        let ram_used = value_end
+            .max(event_end)
+            .saturating_add(if limits.is_some() { 3 } else { 0 });
+        let ram_limit = limits.map_or(package.ram.len(), |limit| limit.ram_bytes);
+        let ram_percent = ram_used as f64 / ram_limit as f64 * 100.0;
+        println!(
+            "{}{} {} ({}):",
+            info_paint("├── ", "90", color),
+            info_paint(
+                address_range(0, ram_used as i32),
+                if limits.is_some() && ram_used > ram_limit {
+                    "1;31"
+                } else {
+                    "1;34"
+                },
+                color,
+            ),
             info_paint("RAM", "33", color),
-            info_paint(format!("{ram_percent:.2}%"), "39", color),
+            info_paint(
+                format!("{ram_percent:.2}%"),
+                if limits.is_some() && ram_used > ram_limit {
+                    "1;31"
+                } else {
+                    "39"
+                },
+                color,
+            ),
         );
         if label_dump.includes(LabelGroup::Ram) || label_dump.events {
             print_memory_group_labels(
@@ -1086,7 +1307,7 @@ fn print_arena(
                 LabelGroup::Ram,
                 label_dump,
                 color,
-                "|   ",
+                "│   ",
                 group_by_schedule,
             );
         }
@@ -1103,10 +1324,26 @@ fn print_opcode_listing(
     if opcode_starts.is_empty() {
         println!(
             "{}{}",
-            info_paint("|   `-- ", "90", color),
+            info_paint("│   │   └── ", "90", color),
             info_paint("(no opcode location metadata available)", "2", color)
         );
         return;
+    }
+
+    let mut labels_by_address = BTreeMap::<U14, Vec<String>>::new();
+    for index in package.source_map.label_indices() {
+        if !is_program_label(package, index) {
+            continue;
+        }
+        let Ok(label) = package.get_label(index) else {
+            continue;
+        };
+        if let Some(source) = package.source_map.labels.get(&index) {
+            labels_by_address
+                .entry(label.day)
+                .or_default()
+                .push(source.name.clone());
+        }
     }
 
     if group_by_schedule {
@@ -1139,7 +1376,7 @@ fn print_opcode_listing(
                 .copied()
                 .find(|offset| *offset > last_offset)
                 .map(usize::from)
-                .unwrap_or(package.arena_start() + usize::from(package.source_map.opcode_end));
+                .unwrap_or(package.program_start() + usize::from(package.source_map.opcode_end));
             let memory_range = address_range(usize::from(first_offset) as i32, end_offset as i32);
             let schedule_name = package
                 .source_map
@@ -1151,18 +1388,31 @@ fn print_opcode_listing(
             let percent = offsets.len() as f64 / opcode_starts.len() as f64 * 100.0;
             println!(
                 "{}{}{} {} ({}):",
-                info_paint("|   ", "90", color),
-                info_paint(if last_schedule { "`-- " } else { "|-- " }, "90", color),
+                info_paint("│   │   ", "90", color),
+                info_paint(
+                    if last_schedule {
+                        "└── "
+                    } else {
+                        "├── "
+                    },
+                    "90",
+                    color
+                ),
                 info_paint(memory_range, "1;34", color),
                 info_paint(schedule_name, "1;32", color),
                 info_paint(format!("{percent:.2}%"), "39", color),
             );
             let child_indent = if last_schedule {
-                "|       "
+                "│   │       "
             } else {
-                "|   |   "
+                "│   │   │   "
             };
             for (ordinal, offset) in offsets.iter().copied().enumerate() {
+                if let Some(labels) = labels_by_address.get(&offset) {
+                    for label in labels {
+                        print_program_label_row(color, label, child_indent, "├──");
+                    }
+                }
                 print_opcode_row(
                     package,
                     color,
@@ -1170,29 +1420,44 @@ fn print_opcode_listing(
                     opcode_sources,
                     child_indent,
                     if ordinal + 1 == offsets.len() {
-                        "`--"
+                        "└──"
                     } else {
-                        "|--"
+                        "├──"
                     },
                 );
             }
         }
     } else {
         for (index, offset) in opcode_starts.iter().copied().enumerate() {
+            if let Some(labels) = labels_by_address.get(&offset) {
+                for label in labels {
+                    print_program_label_row(color, label, "│   │   ", "├──");
+                }
+            }
             print_opcode_row(
                 package,
                 color,
                 offset,
                 opcode_sources,
-                "|   ",
+                "│   │   ",
                 if index + 1 == opcode_starts.len() {
-                    "`--"
+                    "└──"
                 } else {
-                    "|--"
+                    "├──"
                 },
             );
         }
     }
+}
+
+fn print_program_label_row(color: bool, label: &str, indent: &str, branch: &str) {
+    println!(
+        "{}{} {} {}",
+        info_paint(indent, "90", color),
+        info_paint(branch, "90", color),
+        info_paint("label", "35", color),
+        info_paint(label, "39", color),
+    );
 }
 
 fn print_opcode_row(
@@ -1203,15 +1468,15 @@ fn print_opcode_row(
     indent: &str,
     branch: &str,
 ) {
-    let arena_start = package.arena_start();
-    let Some(relative_offset) = usize::from(offset).checked_sub(arena_start) else {
+    let program_start = package.program_start();
+    let Some(relative_offset) = usize::from(offset).checked_sub(program_start) else {
         return;
     };
-    let Some(&word) = package.arena_words().get(relative_offset) else {
+    let Some(&word) = package.program_words().get(relative_offset) else {
         return;
     };
     let opcode_argument = if Bytecode::opcode_has_argument(word) {
-        package.arena_words().get(relative_offset + 1).copied()
+        package.program_words().get(relative_offset + 1).copied()
     } else {
         None
     };
@@ -1271,12 +1536,16 @@ fn print_label_table_row(package: &Package, index: U14, indent: &str, branch: &s
         .map(|label| label.bare_name())
         .unwrap_or("?");
     let type_name = label_kind_name(
-        ArenaIndex::from(target.kind),
+        U14::from(target.kind),
         &package.types(),
         package.type_spans(),
         &package.source_map.record_types,
     );
-    let address = usize::from(target.day);
+    let address = if is_code_label(package, target.kind) {
+        format!("ROM word 0x{:04X}", target.day)
+    } else {
+        format!("RAM byte 0x{:04X}", target.day)
+    };
     println!(
         "{}{} {} {} {} {}",
         info_paint(indent, "90", color),
@@ -1284,13 +1553,22 @@ fn print_label_table_row(package: &Package, index: U14, indent: &str, branch: &s
         info_paint(index.to_string(), "34", color),
         info_paint(type_name, "35", color),
         info_paint(label_name, "39", color),
-        info_paint(format!("-> 0x{address:04X}"), "2", color),
+        info_paint(format!("-> {address}"), "2", color),
     );
 }
 
 fn type_schedule_owners(package: &Package, type_count: usize) -> Vec<Option<u32>> {
     let types = package.types();
-    let builtin_count = nineto5_lang::calendar::PRIMITIVE_CALENDAR_TYPES.len();
+    let builtins: Vec<_> = types
+        .iter()
+        .take(type_count)
+        .enumerate()
+        .filter_map(|(index, kind)| {
+            nineto5_lang::calendar::PRIMITIVE_CALENDAR_TYPES
+                .contains(kind)
+                .then_some(index)
+        })
+        .collect();
     let mut owners = vec![None; type_count];
     let schedule_indices: BTreeMap<String, u32> = package
         .source_map
@@ -1336,7 +1614,7 @@ fn type_schedule_owners(package: &Package, type_count: usize) -> Vec<Option<u32>
     }
 
     while let Some((index, schedule)) = pending.pop() {
-        if index < builtin_count || index >= type_count || owners[index].is_some() {
+        if builtins.contains(&index) || index >= type_count || owners[index].is_some() {
             continue;
         }
         owners[index] = Some(schedule);
@@ -1370,7 +1648,7 @@ fn info_label_name(
 }
 
 fn info_type_name(
-    index: ArenaIndex,
+    index: U14,
     types: &[CalendarValueType],
     spans: &[U14],
     records: &[nineto5_lang::RecordType],
@@ -1381,19 +1659,19 @@ fn info_type_name(
             let target = kind.pointer_target().unwrap_or_default();
             format!(
                 "{}*",
-                info_type_name(ArenaIndex::from(target), types, spans, records, color)
+                info_type_name(U14::from(target), types, spans, records, color)
             )
         }
         Some(kind) if kind.is_array() => {
             let element = kind.array_element().unwrap_or_default();
             format!(
                 "{}[{}]",
-                info_type_name(ArenaIndex::from(element), types, spans, records, color),
-                array_length_for_cli(index, ArenaIndex::from(element), spans),
+                info_type_name(U14::from(element), types, spans, records, color),
+                array_length_for_cli(index, U14::from(element), spans),
             )
         }
         Some(kind) if kind.is_record() => info_record_name(
-            ArenaIndex::from(kind.record_index().unwrap_or_default()),
+            U14::from(kind.record_index().unwrap_or_default()),
             records,
             color,
         ),
@@ -1401,7 +1679,7 @@ fn info_type_name(
     }
 }
 
-fn info_record_name(id: ArenaIndex, records: &[nineto5_lang::RecordType], color: bool) -> String {
+fn info_record_name(id: U14, records: &[nineto5_lang::RecordType], color: bool) -> String {
     let Some(record) = records.get(id as usize) else {
         return info_paint(format!("record#{id}"), "39", color);
     };
@@ -1430,8 +1708,9 @@ fn print_memory_group_labels(
                     let target = calendar.get_label(label_index).ok()?;
                     let source = package.source_map.labels.get(&label_index)?;
                     (source.schedule == schedule_index as u32
-                        && label_group(calendar, &target) == group)
-                        .then_some((usize::from(label_index), target, source))
+                        && label_group(calendar, &target) == group
+                        && !(group == LabelGroup::Rom && is_code_label(calendar, target.kind)))
+                    .then_some((usize::from(label_index), target, source))
                 })
                 .collect();
             (!targets.is_empty()).then_some((schedule, targets))
@@ -1450,13 +1729,17 @@ fn print_memory_group_labels(
 
     for (schedule_index, (schedule, targets)) in schedules.iter().enumerate() {
         let last_schedule = schedule_index + 1 == schedules.len();
-        let branch = if last_schedule { "`-- " } else { "|-- " };
+        let branch = if last_schedule {
+            "└── "
+        } else {
+            "├── "
+        };
         let child_indent = if last_schedule {
             format!("{indent}    ")
         } else {
             format!("{indent}|   ")
         };
-        let (range_start, range_end) = schedule_label_bounds(targets, calendar);
+        let (range_start, range_end) = schedule_label_bounds(targets, calendar, group);
         let percent = (range_end - range_start) as f64 / (U14_MAX as f64 + 1.0) * 100.0;
         println!(
             "{}{}{} {} ({}):",
@@ -1488,8 +1771,7 @@ fn print_memory_label_targets(
 ) {
     let calendar = package;
     for (target_index, (_, target, source)) in targets.iter().enumerate() {
-        let target_kind =
-            CalendarValueType::from_slice(ArenaIndex::from(target.kind), &calendar.types());
+        let target_kind = CalendarValueType::from_slice(U14::from(target.kind), &calendar.types());
         let events = if options.events && target_kind == Some(CalendarValueType::Label) {
             label_event_lines(package, source)
         } else {
@@ -1497,18 +1779,18 @@ fn print_memory_label_targets(
         };
         let last_target = target_index + 1 == targets.len();
         let target_branch = if last_target && events.is_empty() {
-            "`-- "
+            "└── "
         } else {
-            "|-- "
+            "├── "
         };
         println!(
             "{}{}{} {} {}",
             info_paint(indent, "90", color),
             info_paint(target_branch, "90", color),
-            info_paint(format!("0x{:04X}", target.day), "34", color),
+            info_paint(format!("0x{:04X}", target.day), "34", color,),
             info_paint(
                 label_kind_name(
-                    ArenaIndex::from(target.kind),
+                    U14::from(target.kind),
                     &calendar.types(),
                     calendar.type_spans(),
                     &package.source_map.record_types,
@@ -1529,9 +1811,9 @@ fn print_memory_label_targets(
                 info_paint(&event_indent, "90", color),
                 info_paint(
                     if event_index + 1 == events.len() {
-                        "`-- "
+                        "└── "
                     } else {
-                        "|-- "
+                        "├── "
                     },
                     "90",
                     color,
@@ -1543,15 +1825,15 @@ fn print_memory_label_targets(
 }
 
 fn decode_instruction_args(package: &Package, offset: U14, opcode: Bytecode) -> Vec<String> {
-    let arena = package.arena_words();
-    let Some(relative_offset) = usize::from(offset).checked_sub(package.arena_start()) else {
+    let program = package.program_words();
+    let Some(relative_offset) = usize::from(offset).checked_sub(package.program_start()) else {
         return vec!["<invalid instruction address>".to_owned()];
     };
     let mut cursor = relative_offset + 1 + usize::from(opcode.opcode_argument().is_some());
     let mut args = Vec::new();
 
     if opcode.has_operand() {
-        let Some(&operand) = arena.get(cursor) else {
+        let Some(&operand) = program.get(cursor) else {
             return vec!["<truncated operand>".to_owned()];
         };
         cursor += 1;
@@ -1573,7 +1855,8 @@ fn decode_instruction_args(package: &Package, offset: U14, opcode: Bytecode) -> 
     }
 
     if opcode.has_branch_expression() {
-        let Some((expression, words_read)) = arena.get(cursor..).and_then(decode_branch_expression)
+        let Some((expression, words_read)) =
+            program.get(cursor..).and_then(decode_branch_expression)
         else {
             args.push("<truncated branch expression>".to_owned());
             return args;
@@ -1647,22 +1930,22 @@ fn format_branch_expression(expression: BranchExpression) -> String {
 }
 
 fn read_record_path(package: &Package, cursor: &mut usize) -> Option<Vec<String>> {
-    let arena = package.arena_words();
+    let program = package.program_words();
     let mut path = Vec::new();
     loop {
-        let &word = arena.get(*cursor)?;
+        let &word = program.get(*cursor)?;
         *cursor += 1;
         let step = decode_record_path_step(word)?;
         match step {
             RecordPathStep::Offset => {
-                let &offset = arena.get(*cursor)?;
+                let &offset = program.get(*cursor)?;
                 *cursor += 1;
                 path.push(format!("Offset({offset})"));
             }
             RecordPathStep::IndexLabel => {
-                let &label = arena.get(*cursor)?;
-                let &stride = arena.get(*cursor + 1)?;
-                let &length = arena.get(*cursor + 2)?;
+                let &label = program.get(*cursor)?;
+                let &stride = program.get(*cursor + 1)?;
+                let &length = program.get(*cursor + 2)?;
                 *cursor += 3;
                 path.push(format!(
                     "IndexLabel(0x{label:04X}, stride={stride}, length={length})"
@@ -1671,13 +1954,13 @@ fn read_record_path(package: &Package, cursor: &mut usize) -> Option<Vec<String>
             RecordPathStep::Dereference => path.push("Dereference".to_owned()),
             RecordPathStep::Reference => path.push("Reference".to_owned()),
             RecordPathStep::Length => {
-                let &length = arena.get(*cursor)?;
+                let &length = program.get(*cursor)?;
                 *cursor += 1;
                 path.push(format!("Length({length}) -> U14"));
                 return Some(path);
             }
             RecordPathStep::Stop => {
-                let &type_index = arena.get(*cursor)?;
+                let &type_index = program.get(*cursor)?;
                 *cursor += 1;
                 path.push(format!("Stop; Type({type_index})"));
                 return Some(path);
@@ -1688,6 +1971,24 @@ fn read_record_path(package: &Package, cursor: &mut usize) -> Option<Vec<String>
 
 fn print_info_field(key: &str, value: &str, color: bool) {
     println!("{} {}", info_paint(key, "36;1", color), value);
+}
+
+fn print_limited_info_field(key: &str, value: &str, color: bool, exceeded: bool) {
+    println!(
+        "{} {}",
+        info_paint(key, "36;1", color),
+        info_paint(value, if exceeded { "1;31" } else { "39" }, color),
+    );
+}
+
+fn print_info_tree_field(indent: &str, branch: &str, key: &str, value: &str, color: bool) {
+    println!(
+        "{}{} {} {}",
+        info_paint(indent, "90", color),
+        info_paint(branch, "90", color),
+        info_paint(key, "36;1", color),
+        value,
+    );
 }
 
 fn info_paint(value: impl std::fmt::Display, ansi_style: &str, enabled: bool) -> String {
@@ -1702,24 +2003,26 @@ fn info_paint(value: impl std::fmt::Display, ansi_style: &str, enabled: bool) ->
 fn schedule_label_bounds(
     targets: &[(usize, nineto5_lang::Label, &nineto5_lang::SourceMapLabel)],
     calendar: &Package,
+    group: LabelGroup,
 ) -> (i32, i32) {
-    let start = targets
-        .iter()
+    let relevant_targets = targets.iter().filter(|(_, target, _)| match group {
+        LabelGroup::Rom => is_code_label(calendar, target.kind),
+        LabelGroup::Ram => !is_code_label(calendar, target.kind),
+    });
+    let start = relevant_targets
+        .clone()
         .map(|(_, target, _)| i32::from(target.day))
         .min()
         .unwrap_or(0);
-    let end = targets
-        .iter()
+    let end = relevant_targets
         .map(|(_, target, _)| {
-            i32::from(target.day)
-                + i32::from(
-                    CalendarValueType::span_at(
-                        ArenaIndex::from(target.kind),
-                        calendar.type_spans(),
-                    )
-                    .unwrap_or(1)
-                    .max(1),
-                )
+            let span = i32::from(
+                calendar
+                    .get_type_span(U14::from(target.kind))
+                    .unwrap_or(U14::from(1u8))
+                    .max(U14::from(1u8)),
+            );
+            i32::from(target.day) + span + if group == LabelGroup::Ram { 1 } else { 0 }
         })
         .max()
         .unwrap_or(start);
@@ -1738,7 +2041,7 @@ fn address_range(start: i32, end: i32) -> String {
 }
 
 fn label_group(calendar: &Package, target: &nineto5_lang::Label) -> LabelGroup {
-    if CalendarValueType::from_slice(ArenaIndex::from(target.kind), &calendar.types())
+    if CalendarValueType::from_slice(U14::from(target.kind), &calendar.types())
         == Some(CalendarValueType::Label)
     {
         LabelGroup::Rom
@@ -1748,7 +2051,7 @@ fn label_group(calendar: &Package, target: &nineto5_lang::Label) -> LabelGroup {
 }
 
 fn label_kind_name(
-    index: ArenaIndex,
+    index: U14,
     types: &[CalendarValueType],
     spans: &[U14],
     records: &[nineto5_lang::RecordType],
@@ -1767,26 +2070,25 @@ fn label_kind_name(
             let target = kind.pointer_target().unwrap_or_default();
             format!(
                 "{}*",
-                label_kind_name(ArenaIndex::from(target), types, spans, records)
+                label_kind_name(U14::from(target), types, spans, records)
             )
         }
         Some(kind) if kind.is_array() => {
             let element = kind.array_element().unwrap_or_default();
             format!(
                 "{}[{}]",
-                label_kind_name(ArenaIndex::from(element), types, spans, records),
-                array_length_for_cli(index, ArenaIndex::from(element), spans),
+                label_kind_name(U14::from(element), types, spans, records),
+                array_length_for_cli(index, U14::from(element), spans),
             )
         }
-        Some(kind) if kind.is_record() => record_name(
-            ArenaIndex::from(kind.record_index().unwrap_or_default()),
-            records,
-        ),
+        Some(kind) if kind.is_record() => {
+            record_name(U14::from(kind.record_index().unwrap_or_default()), records)
+        }
         Some(_) | None => "<invalid-type>".to_owned(),
     }
 }
 
-fn array_length_for_cli(index: ArenaIndex, element: ArenaIndex, spans: &[U14]) -> U14 {
+fn array_length_for_cli(index: U14, element: U14, spans: &[U14]) -> U14 {
     let total = CalendarValueType::span_at(index, spans).unwrap_or(0);
     let stride = CalendarValueType::span_at(element, spans)
         .unwrap_or(0)
@@ -1794,7 +2096,7 @@ fn array_length_for_cli(index: ArenaIndex, element: ArenaIndex, spans: &[U14]) -
     total / stride
 }
 
-fn record_name(id: ArenaIndex, records: &[nineto5_lang::RecordType]) -> String {
+fn record_name(id: U14, records: &[nineto5_lang::RecordType]) -> String {
     records
         .get(id as usize)
         .map(|record| record.name.clone())
@@ -1845,22 +2147,49 @@ fn label_event_lines(package: &Package, label: &nineto5_lang::SourceMapLabel) ->
 
 /// Count populated words across the calendar's independent memory sections.
 fn calendar_used_words(package: &Package) -> usize {
-    let metadata_words: usize = 2;
+    let metadata_words = nineto5_lang::calendar::CalendarMetadata::WORD_COUNT;
     let type_words = package
         .source_map
         .type_count
-        .min(package.calendar_type().type_capacity())
+        .min(package.type_capacity())
         .saturating_mul(2);
     let label_words = package
         .source_map
         .label_count()
-        .min(package.calendar_type().label_capacity());
-    let arena_words =
-        usize::from(package.source_map.arena_size).min(package.calendar_type().arena_capacity());
+        .min(package.label_capacity());
+    let program_words =
+        usize::from(package.source_map.program_size).min(package.program_capacity());
     metadata_words
         .saturating_add(type_words)
-        .saturating_add(label_words)
-        .saturating_add(arena_words)
+        .saturating_add(label_words.saturating_mul(2))
+        .saturating_add(program_words)
+}
+
+/// Count the high-water mark of populated RAM bytes across values and events.
+fn calendar_used_ram_bytes(package: &Package) -> usize {
+    let value_end = package
+        .source_map
+        .labels
+        .iter()
+        .filter_map(|(index, _)| package.get_label(*index).ok())
+        .filter(|label| !is_code_label(package, label.kind))
+        .filter_map(|label| {
+            package
+                .get_type_span(U14::from(label.kind))
+                .ok()
+                .map(|span| usize::from(label.day) + 1 + usize::from(span))
+        })
+        .max()
+        .unwrap_or(0);
+    let event_end = package
+        .source_map
+        .event_bytes
+        .keys()
+        .filter(|day| **day >= package.source_map.program_map_size)
+        .map(|day| usize::from(*day - package.source_map.program_map_size) + 1)
+        .max()
+        .unwrap_or(0);
+    value_end.max(event_end).min(package.ram.len())
 }
 
 /// First encoded ROM instruction address belonging to a schedule.
@@ -1888,14 +2217,8 @@ fn schedule_memory_sizes_bytes(package: &Package) -> Vec<usize> {
     let schedules = &package.source_map.schedules;
     let mut words = vec![0usize; schedules.len()];
 
-    // One ROM program-map word is reserved for each logical day in a schedule.
-    for (index, schedule) in schedules.iter().enumerate() {
-        words[index] = words[index].saturating_add(schedule.span as usize);
-    }
-
-    // Each linked label uses one label-table word. Data labels also own their
-    // declared RAM span; code labels resolve into the ROM region instead.
-    let rom_end = usize::from(package.metadata().rom_end);
+    // Each linked label uses one address word and one type word. Data labels
+    // also own their type prefix and payload bytes in RAM.
     for label_index in package.source_map.label_indices() {
         let Some(label_source) = package.source_map.labels.get(&label_index) else {
             continue;
@@ -1903,25 +2226,21 @@ fn schedule_memory_sizes_bytes(package: &Package) -> Vec<usize> {
         let Some(size) = words.get_mut(label_source.schedule as usize) else {
             continue;
         };
-        *size = size.saturating_add(1);
+        *size = size.saturating_add(2);
         let Ok(target) = package.get_label(label_index) else {
             continue;
         };
-        if usize::from(target.day) >= rom_end {
+        if !is_code_label(package, target.kind) {
             let span = package
                 .get_type_span(U14::from(target.kind))
-                .map_or(1, usize::from)
-                .max(1);
-            *size = size.saturating_add(span);
+                .map_or(0, usize::from);
+            *size = size.saturating_add(span.saturating_add(2) / 2);
         }
     }
 
     // Non-primitive type descriptors and spans each occupy one word. Shared
     // types are attributed once to the first owning schedule in the source map.
-    let type_count = package
-        .source_map
-        .type_count
-        .min(package.calendar_type().type_capacity());
+    let type_count = package.source_map.type_count.min(package.type_capacity());
     for owner in type_schedule_owners(package, type_count)
         .into_iter()
         .flatten()
@@ -1942,7 +2261,7 @@ fn schedule_memory_sizes_bytes(package: &Package) -> Vec<usize> {
         .filter(|address| *address != 0)
         .collect();
     let opcode_end = package
-        .arena_start()
+        .program_start()
         .saturating_add(usize::from(package.source_map.opcode_end));
     let starts: Vec<_> = starts.into_iter().collect();
     for (position, start) in starts.iter().copied().enumerate() {
@@ -1968,6 +2287,16 @@ fn schedule_memory_sizes_bytes(package: &Package) -> Vec<usize> {
         .into_iter()
         .map(|word_count| word_count.saturating_mul(2))
         .collect()
+}
+
+fn is_code_label(package: &Package, kind: u8) -> bool {
+    package.get_type(U14::from(kind)).ok() == Some(CalendarValueType::Label)
+}
+
+fn is_program_label(package: &Package, index: U14) -> bool {
+    package
+        .get_label(index)
+        .is_ok_and(|label| is_code_label(package, label.kind))
 }
 
 fn validate_schedule_rel_path(key: &str) -> Result<()> {

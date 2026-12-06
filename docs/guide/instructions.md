@@ -27,19 +27,23 @@ value; instructions that accept an integer address read its typed value.
 | `underbook [value or address]` | Subtract from the data pointer at the active width. |
 | `recur <value or address>` | Multiply the data pointer at the active width, wrapping the result. |
 | `settle [address]` | Bare form replaces the data pointer value with its absolute value; address form reads the address value and stores its absolute value at the data pointer. |
-| `allot <value or address>` | Divide the value at the data pointer by the operand; store the quotient at DP and push the remainder. An address operand supplies the divisor and remains unchanged. |
 | `inc <address>` | Increment the addressed active-width value in place; the data pointer does not move. |
 | `dec <address>` | Decrement the addressed active-width value in place; the data pointer does not move. |
 | `shift [roll] [by value or address]` | Shift the active-width value; signed direction/count chooses left or right. `roll` wraps bits within the selected width. |
 | `compare <value or address>` | Save a typed value for later conditional transfers without changing calendar data. |
 
-Conditional `handoff`, `consult`, `return`, and `halt` can compare the current data pointer value with the value saved by `compare`, using `==`, `!=`, `<`, `>`, `<=`, or `>=`. All four also accept an inline value or address, such as `if == 0` or `if != Limit`; the resolved operand becomes the saved comparison for a following relational condition. The expression is encoded in instruction-arena extension words. The `true` and `false` conditions directly test for a nonzero or zero data pointer value. See [control flow](control-flow.md) and the generated [instruction set catalog](/9to5_instruction_set.html).
+Conditional `handoff`, `consult`, `return`, and `halt` can compare the current data pointer value with the value saved by `compare`, using `==`, `!=`, `<`, `>`, `<=`, or `>=`. All four also accept an inline value or address, such as `if == 0` or `if != Limit`; the resolved operand becomes the saved comparison for a following relational condition. The expression is encoded in instruction stream extension words. The `true` and `false` conditions directly test for a nonzero or zero data pointer value. See [control flow](control-flow.md) and the generated [instruction set catalog](/9to5_instruction_set.html).
 
 ## Input, output, and control
 
 | Instruction | Purpose |
 | --- | --- |
-| `shelve [value or address]` / `unshelve [address or discard]` | Push or pop typed values on the normal stack. |
+| `shelve [value or address]` / `unshelve [address or discard]` | Push or pop typed values on the normal stack. `unshelve as` uses the type tag at the data pointer to interpret the stack payload; `unshelve as <type>` uses the supplied type instead. A value or address operand must yield a `type` value. |
+
+> [!WARNING]
+> `unshelve as` is dangerous: its requested span may consume only part of a
+> stack value and corrupt the remaining stack data. Use it only when you know
+> the stack layout.
 | `handoff <address> [if condition]` | Branch to a whole-day label address when its condition passes. |
 | `consult <address> [if condition]` | Call a whole-day label address, saving return context and the compare value. |
 | `return [if condition]` | Return from a consult when its condition passes. |

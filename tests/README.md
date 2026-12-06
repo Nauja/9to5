@@ -28,7 +28,7 @@ to it. Fixtures are standalone source schedules; they do not depend on
 | Fixture | Instruction coverage and cases |
 | --- | --- |
 | `instructions/data-operations.9t5` | `on`, `book`, `book not`, `book flip`, `free`; small and extended immediates, signed and float values, copying from a label, busy-bit operations. |
-| `instructions/arithmetic.9t5` | `overbook`, `underbook`, `recur`, `settle`, `allot`, `inc`, `dec`; overflow/underflow, address operands, signed minimum, quotient/remainder, and cursor preservation. |
+| `instructions/arithmetic.9t5` | `overbook`, `underbook`, `recur`, `settle`, `inc`, `dec`, and the `div` syscall; overflow/underflow, address operands, signed minimum, quotient/remainder, and cursor preservation. |
 | `instructions/calendar-operations.9t5` | `merge`, `swap`, `shift`; OR/XOR/AND, left/right shifts, rotations, zero shift, and swapping values. |
 | `instructions/control-flow.9t5` | `compare`, `handoff`, `consult`, `return`, `halt`; inline and saved comparisons, all relations, booleans, and return from a call. |
 | `instructions/stack.9t5` | `shelve`, `unshelve`; bare data, immediates, addresses, typed pointers, destination conversion, and discard. |

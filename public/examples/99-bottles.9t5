@@ -1,7 +1,6 @@
 name: NinetyNineBottles
 author: "9to5"
 blurb: Sing the 99 bottles song with a countdown loop
-calendar: 16k
 ---
 # Print each verse, using separate text for one bottle and no bottles.
 Mon 30 Nov 2026 Main:

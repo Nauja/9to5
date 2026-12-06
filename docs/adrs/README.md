@@ -15,3 +15,4 @@ typed data, and language tooling.
 - [010 — Source text in calendars](010-source-text-in-calendar.md)
 - [011 — Source maps in compiled packages](011-source-map-in-calendar.md)
 - [012 — Brainfuck schedule conversion](012-brainfuck-schedule-conversion.md)
+- [013 — Host-owned syscall dispatch](013-host-owned-syscall-dispatch.md)

@@ -1,4 +1,4 @@
-//! HTTP(S) `.9t5c` / packaged PNG → [`Calendar16k`].
+//! HTTP(S) `.9t5c` / packaged PNG → [`Calendar32k`].
 
 use std::io::Read;
 

@@ -1,7 +1,7 @@
 //! Display-oriented helpers for compiled packages.
 
 use nineto5_core::{CalendarDay, U14, U7, U7_MAX};
-use nineto5_lang::{Calendar, Label, Memory, Package};
+use nineto5_lang::{Label, Memory, Package};
 
 /// Convenience operations used by SCK metadata views and diagnostics.
 pub trait PackageDisplay {
@@ -20,8 +20,16 @@ impl PackageDisplay for Package {
         if day < 0 {
             return 0;
         }
-        self.calendar
-            .get(day as usize)
+        let day = day as usize;
+        if day >= usize::from(self.source_map.program_map_size) {
+            return self
+                .ram
+                .get(day - usize::from(self.source_map.program_map_size))
+                .copied()
+                .unwrap_or(0);
+        }
+        self.rom
+            .get(day)
             .map(|word| (word & U14::from(U7_MAX)) as U7)
             .unwrap_or(0)
     }

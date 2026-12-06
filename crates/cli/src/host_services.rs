@@ -1,4 +1,4 @@
-use nineto5_lang::{IoReadError, IoService, MachineError, Memory, SourceMap};
+use nineto5_lang::{IoReadError, MachineError, Memory, PrintService, ReadService, SourceMap};
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex};
 
@@ -52,12 +52,13 @@ impl BriefQueue {
 
 /// Character I/O adapter used by the machine's built-in I/O syscalls.
 /// The optional queues keep the TUI's input popup and output panel nonblocking.
+#[derive(Clone)]
 pub struct CliIoService {
     input: Option<Arc<Mutex<BriefQueue>>>,
     output: Option<Arc<Mutex<Vec<String>>>>,
-    unread: Mutex<Option<char>>,
-    pending_output: Mutex<String>,
-    source_map: Mutex<SourceMap>,
+    unread: Arc<Mutex<Option<char>>>,
+    pending_output: Arc<Mutex<String>>,
+    source_map: Arc<Mutex<SourceMap>>,
 }
 
 impl Default for CliIoService {
@@ -65,15 +66,15 @@ impl Default for CliIoService {
         Self {
             input: None,
             output: None,
-            unread: Mutex::new(None),
-            pending_output: Mutex::new(String::new()),
-            source_map: Mutex::new(SourceMap::default()),
+            unread: Arc::new(Mutex::new(None)),
+            pending_output: Arc::new(Mutex::new(String::new())),
+            source_map: Arc::new(Mutex::new(SourceMap::default())),
         }
     }
 }
 
 impl CliIoService {
-    #[cfg(feature = "tui")]
+    #[cfg(any(feature = "tui", feature = "sck"))]
     pub(crate) fn with_queues(
         input: Arc<Mutex<BriefQueue>>,
         output: Arc<Mutex<Vec<String>>>,
@@ -82,7 +83,7 @@ impl CliIoService {
         Self {
             input: Some(input),
             output: Some(output),
-            source_map: Mutex::new(source_map.clone()),
+            source_map: Arc::new(Mutex::new(source_map.clone())),
             ..Self::default()
         }
     }
@@ -92,7 +93,7 @@ impl CliIoService {
     }
 }
 
-impl IoService for CliIoService {
+impl PrintService for CliIoService {
     fn print_trace(&self, instruction_pointers: &[u16]) {
         let source = self.source_map.lock().unwrap_or_else(|e| e.into_inner());
         self.pending_output
@@ -144,7 +145,9 @@ impl IoService for CliIoService {
             let _ = stdout.flush();
         }
     }
+}
 
+impl ReadService for CliIoService {
     fn read(&self) -> Result<char, IoReadError> {
         if let Some(character) = self.unread.lock().unwrap_or_else(|e| e.into_inner()).take() {
             return Ok(character);

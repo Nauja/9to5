@@ -27,6 +27,9 @@ type SckWasmModule = {
 
 type WasmMachineApi = {
   runBounded(maxSteps: number): number;
+  dispatchPendingSyscall(): void;
+  pendingSleepMillis(): number | undefined;
+  completeTaskRootReturn(): void;
   pushInput(text: string): void;
   snapshot(): MachineSnapshot;
   free(): void;
@@ -34,13 +37,38 @@ type WasmMachineApi = {
 
 /** Bounded text-only machine hosted by the SCK WASM module. */
 export class SckMachine {
+  private disposed = false;
+
   constructor(private readonly machine: WasmMachineApi) {}
 
   runBounded(maxSteps: number): number { return this.machine.runBounded(maxSteps); }
+  async dispatchPendingSyscall(signal?: AbortSignal): Promise<void> {
+    const millis = this.machine.pendingSleepMillis();
+    if (millis != null) {
+      if (signal?.aborted || this.disposed) return;
+      const completed = await new Promise<boolean>((resolve) => {
+        const timer = setTimeout(() => {
+          signal?.removeEventListener('abort', abort);
+          resolve(true);
+        }, millis);
+        const abort = () => {
+          clearTimeout(timer);
+          resolve(false);
+        };
+        signal?.addEventListener('abort', abort, { once: true });
+      });
+      if (!completed || this.disposed) return;
+    }
+    this.machine.dispatchPendingSyscall();
+  }
+  completeTaskRootReturn(): void { this.machine.completeTaskRootReturn(); }
   pushInput(text: string): void { this.machine.pushInput(text); }
   snapshot(): MachineSnapshot { return this.machine.snapshot(); }
   stepOnce(): number { return this.machine.runBounded(1); }
-  dispose(): void { this.machine.free(); }
+  dispose(): void {
+    this.disposed = true;
+    this.machine.free();
+  }
 }
 
 function isErrorPayload(value: unknown): value is ErrorPayload {

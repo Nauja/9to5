@@ -6,7 +6,7 @@ use crate::loader::error::PackerError;
 ///
 /// The `.9t5` extension and parent directories are ignored. Non-identifier
 /// separators start a new upper-cased word (`my-schedule` → `MySchedule`).
-pub(crate) fn schedule_name_from_slug(slug: &str) -> String {
+pub fn schedule_name_from_slug(slug: &str) -> String {
     let file = slug.rsplit('/').next().unwrap_or(slug);
     let stem = file
         .rsplit_once('.')

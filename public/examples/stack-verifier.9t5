@@ -1,0 +1,11 @@
+name: "StackVerifier"
+author: "9to5"
+blurb: "Demonstrate SCK stack verifier"
+---
+# This example doesn't compile but demonstrates how the SCK checks and
+# reports that the stack is incorrect
+Mon 30 Nov 2026:
+  09:00 shelve 'a'
+  10:00 println
+  # Invalid because the stack is empty
+  11:00 print

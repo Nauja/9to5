@@ -41,6 +41,11 @@ const samples: SampleMeta[] = [
     "blurb": "Store and follow a pointer to a record"
   },
   {
+    "slug": "docs/addresses/type-override",
+    "name": "TypeOverride",
+    "blurb": "Interpret the same calendar cells through different types"
+  },
+  {
     "slug": "docs/calendar-model/implicit-slots",
     "name": "ImplicitSlots",
     "blurb": "Continue untimed instructions onto the next workday"
@@ -111,12 +116,27 @@ const samples: SampleMeta[] = [
     "blurb": "Print a zero-terminated string"
   },
   {
-    "slug": "pico",
-    "name": "Pico",
-    "blurb": "Print a zero-terminated string"
+    "slug": "multi-errors",
+    "name": "MultiErrors",
+    "blurb": "Demonstrate multiple SCK errors reporting"
+  },
+  {
+    "slug": "pico-seven-segment-clock",
+    "name": "PicoSevenSegmentClock",
+    "blurb": "Display UTC hours and minutes on a multiplexed four-digit display"
   },
   {
     "slug": "records",
+    "name": "Records",
+    "blurb": "Declare a record and access its fields"
+  },
+  {
+    "slug": "stack-verifier",
+    "name": "StackVerifier",
+    "blurb": "Demonstrate SCK stack verifier"
+  },
+  {
+    "slug": "time",
     "name": "Records",
     "blurb": "Declare a record and access its fields"
   }

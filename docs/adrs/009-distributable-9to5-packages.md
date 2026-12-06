@@ -13,14 +13,13 @@ Provide a pack utility that **compiles** the program and its recursively
 referenced schedules into an in-memory [`Calendar`] image, then
 serializes it as a `.9t5c` package. The package starts with the `9T5C` magic,
 then the producing language version string and calendar type, followed by
-every U14 word in the selected calendar image in little-endian order. If
-source-map support is enabled, a four-byte payload length and the
-postcard-encoded source map follow the image. The source-map fields are
-omitted when that feature is disabled. All calendar words are written,
+every U14 word in the selected ROM image in little-endian order, the
+profile-sized RAM byte array, and optionally source-map data. The source-map
+fields are omitted when that feature is disabled. All ROM words are written,
 including zero-valued words.
 
 The serialized `Package` has a `version` string containing the producing
-`nineto5-lang` crate version (`CARGO_PKG_VERSION`, currently `0.1.0`). The
+`nineto5-lang` crate version (`CARGO_PKG_VERSION`, currently `0.2.0`). The
 header stores its UTF-8 byte length in one byte, so the string is limited to
 255 bytes.
 
@@ -29,36 +28,43 @@ offset  size      field
 0       4 bytes   magic: "9T5C"
 4       1 byte    `nineto5-lang` version string length (bytes)
 5       variable  `nineto5-lang` version string (UTF-8)
-...     1 byte    calendar type: 0 = Calendar16k, 1 = Calendar8k, 2 = Calendar4k, 3 = Calendar2k
-...     variable  complete calendar image: memory_words U14 words, little-endian
+...     1 byte    calendar type: 0 = Calendar128, 1 = CalendarRam128, 2 = Calendar256, 3 = CalendarRam256, 4 = Calendar512, 5 = CalendarRam512, 6 = Calendar1k, 7 = CalendarRam1k, 8 = Calendar2k, 9 = CalendarRam2k, 10 = Calendar4k, 11 = CalendarRam4k, 12 = Calendar8k, 13 = CalendarRam8k, 14 = Calendar16k, 15 = CalendarRam16k, 16 = Calendar32k, 17 = CalendarRam32k, 18 = CalendarVec
+...     variable  ROM image: memory_words U14 words, little-endian
+...     2 bytes    RAM byte length, unsigned little-endian
+...     variable  dedicated RAM bytes (profile-sized)
 ...     4 bytes   source-map payload size, unsigned little-endian (when enabled)
 ...     variable  source-map payload (postcard; when enabled)
 ```
 
-The calendar image itself is the selected profile's complete fixed-size U14
-word image. Its sections are laid out as follows:
+The original profile names are the capacity in bytes of both ROM and RAM.
+Thus `16k` contains 8,192 U14 ROM words (16 KiB) and 16 KiB RAM, for 32 KiB
+total. `rom` and `ram` variants preserve the total and assign three quarters
+to the named side. The ROM image contains:
 
 ```text
 lower addresses
 ┌───────────────────────────────────┐
-│ Calendar metadata  2 words        │  start_address, rom_end
-├───────────────────────────────────┤
 │ Type descriptors                  │  profile-defined fixed capacity
 ├───────────────────────────────────┤
 │ Type spans                        │  one U14 per type-table entry
 ├───────────────────────────────────┤
 │ Label-to-calendar-day table       │  profile-defined fixed capacity
 ├───────────────────────────────────┤
-│ Arena                             │  opcodes, ROM, then RAM
+│ Label type table                  │  address-space/type for each label
+├───────────────────────────────────┤
+│ Program                           │  executable opcodes
+├───────────────────────────────────┤
+│ Calendar metadata  1 word         │  start_address
 └───────────────────────────────────┘
 higher addresses
 ```
 
-Within the arena, opcode words are followed by the ROM program map and then
-RAM. `rom_end` is the absolute word address where RAM begins. The image
+After the ROM image, the package stores a two-byte RAM length and the dedicated
+RAM bytes. ROM word addresses and RAM byte addresses are independent. The ROM
 section is exactly `memory_words × 2` bytes for its calendar type. A
-source-map-enabled package appends a four-byte payload length and the
-postcard-encoded source map; without source-map support the image ends there.
+source-map-enabled package then appends a four-byte payload length and the
+postcard-encoded source map; without source-map support the package ends after
+RAM.
 The decoder accepts legacy numeric package versions 1 and 5 and reports their
 producer version as `unknown`. New packages carry the language crate version
 string in place of that numeric version field. The decoder requires the

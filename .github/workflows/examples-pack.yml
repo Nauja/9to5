@@ -46,6 +46,12 @@ jobs:
         run: |
           set -euo pipefail
           for schedule in public/examples/*.9t5; do
+            case "${schedule##*/}" in
+              multi-errors.9t5|stack-verifier.9t5)
+                echo "Skipping expected-failure example ${schedule}"
+                continue
+                ;;
+            esac
             echo "Compiling ${schedule}"
             target/debug/9to5-sck info "${schedule}" >/dev/null
           done

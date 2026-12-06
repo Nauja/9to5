@@ -1,0 +1,11 @@
+name: "MultiErrors"
+author: "9to5"
+blurb: "Demonstrate multiple SCK errors reporting"
+---
+# This example doesn't compile but demonstrates how the SCK reports
+# multiple errors and how they are displayed
+Mon 30 Nov 2026:
+  # This syscall doesn't exit
+  09:00 missing
+  # Unshelve as must be used with a type
+  10:00 unshelve as 1

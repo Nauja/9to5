@@ -1,6 +1,9 @@
-//! Load schedule sources, resolve schedule dependencies, and compile them into a
-//! [`Calendar16k`]. The host loads that calendar into a `Machine`.
+//! Load schedule sources, resolve schedule dependencies, and compile them into
+//! the smallest fitting fixed profile or an explicitly requested profile. The
+//! host loads that package into a `Machine`.
 
+#[cfg(feature = "parser")]
+mod bytecode_slot;
 #[cfg(feature = "parser")]
 mod c_string;
 #[cfg(feature = "parser")]
@@ -13,15 +16,20 @@ mod loader;
 mod lower;
 #[cfg(feature = "parser")]
 pub use lower::{PendingRecordPathItem, PendingRecordPathStep};
+pub mod metadata;
 #[cfg(test)]
 mod package_display;
 #[cfg(feature = "parser")]
 mod type_expr;
 mod unpacker;
 pub mod value_format;
+#[cfg(feature = "parser")]
+mod verifier;
 
 #[cfg(feature = "packer")]
 pub mod packer;
+
+pub use metadata::{print_calendar_metadata_with_limits, CalendarLimits};
 
 #[cfg(feature = "cli")]
 pub mod cli;
@@ -40,18 +48,182 @@ use nineto5_ast::{
     SourceScheduleHeader, ValueExpr,
 };
 #[cfg(feature = "parser")]
-use nineto5_core::{cells_for_width, encode_f14, pack_u32_7, weekday_of, U14, U14_MAX};
+use nineto5_core::{cells_for_width, encode_f14, pack_u32_7, weekday_of, U14, U14_MAX, U7};
 #[cfg(feature = "parser")]
 use nineto5_lang::{day_to_iso, ScheduleHeaderValue};
 #[cfg(feature = "parser")]
 use std::collections::{BTreeSet, HashMap};
 
 #[cfg(feature = "parser")]
-pub use compiler::Compiler;
-
-/// Host-configured mapping from source syscall names to numeric dispatch IDs.
+pub use bytecode_slot::BytecodeSlot;
 #[cfg(feature = "parser")]
-pub type SyscallMapping = HashMap<String, U14>;
+pub use compiler::{CompileDiagnostic, CompileDiagnosticsError, Compiler};
+#[cfg(feature = "parser")]
+pub use verifier::{
+    DefaultStackVerifier, StackEffect, StackFlow, StackInput, StackInputAccess, StackInputType,
+    StackInstruction, StackProgram, StackSource, StackValueType, StackVerificationError,
+    StackVerifier,
+};
+
+/// A custom syscall's numeric dispatch ID and statically known typed stack
+/// contract. `inputs` list consumed values from top of stack downward, while
+/// `outputs` list values in the order the handler shelves them.
+#[cfg(feature = "parser")]
+#[derive(Debug, Clone, Default)]
+pub struct SyscallMapping {
+    entries: HashMap<String, SyscallDefinition>,
+}
+
+#[cfg(feature = "parser")]
+#[derive(Debug, Clone)]
+pub struct SyscallDefinition {
+    pub id: U14,
+    pub inputs: Vec<TypeExpr>,
+    pub outputs: Vec<TypeExpr>,
+}
+
+/// A stack input accepted by a syscall. These compiler-facing contracts stay
+/// in SCK so the runtime crate does not depend on source type expressions.
+#[cfg(feature = "parser")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum SyscallInput {
+    Any,
+    OneOf(&'static [TypeExpr]),
+}
+
+#[cfg(feature = "parser")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct SyscallSignature {
+    /// Inputs ordered from the top of the stack downward.
+    pub inputs: &'static [SyscallInput],
+    /// Results ordered as the handler shelves them.
+    pub outputs: &'static [TypeExpr],
+}
+
+#[cfg(feature = "parser")]
+fn builtin_syscall_signature(syscall: nineto5_lang::Syscall) -> SyscallSignature {
+    use nineto5_lang::Syscall as S;
+    use SyscallInput::{Any, OneOf};
+    const EMPTY: &[TypeExpr] = &[];
+    const BOOL: &[TypeExpr] = &[TypeExpr::Bool];
+    const TYPE: &[TypeExpr] = &[TypeExpr::Type];
+    const U7: &[TypeExpr] = &[TypeExpr::U7];
+    const U14: &[TypeExpr] = &[TypeExpr::U14];
+    const I14: &[TypeExpr] = &[TypeExpr::I14];
+    const F14: &[TypeExpr] = &[TypeExpr::F14];
+    const CHAR: &[TypeExpr] = &[TypeExpr::Char];
+    const TIME: &[TypeExpr] = &[TypeExpr::U7, TypeExpr::U7, TypeExpr::U7];
+    const MILLIS: &[TypeExpr] = &[TypeExpr::U14, TypeExpr::U14];
+    const NUMERIC: &[TypeExpr] = &[
+        TypeExpr::U7,
+        TypeExpr::I7,
+        TypeExpr::U14,
+        TypeExpr::I14,
+        TypeExpr::F14,
+    ];
+    const INTEGER: &[TypeExpr] = &[TypeExpr::U7, TypeExpr::I7, TypeExpr::U14, TypeExpr::I14];
+    const NONE: &[SyscallInput] = &[];
+    const ANY: &[SyscallInput] = &[Any];
+    const TYPE_IN: &[SyscallInput] = &[OneOf(TYPE)];
+    const TYPE_PAIR: &[SyscallInput] = &[OneOf(TYPE), OneOf(TYPE)];
+    const U7_IN: &[SyscallInput] = &[OneOf(U7)];
+    const U14_IN: &[SyscallInput] = &[OneOf(U14)];
+    const BOOL_U7_IN: &[SyscallInput] = &[OneOf(BOOL), OneOf(U7)];
+    const NUMERIC_IN: &[SyscallInput] = &[OneOf(NUMERIC)];
+    const NUMERIC_PAIR: &[SyscallInput] = &[OneOf(NUMERIC), OneOf(NUMERIC)];
+    const INTEGER_PAIR: &[SyscallInput] = &[OneOf(INTEGER), OneOf(INTEGER)];
+    const DIV_RESULTS: &[TypeExpr] = &[TypeExpr::U14, TypeExpr::U14];
+    const FLOAT_IN: &[SyscallInput] = &[OneOf(F14)];
+    const FLOAT_TRIPLE: &[SyscallInput] = &[OneOf(F14), OneOf(F14), OneOf(F14)];
+    let (inputs, outputs) = match syscall {
+        S::Brief | S::Peek => (NONE, CHAR),
+        S::Time => (NONE, TIME),
+        S::Millis => (NONE, MILLIS),
+        S::Type => (ANY, TYPE),
+        S::DataType => (NONE, TYPE),
+        S::Span | S::Length => (TYPE_IN, U14),
+        S::IsNumeric
+        | S::IsString
+        | S::IsBool
+        | S::IsType
+        | S::IsFloat
+        | S::IsSigned
+        | S::IsUnsigned
+        | S::IsInt
+        | S::IsPointer
+        | S::IsRecord
+        | S::IsArray
+        | S::IsChar
+        | S::IsLabel => (TYPE_IN, BOOL),
+        S::IsInstance => (TYPE_PAIR, BOOL),
+        S::Sleep => (U14_IN, EMPTY),
+        S::Div => (INTEGER_PAIR, DIV_RESULTS),
+        S::FToU => (FLOAT_IN, U14),
+        S::FToI => (FLOAT_IN, I14),
+        S::FCmp => (NUMERIC_PAIR, I14),
+        S::FFrom | S::FSqrt | S::FFloor | S::FCeil => (NUMERIC_IN, F14),
+        S::FAdd | S::FSub | S::FMul | S::FDiv | S::FMod => (NUMERIC_PAIR, F14),
+        S::FLerp => (FLOAT_TRIPLE, F14),
+        S::GpioGet => (U7_IN, BOOL),
+        S::GpioSet => (BOOL_U7_IN, EMPTY),
+        S::Print | S::Println => (ANY, EMPTY),
+        S::Noop | S::Break | S::Trace | S::Flush => (NONE, EMPTY),
+    };
+    SyscallSignature { inputs, outputs }
+}
+
+#[cfg(feature = "parser")]
+impl SyscallMapping {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Add a syscall without a declared typed stack contract.
+    pub fn insert(&mut self, name: String, id: U14) -> Option<SyscallDefinition> {
+        self.entries.insert(
+            name,
+            SyscallDefinition {
+                id,
+                inputs: Vec::new(),
+                outputs: Vec::new(),
+            },
+        )
+    }
+
+    /// Add a syscall and declare the types its handler consumes and shelves.
+    pub fn insert_typed(
+        &mut self,
+        name: String,
+        id: U14,
+        inputs: impl Into<Vec<TypeExpr>>,
+        outputs: impl Into<Vec<TypeExpr>>,
+    ) -> Option<SyscallDefinition> {
+        self.entries.insert(
+            name,
+            SyscallDefinition {
+                id,
+                inputs: inputs.into(),
+                outputs: outputs.into(),
+            },
+        )
+    }
+
+    pub fn get(&self, name: &str) -> Option<&SyscallDefinition> {
+        self.entries.get(name)
+    }
+
+    pub fn iter(&self) -> impl Iterator<Item = (&String, &SyscallDefinition)> {
+        self.entries.iter()
+    }
+
+    pub fn drain(&mut self) -> impl Iterator<Item = (String, SyscallDefinition)> + '_ {
+        self.entries.drain()
+    }
+
+    pub fn contains_key(&self, name: &str) -> bool {
+        self.entries.contains_key(name)
+    }
+}
 
 #[cfg(feature = "parser")]
 /// Compile-time record field representation before type-table indexing.
@@ -114,18 +286,22 @@ fn source_schedule_calendar_type(
 ) -> Option<nineto5_lang::CalendarType> {
     header
         .extra
-        .get("calendar")
+        .get("memory")
+        .or_else(|| header.extra.get("calendar"))
         .and_then(serde_json::Value::as_str)
         .and_then(nineto5_lang::CalendarType::parse)
 }
 
-/// Find the source line for the next authored instruction. The AST currently
-/// leaves `SourceScheduleSlot::line_no` unset, so use its exact raw text while
-/// walking the original schedule in source order.
+/// Find the source position for the next authored instruction by matching its
+/// exact text while walking the original schedule in source order.
 #[cfg(feature = "parser")]
-fn source_line_for_instruction(source: &str, next_line: &mut usize, raw: &str) -> Option<u32> {
-    for (line_index, line) in source.lines().enumerate().skip(*next_line) {
-        let line = line.trim();
+fn source_location_for_instruction(
+    source: &str,
+    next_line: &mut usize,
+    raw: &str,
+) -> Option<(u32, u32, u32)> {
+    for (line_index, source_line) in source.lines().enumerate().skip(*next_line) {
+        let line = source_line.trim();
         if line.is_empty() || line.starts_with('#') {
             continue;
         }
@@ -143,7 +319,13 @@ fn source_line_for_instruction(source: &str, next_line: &mut usize, raw: &str) -
         };
         if instruction == raw {
             *next_line = line_index + 1;
-            return u32::try_from(line_index + 1).ok();
+            let byte_column = source_line.find(raw)?;
+            let column = source_line[..byte_column].chars().count() + 1;
+            return Some((
+                u32::try_from(line_index + 1).ok()?,
+                u32::try_from(column).ok()?,
+                u32::try_from(raw.chars().count()).ok()?,
+            ));
         }
     }
     None
@@ -177,7 +359,7 @@ pub use days::{
 pub use lower::{
     lower_address, lower_instruction_with, lower_instruction_with_record_fields, lower_unlinked,
 };
-pub use nineto5_lang::{Calendar16k, CalendarType, Label, Package, SourceMapLabel};
+pub use nineto5_lang::{Calendar32k, CalendarType, Label, Package, SourceMapLabel};
 #[cfg(feature = "parser")]
 pub use nineto5_lang::{Schedule, ScheduleHeader};
 #[cfg(feature = "packer")]
@@ -192,8 +374,8 @@ pub use loader::UrlPacker;
 #[cfg(feature = "parser")]
 pub use loader::{
     from_path as packer_from_path, from_path_with_home as packer_from_path_with_home,
-    HomeScheduleLoader, LoadedSchedule, MemPacker, Packer, PackerError, ScheduleLoader,
-    SourcePacker,
+    schedule_name_from_slug, HomeScheduleLoader, LoadedSchedule, MemPacker, Packer, PackerError,
+    ScheduleLoader, SourcePacker,
 };
 #[cfg(feature = "net")]
 pub use unpacker::UrlUnpacker;
@@ -276,7 +458,7 @@ pub fn compile_path_with_source_options_and_syscalls(
         ),
         #[cfg(feature = "png")]
         "png" => anyhow::bail!(
-            "{}: PNG input must contain a Calendar16k; use load_path",
+            "{}: PNG input must contain a Calendar32k; use load_path",
             input_path.display()
         ),
         _ => {
@@ -346,6 +528,8 @@ pub fn load_calendar(calendar: Schedule) -> Package {
 #[cfg(feature = "parser")]
 pub fn load_calendar_named(entry_key: &str, calendar: Schedule) -> Package {
     let mut compiler = Compiler::new();
+    compiler.profile_selection = Some(calendar.header.calendar_type);
+    compiler.calendar_type = nineto5_lang::CalendarType::Vec;
     let mut entry_schedule = calendar;
     if entry_schedule.span == 0 {
         let base = compiler.layout_cursor.max(0);
@@ -369,16 +553,54 @@ impl Compiler {
         &mut self,
         owner: &str,
         instruction: nineto5_ast::Instruction,
-    ) -> Result<nineto5_lang::BytecodeSlot<PendingRecordPathItem>> {
+    ) -> Result<BytecodeSlot<PendingRecordPathItem>> {
         self.lower_instruction_entry(owner, instruction)
     }
 
-    /// Lower an instruction together with any arena extra arguments it needs.
+    /// Lower an instruction together with any extension arguments it needs.
     pub fn lower_instruction_entry(
         &mut self,
         owner: &str,
         instruction: nineto5_ast::Instruction,
-    ) -> Result<nineto5_lang::BytecodeSlot<PendingRecordPathItem>> {
+    ) -> Result<BytecodeSlot<PendingRecordPathItem>> {
+        if let nineto5_ast::Instruction::UnshelveAs {
+            operand: nineto5_ast::UnshelveAsOperand::Value(value),
+        } = &instruction
+        {
+            anyhow::ensure!(
+                matches!(value, ValueExpr::TypeOf(_)),
+                "the value in `unshelve as` must have type `type` (use typeof(...))"
+            );
+        }
+        if let nineto5_ast::Instruction::UnshelveAs {
+            operand: nineto5_ast::UnshelveAsOperand::Address(address),
+        } = &instruction
+        {
+            let kind = self
+                .header_address_kind(owner, address)
+                .context("resolving the `unshelve as` address")?;
+            anyhow::ensure!(
+                kind == TypeExpr::Type,
+                "the address in `unshelve as` must have type `type`"
+            );
+        }
+        match &instruction {
+            nineto5_ast::Instruction::ShelveValue { value } => {
+                if let Some(kind) = value_expr_kind(value) {
+                    self.intern_kind(kind)?;
+                }
+            }
+            nineto5_ast::Instruction::ShelveData
+            | nineto5_ast::Instruction::UnshelveData
+            | nineto5_ast::Instruction::UnshelveAs {
+                operand: nineto5_ast::UnshelveAsOperand::StackTag,
+            } => {
+                // These operations use the default data-pointer type if no
+                // typed label has aimed the pointer yet.
+                self.intern_kind(TypeExpr::U7)?;
+            }
+            _ => {}
+        }
         let syscall_mapping = self.syscall_mapping.clone().unwrap_or_default();
         let compiler = std::cell::RefCell::new(self);
         let mut too_many_labels = None;
@@ -388,8 +610,9 @@ impl Compiler {
         let mut invalid_reference_type = None;
         let mut unknown_syscall = None;
         let mut unknown_type = None;
-        let mut unknown_spanof = None;
-        let mut unknown_lengthof = None;
+        let mut unshelve_type_label = None;
+        let mut unknown_span = None;
+        let mut unknown_length = None;
         let mut lookup = |lib: Option<&str>, name: &str| {
             let index = compiler
                 .borrow_mut()
@@ -407,25 +630,69 @@ impl Compiler {
             index
         };
         let mut resolve_syscall = |name: &str| {
-            if let Some(argument) = name.strip_prefix("\0spanof:") {
-                let span = compiler.borrow().resolve_spanof_span(owner, argument).ok();
-                return match span {
-                    Some(span) => span,
+            if let Some(kind_name) = name.strip_prefix("\0unshelve_as_type:") {
+                let resolved = {
+                    let mut compiler = compiler.borrow_mut();
+                    if let Some(kind) = record_field_kind(kind_name, &compiler.record_names) {
+                        compiler.intern_kind(kind).ok()
+                    } else {
+                        let label_index = compiler.label_index_for_expression(owner, kind_name);
+                        if let Some(index) = label_index.filter(|index| {
+                            compiler.label_kinds.get(*index as usize).copied().flatten()
+                                == Some(TypeExpr::Type)
+                        }) {
+                            unshelve_type_label = Some(index);
+                            Some(0)
+                        } else {
+                            None
+                        }
+                    }
+                };
+                return match resolved {
+                    Some(index) => index,
                     None => {
-                        if unknown_spanof.is_none() {
-                            unknown_spanof = Some(argument.to_string());
+                        if unknown_type.is_none() {
+                            unknown_type = Some(kind_name.to_string());
                         }
                         0
                     }
                 };
             }
-            if let Some(argument) = name.strip_prefix("\0lengthof:") {
-                let length = compiler.borrow().resolve_lengthof(owner, argument).ok();
+            if let Some(kind_name) = name.strip_prefix("\0as_type:") {
+                let resolved = {
+                    let mut compiler = compiler.borrow_mut();
+                    record_path_override_kind(kind_name, &compiler.record_names)
+                        .and_then(|kind| compiler.intern_kind(kind).ok())
+                };
+                return match resolved {
+                    Some(index) => index,
+                    None => {
+                        if unknown_type.is_none() {
+                            unknown_type = Some(kind_name.to_string());
+                        }
+                        0
+                    }
+                };
+            }
+            if let Some(argument) = name.strip_prefix("\0span:") {
+                let span = compiler.borrow().resolve_span(owner, argument).ok();
+                return match span {
+                    Some(span) => span,
+                    None => {
+                        if unknown_span.is_none() {
+                            unknown_span = Some(argument.to_string());
+                        }
+                        0
+                    }
+                };
+            }
+            if let Some(argument) = name.strip_prefix("\0length:") {
+                let length = compiler.borrow().resolve_length(owner, argument).ok();
                 return match length {
                     Some(length) => length,
                     None => {
-                        if unknown_lengthof.is_none() {
-                            unknown_lengthof = Some(argument.to_string());
+                        if unknown_length.is_none() {
+                            unknown_length = Some(argument.to_string());
                         }
                         0
                     }
@@ -464,7 +731,40 @@ impl Compiler {
             }
             let id = lower::resolve_syscall_id(&syscall_mapping, name);
             match id {
-                Some(id) => id,
+                Some(id) => {
+                    let mut required = Vec::<TypeExpr>::new();
+                    if let Some(definition) = syscall_mapping.get(name) {
+                        if definition.id == id {
+                            required.extend(definition.inputs.iter().copied());
+                            required.extend(definition.outputs.iter().copied());
+                        }
+                    }
+                    if let Ok(syscall) = nineto5_lang::Syscall::try_from(id) {
+                        let signature = builtin_syscall_signature(syscall);
+                        required.extend(
+                            signature
+                                .inputs
+                                .iter()
+                                .filter_map(|input| match input {
+                                    SyscallInput::Any => None,
+                                    SyscallInput::OneOf(kinds) => Some(*kinds),
+                                })
+                                .flat_map(|group| group.iter())
+                                .copied(),
+                        );
+                        required.extend(signature.outputs.iter().copied());
+                    }
+                    let mut compiler = compiler.borrow_mut();
+                    for kind in required {
+                        if let Err(error) = compiler.intern_kind(kind) {
+                            if unknown_syscall.is_none() {
+                                unknown_syscall = Some(format!("{name} ({error})"));
+                            }
+                            break;
+                        }
+                    }
+                    id
+                }
                 None => {
                     if unknown_syscall.is_none() {
                         unknown_syscall = Some(name.to_string());
@@ -485,46 +785,76 @@ impl Compiler {
                     let compiler_ref = compiler.borrow();
                     let schedule = lib.unwrap_or(owner);
                     let qname = format!("{schedule}.{base}");
-                    let resolved = compiler_ref.record_label_types.get(&qname).and_then(
-                        |(type_id, root_pointer)| {
-                            let layouts = &compiler_ref.record_types;
-                            let mut current_type = *type_id;
-                            let mut current_kind = if *root_pointer {
-                                TypeExpr::RecordPtr(current_type)
+                    let cast_root = parent_fields
+                        .iter()
+                        .rposition(|entry| entry.starts_with("\0as:"));
+                    let root = if let Some(index) = cast_root {
+                        let kind = record_path_override_kind(
+                            &parent_fields[index][4..],
+                            &compiler_ref.record_names,
+                        );
+                        kind.map(|kind| (kind, &parent_fields[index + 1..]))
+                    } else {
+                        compiler_ref.record_label_types.get(&qname).map(
+                            |(type_id, root_pointer)| {
+                                (
+                                    if *root_pointer {
+                                        TypeExpr::RecordPtr(*type_id)
+                                    } else {
+                                        TypeExpr::Record(*type_id)
+                                    },
+                                    parent_fields,
+                                )
+                            },
+                        )
+                    };
+                    let resolved = root.and_then(|(root_kind, parent_fields)| {
+                        let layouts = &compiler_ref.record_types;
+                        let mut current_kind = root_kind;
+                        let mut current_type = match current_kind {
+                            TypeExpr::Record(id)
+                            | TypeExpr::RecordPtr(id)
+                            | TypeExpr::ArrayRecord(id, _)
+                            | TypeExpr::ArrayRecordPtr(id, _) => id,
+                            _ => return None,
+                        };
+                        for parent_field in parent_fields {
+                            if let Some(name) = parent_field.strip_prefix("\0as:") {
+                                current_kind =
+                                    record_path_override_kind(name, &compiler_ref.record_names)?;
+                                current_type = match current_kind {
+                                    TypeExpr::Record(id) | TypeExpr::ArrayRecord(id, _) => id,
+                                    _ => return None,
+                                };
+                            } else if parent_field.is_empty() {
+                                current_kind = current_kind.pointer_target()?;
+                                current_type = match current_kind {
+                                    TypeExpr::Record(id) => id,
+                                    TypeExpr::ArrayRecord(id, _) => id,
+                                    _ => return None,
+                                };
                             } else {
-                                TypeExpr::Record(current_type)
-                            };
-                            for parent_field in parent_fields {
-                                if parent_field.is_empty() {
-                                    current_kind = current_kind.pointer_target()?;
-                                    current_type = match current_kind {
-                                        TypeExpr::Record(id) => id,
-                                        TypeExpr::ArrayRecord(id, _) => id,
-                                        _ => return None,
-                                    };
-                                } else {
-                                    current_type = match current_kind {
-                                        TypeExpr::Record(id) => id,
-                                        TypeExpr::ArrayRecord(id, _) => id,
-                                        _ => return None,
-                                    };
-                                    let parent = layouts.get(current_type as usize)?;
-                                    let parent =
-                                        parent.fields.iter().find(|f| f.name == *parent_field)?;
-                                    current_kind = parent.kind;
-                                    current_type = match parent.kind {
-                                        TypeExpr::Record(id) | TypeExpr::RecordPtr(id) => id,
-                                        TypeExpr::ArrayRecord(id, _)
-                                        | TypeExpr::ArrayRecordPtr(id, _) => id,
-                                        _ => current_type,
-                                    };
-                                }
+                                current_type = match current_kind {
+                                    TypeExpr::Record(id) => id,
+                                    TypeExpr::ArrayRecord(id, _) => id,
+                                    _ => return None,
+                                };
+                                let parent = layouts.get(current_type as usize)?;
+                                let parent =
+                                    parent.fields.iter().find(|f| f.name == *parent_field)?;
+                                current_kind = parent.kind;
+                                current_type = match parent.kind {
+                                    TypeExpr::Record(id) | TypeExpr::RecordPtr(id) => id,
+                                    TypeExpr::ArrayRecord(id, _)
+                                    | TypeExpr::ArrayRecordPtr(id, _) => id,
+                                    _ => current_type,
+                                };
                             }
-                            layouts.get(current_type as usize).and_then(|record| {
-                                record.fields.iter().position(|f| f.name == field)
-                            })
-                        },
-                    );
+                        }
+                        layouts
+                            .get(current_type as usize)
+                            .and_then(|record| record.fields.iter().position(|f| f.name == field))
+                    });
                     if resolved.is_none() {
                         unknown_record_field = Some((qname, field.to_string()));
                     }
@@ -552,6 +882,12 @@ impl Compiler {
                             .and_then(|mut kind| {
                                 for step in steps {
                                     kind = match step {
+                                        AstRecordPathStep::AsType(name) => {
+                                            record_path_override_kind(
+                                                name,
+                                                &compiler_ref.record_names,
+                                            )?
+                                        }
                                         AstRecordPathStep::Dereference => kind.pointer_target()?,
                                         AstRecordPathStep::Index(_) => kind.array_elem()?,
                                         AstRecordPathStep::Field(name) => {
@@ -594,14 +930,14 @@ impl Compiler {
         if let Some(name) = unknown_type {
             anyhow::bail!("unknown or invalid type in typeof({name})");
         }
-        if let Some(name) = unknown_spanof {
-            anyhow::bail!("unknown or invalid type or label in spanof({name})");
+        if let Some(name) = unknown_span {
+            anyhow::bail!("unknown or invalid type or label in span({name})");
         }
-        if let Some(name) = unknown_lengthof {
-            anyhow::bail!("unknown or invalid type or label in lengthof({name})");
+        if let Some(name) = unknown_length {
+            anyhow::bail!("unknown or invalid type or label in length({name})");
         }
         if let Some(name) = unknown_syscall {
-            anyhow::bail!("unknown syscall `{name}`");
+            anyhow::bail!("unknown syscall or invalid syscall signature `{name}`");
         }
         if let Some((name, field)) = unknown_record_field {
             anyhow::bail!("unknown record field {name}.{field}");
@@ -622,6 +958,11 @@ impl Compiler {
         // slot. Appending it here duplicates every field/index step and makes
         // paths such as `Ball.radius` attempt to select a field from `i14`.
         let mut slot = bytecode;
+        if let Some(index) = unshelve_type_label {
+            slot.bytecode =
+                nineto5_lang::Bytecode::UnshelveAsImmediate(nineto5_lang::ImmediateArgKind::Label);
+            slot.operand = Some(index);
+        }
         if !extra_args.is_empty() {
             slot.extra_args = extra_args.into();
         }
@@ -630,7 +971,8 @@ impl Compiler {
     }
 }
 
-/// Compile sources into a [`Calendar16k`].
+/// Compile sources into the smallest fitting fixed profile unless the entry
+/// schedule explicitly selects a memory profile.
 ///
 /// Stores `loader` on a [`Compiler`] and walks dependencies depth-first,
 /// loading each `schedules:` name through [`Compiler::packer`]. Hosts may
@@ -881,7 +1223,7 @@ impl Compiler {
             );
             let index = self.alloc_forward(&key, name);
             ensure!(
-                index != u16::MAX,
+                index != U14_MAX,
                 "too many labels while declaring {key}.{name}"
             );
             let kind = self.source_entry_kind(&key, entry)?;
@@ -960,7 +1302,7 @@ impl Compiler {
                 let source_day = authored_days[entry_index];
                 let kind = self.source_entry_kind(key, entry)?;
                 let day = self.data_cursor;
-                let span = i32::from(label_storage_span(kind, &self.record_types)?).max(1);
+                let span = i32::from(label_storage_span(kind, &self.record_types)?) + 1;
                 let end = day
                     .checked_add(span)
                     .context("data region exceeds the calendar address range")?;
@@ -986,6 +1328,7 @@ impl Compiler {
                         .day,
                 );
                 let kind = self.source_entry_kind(key, entry)?;
+                let type_index = self.intern_kind(kind)?;
                 let bytes = match &entry.value {
                     Some(value) => self.header_entry_value_bytes(key, entry, value)?,
                     None => vec![0; usize::from(label_storage_span(kind, &self.record_types)?)],
@@ -994,8 +1337,13 @@ impl Compiler {
                     bytes.len() <= usize::from(label_storage_span(kind, &self.record_types)?),
                     "initializer for {name} exceeds its declared storage span"
                 );
+                self.set_data_byte(
+                    day,
+                    U7::try_from(type_index).context("label type index exceeds seven bits")?,
+                    source_day,
+                );
                 for (offset, byte) in bytes.into_iter().enumerate() {
-                    self.set_data_byte(day + offset as i32, byte, source_day + offset as u32);
+                    self.set_data_byte(day + offset as i32 + 1, byte, source_day + offset as u32);
                 }
             }
         }
@@ -1016,10 +1364,11 @@ impl Compiler {
     /// same way, and return the finished calendar.
     pub fn compile(mut self) -> Result<Package> {
         if let Some(mapping) = self.syscall_mapping.clone() {
-            for (name, id) in mapping.iter() {
+            for (name, definition) in mapping.iter() {
                 ensure!(
-                    *id <= U14_MAX,
-                    "syscall `{name}` has ID {id}, which does not fit the 14-bit dispatch operand"
+                    definition.id <= U14_MAX,
+                    "syscall `{name}` has ID {}, which does not fit the 14-bit dispatch operand",
+                    definition.id
                 );
             }
         }
@@ -1033,13 +1382,31 @@ impl Compiler {
                 .entry_schedule_name_hint()
                 .unwrap_or_else(|| "Schedule".to_string());
         }
-        if let Some(value) = loaded.schedule.header.extra.get("calendar") {
+        let requested_profile = if let Some(value) = loaded
+            .schedule
+            .header
+            .extra
+            .get("memory")
+            .or_else(|| loaded.schedule.header.extra.get("calendar"))
+        {
             let name = value
                 .as_str()
-                .context("entry schedule header `calendar` must be a string")?;
-            self.calendar_type = nineto5_lang::CalendarType::parse(name)
-                .with_context(|| format!("unsupported calendar type {name:?}"))?;
-        }
+                .context("entry schedule header `memory` must be a string")?;
+            Some(
+                nineto5_lang::CalendarType::parse(name)
+                    .with_context(|| format!("unsupported calendar type {name:?}"))?,
+            )
+        } else if let Some(Some(profile)) = self.profile_selection {
+            Some(profile)
+        } else if self.calendar_type != nineto5_lang::CalendarType::default() {
+            Some(self.calendar_type)
+        } else {
+            None
+        };
+        self.profile_selection = Some(requested_profile);
+        // Compile in an unbounded Vec layout first. A concrete profile is
+        // selected only after the complete ROM and RAM requirements are known.
+        self.calendar_type = nineto5_lang::CalendarType::Vec;
         let entry_key = loaded.schedule.header.name.clone();
         validate_schedule_name(&entry_key)?;
         // Load the complete graph before assigning user label indices or
@@ -1204,7 +1571,7 @@ impl Compiler {
                     );
                     let index = self.alloc_forward(key, name);
                     ensure!(
-                        index != u16::MAX,
+                        index != U14_MAX,
                         "too many labels while declaring {key}.{name}"
                     );
                     let kind = self.source_entry_kind(key, entry)?;
@@ -1255,6 +1622,7 @@ impl Compiler {
             self.pending_values
                 .push((key.clone(), original_schedule, authored_days[&key].clone()));
         }
+        self.fail_on_compile_diagnostics()?;
         self.finalize_value_regions()?;
         let entry_index = self
             .schedule_index(&entry_key)
@@ -1282,8 +1650,7 @@ impl Compiler {
                 .load_schedule(dep)
                 .with_context(|| format!("schedule \"{dep}\""))?;
             if loaded.schedule.header.name.is_empty() {
-                loaded.schedule.header.name =
-                    crate::loader::schedule_name_from_slug(dep);
+                loaded.schedule.header.name = crate::loader::schedule_name_from_slug(dep);
             }
             validate_schedule_name(&loaded.schedule.header.name)
                 .with_context(|| format!("schedule {dep:?}"))?;
@@ -1416,6 +1783,17 @@ fn value_expr_kind(value: &ValueExpr) -> Option<TypeExpr> {
         ValueExpr::LabelReference { .. } | ValueExpr::AddressLength { .. } => TypeExpr::U14,
         ValueExpr::Not(_) | ValueExpr::Compare { .. } => TypeExpr::Bool,
         ValueExpr::BitNot(value) => value_expr_kind(value)?,
+    })
+}
+
+#[cfg(feature = "parser")]
+fn record_path_override_kind(name: &str, record_names: &HashMap<String, u16>) -> Option<TypeExpr> {
+    record_field_kind(name, record_names).or_else(|| {
+        let suffix = name.strip_prefix("U14")?;
+        if !suffix.is_empty() && !suffix.starts_with('[') && !suffix.starts_with('*') {
+            return None;
+        }
+        record_field_kind(&format!("u14{suffix}"), record_names)
     })
 }
 
@@ -1667,22 +2045,22 @@ impl Compiler {
             let index = self.label_index_for_expression(owner, name)?;
             self.label_kinds.get(index as usize).copied().flatten()
         });
-        let kind = kind.with_context(|| format!("unknown type or label {name:?} in typeof"))?;
+        let kind = kind.with_context(|| format!("unknown type or label {name:?} in type"))?;
         self.intern_kind(kind)
             .with_context(|| format!("registering type for typeof({name})"))
     }
 
-    fn resolve_spanof_span(&self, owner: &str, name: &str) -> Result<U14> {
+    fn resolve_span(&self, owner: &str, name: &str) -> Result<U14> {
         let kind = record_field_kind(name, &self.record_names).or_else(|| {
             let index = self.label_index_for_expression(owner, name)?;
             self.label_kinds.get(index as usize).copied().flatten()
         });
         let kind = kind.with_context(|| format!("unknown type or label {name:?}"))?;
         label_storage_span(kind, &self.record_types)
-            .with_context(|| format!("cannot determine spanof({name})"))
+            .with_context(|| format!("cannot determine span({name})"))
     }
 
-    fn resolve_lengthof(&self, owner: &str, name: &str) -> Result<U14> {
+    fn resolve_length(&self, owner: &str, name: &str) -> Result<U14> {
         let kind = record_field_kind(name, &self.record_names).or_else(|| {
             let index = self.label_index_for_expression(owner, name)?;
             self.label_kinds.get(index as usize).copied().flatten()
@@ -1740,8 +2118,8 @@ impl Compiler {
                 HeaderValue::U14(id)
             }
             ValueExpr::TypeOf(name) => HeaderValue::U14(self.resolve_type_index(owner, name)?),
-            ValueExpr::SpanOf(name) => HeaderValue::U14(self.resolve_spanof_span(owner, name)?),
-            ValueExpr::LengthOf(name) => HeaderValue::U14(self.resolve_lengthof(owner, name)?),
+            ValueExpr::SpanOf(name) => HeaderValue::U14(self.resolve_span(owner, name)?),
+            ValueExpr::LengthOf(name) => HeaderValue::U14(self.resolve_length(owner, name)?),
             ValueExpr::LabelReference { addr } => {
                 let day = self.header_address_day(owner, addr)?;
                 ensure!(
@@ -1846,6 +2224,10 @@ impl Compiler {
         if let AddressExpr::RecordPath { steps, .. } = address {
             for step in steps {
                 kind = match step {
+                    RecordPathStep::AsType(name) => {
+                        record_path_override_kind(name, &self.record_names)
+                            .with_context(|| format!("unknown record path type {name:?}"))?
+                    }
                     RecordPathStep::Dereference => kind
                         .pointer_target()
                         .context("dereference in header address requires a pointer")?,
@@ -1918,6 +2300,10 @@ impl Compiler {
             AddressExpr::RecordPath { steps, .. } => {
                 for step in steps {
                     match step {
+                        RecordPathStep::AsType(name) => {
+                            kind = record_path_override_kind(name, &self.record_names)
+                                .with_context(|| format!("unknown record path type {name:?}"))?;
+                        }
                         RecordPathStep::Field(name) => {
                             let type_id = match kind {
                                 TypeExpr::Record(type_id) | TypeExpr::ArrayRecord(type_id, _) => {
@@ -2016,7 +2402,7 @@ fn header_value_truthy(value: &HeaderValue) -> Result<bool> {
 impl Compiler {
     #[cfg(test)]
     fn define_label(&mut self, key: &str, name: &str, day: i32, kind: TypeExpr) -> Result<()> {
-        self.define_label_with_relocation(key, name, day, kind, day.max(0) as u32)
+        self.define_label_with_relocation(key, name, day, kind, day.max(0) as u32, true)
     }
 
     fn define_label_at_source_day(
@@ -2027,7 +2413,7 @@ impl Compiler {
         kind: TypeExpr,
         source_day: u32,
     ) -> Result<()> {
-        self.define_label_with_relocation(key, name, day, kind, source_day)
+        self.define_label_with_relocation(key, name, day, kind, source_day, true)
     }
 
     fn define_schedule_label_at_source_day(
@@ -2038,7 +2424,7 @@ impl Compiler {
         kind: TypeExpr,
         source_day: u32,
     ) -> Result<()> {
-        self.define_label_with_relocation(key, name, day, kind, source_day)
+        self.define_label_with_relocation(key, name, day, kind, source_day, false)
     }
 
     fn define_label_with_relocation(
@@ -2048,6 +2434,7 @@ impl Compiler {
         day: i32,
         kind: TypeExpr,
         source_day: u32,
+        is_data: bool,
     ) -> Result<()> {
         let compiler = self;
         if !compiler.global_schedules.contains(key) && compiler.global_labels.contains_key(name) {
@@ -2082,6 +2469,7 @@ impl Compiler {
                     schedule,
                     source_day,
                     global: false,
+                    is_data,
                 },
             );
             return Ok(());
@@ -2104,6 +2492,7 @@ impl Compiler {
                 schedule,
                 source_day,
                 global: false,
+                is_data,
             },
         );
         compiler.labels.insert(qname, label_index);
@@ -2220,14 +2609,47 @@ impl Compiler {
                     let source_event_day =
                         u32::try_from(source_event_day).context("negative source event day")?;
                     end = end.max(event_day + 1);
+                    let source_location =
+                        source_location_for_instruction(source, &mut source_line_cursor, &slot.raw);
                     let bytecode =
-                        compiler.lower_instruction_entry(key, slot.instruction.clone())?;
-                    let source_line =
-                        source_line_for_instruction(source, &mut source_line_cursor, &slot.raw)
-                            .unwrap_or(slot.line_no as u32);
+                        match compiler.lower_instruction_entry(key, slot.instruction.clone()) {
+                            Ok(bytecode) => bytecode,
+                            Err(error) => {
+                                let (line, column, length) = source_location.unwrap_or((
+                                    slot.line_no as u32,
+                                    0,
+                                    slot.raw.chars().count() as u32,
+                                ));
+                                compiler.compile_diagnostics.push(crate::CompileDiagnostic {
+                                    schedule: key.to_owned(),
+                                    location: nineto5_lang::SourceMapInstruction {
+                                        raw: slot.raw.clone(),
+                                        line_no: line,
+                                        column,
+                                        length,
+                                        source_day: source_event_day,
+                                    },
+                                    source_line: source
+                                        .lines()
+                                        .nth(line.saturating_sub(1) as usize)
+                                        .unwrap_or("")
+                                        .to_owned(),
+                                    message: format!("{error:#}"),
+                                });
+                                continue;
+                            }
+                        };
+                    let (source_line, source_column, source_length) =
+                        source_location.unwrap_or((slot.line_no as u32, 0, 0));
+                    let source_line_text = source
+                        .lines()
+                        .nth(source_line.saturating_sub(1) as usize)
+                        .map(str::to_owned);
                     let source = include_source_map.then(|| nineto5_lang::SourceMapInstruction {
                         raw: slot.raw.clone(),
                         line_no: source_line,
+                        column: source_column,
+                        length: source_length,
                         source_day: source_event_day,
                     });
                     compiler.note_schedule_instruction(key, event_day, source_event_day);
@@ -2237,6 +2659,7 @@ impl Compiler {
                         usize::from(hour),
                         bytecode,
                         source,
+                        source_line_text,
                         source_event_day,
                     );
                 }
@@ -2648,6 +3071,162 @@ mod tests {
     use nineto5_lang::{Bytecode, Calendar, Memory, Package};
     use std::collections::BTreeMap;
 
+    fn low_rom_byte(memory: &impl Memory, index: U14) -> U7 {
+        (memory.read_rom_word(index).unwrap() & 0x7f) as U7
+    }
+
+    fn assert_data_label(package: &Package, label: Label) {
+        assert_ne!(
+            package.get_type(U14::from(label.kind)).unwrap(),
+            nineto5_lang::CalendarValueType::Label
+        );
+    }
+
+    fn run_machine<M: nineto5_lang::Memory>(machine: &mut nineto5_lang::Machine<M>, limit: u64) {
+        let handler = nineto5_lang::SyscallHandlerBuilder::default()
+            .print_service(nineto5_lang::NullPrintService)
+            .read_service(nineto5_lang::NullReadService)
+            .gpio_service(nineto5_lang::NullGpioService)
+            .time_service(nineto5_lang::StdTimeService)
+            .build()
+            .unwrap();
+        let end = machine.steps.saturating_add(limit);
+        while machine.steps < end {
+            match machine.status {
+                nineto5_lang::MachineStatus::Running => machine.step(),
+                nineto5_lang::MachineStatus::DispatchRequired(id) => {
+                    let result = handler.dispatch(id, machine);
+                    machine.complete_pending_syscall(id, result).unwrap();
+                }
+                nineto5_lang::MachineStatus::TaskRootReturnRequired => {
+                    machine.complete_task_root_return(false).unwrap();
+                }
+                _ => break,
+            }
+        }
+        if let nineto5_lang::MachineStatus::DispatchRequired(id) = machine.status {
+            let result = handler.dispatch(id, machine);
+            machine.complete_pending_syscall(id, result).unwrap();
+        }
+    }
+
+    #[test]
+    fn record_path_overrides_fold_static_offsets_into_one_encoded_step() {
+        use nineto5_lang::{CalendarValueType, RecordPathStep};
+
+        for (suffix, expected_type) in [
+            (" as u14", CalendarValueType::U14),
+            ("", CalendarValueType::U7),
+        ] {
+            let source = format!("name: FoldPath\n---\nrecord Raw:\n  u7[2] prefix\n  u7 x\nrecord View:\n  u7[3] prefix\n  u7 y\nMon 30 Nov 2026 Start:\n  on (Data.x as View).y{suffix}\n  halt\nRaw Data\n");
+            let package = compile_packer(MemPacker::new(source, BTreeMap::new())).unwrap();
+            let words = package.calendar_words();
+            let pc = usize::from(package.metadata().start_address);
+            let opcode = words[pc];
+            let has_argument = Bytecode::opcode_has_argument(opcode);
+            let bytecode =
+                Bytecode::from_opcode_words(opcode, has_argument.then(|| words[pc + 1])).unwrap();
+            let path = pc + 1 + usize::from(has_argument) + usize::from(bytecode.has_operand());
+            assert_eq!(words[path], RecordPathStep::Offset as u16);
+            assert_eq!(words[path + 1], 5);
+            assert_eq!(words[path + 2], RecordPathStep::Stop as u16);
+            let type_index = words[path + 3];
+            assert_eq!(
+                CalendarValueType::from_slice(type_index, &package.types()),
+                Some(expected_type)
+            );
+        }
+    }
+
+    #[test]
+    fn record_path_type_overrides_can_be_nested_and_executed() {
+        use nineto5_lang::{Machine, MachineOptions, MachineStatus};
+        let source = "name: CastTest\n---\nrecord Raw:\n  u7 x\n  u7 padding\nrecord View:\n  u7 a\n  u7 y\nMon 30 Nov 2026 Start:\n  on (Data.x as View).y as u14\n  book 300\n  on Result\n  book (Data.x as View).y as U14\n  halt\nRaw Data\nu14 Result\n";
+        let package = compile_packer(MemPacker::new(source, BTreeMap::new())).unwrap();
+        let result = package.label_named("CastTest.Result").unwrap().day;
+        let mut machine = Machine::from_bytecode_calendar(package, MachineOptions);
+        run_machine(&mut machine, 100);
+        assert_eq!(machine.status, MachineStatus::Halted);
+        let actual = u16::from(low_rom_byte(&machine.memory, result))
+            | (u16::from(low_rom_byte(&machine.memory, result + 1)) << 7);
+        assert_eq!(actual, 300);
+        let formatted = nineto5_ast::dump::format_schedule(source).unwrap();
+        assert!(formatted.contains("(Data.x as View).y as u14"));
+        compile_packer(MemPacker::new(formatted, BTreeMap::new())).unwrap();
+    }
+
+    #[test]
+    fn unshelve_as_overrides_stack_tag_and_resolves_type_labels() {
+        use nineto5_lang::{Machine, MachineOptions, MachineStatus};
+
+        let source = "name: UnshelveAs\n---\nrecord Pair:\n  u7 low\n  u7 high\nMon 30 Nov 2026 Start:\n  on Source\n  shelve\n  on Output\n  unshelve as u7\n  halt\nTue 1 Dec 2026 type MyLabel = typeof(u14)\nPair Source = Pair(low=5, high=2)\nu7 Output\n";
+        let package = compile_packer(MemPacker::new(source, BTreeMap::new())).unwrap();
+        let output = package.label_named("UnshelveAs.Output").unwrap().day;
+        let mut machine = Machine::from_bytecode_calendar(package, MachineOptions);
+        run_machine(&mut machine, 100);
+        assert_eq!(machine.status, MachineStatus::Halted);
+        assert_eq!(low_rom_byte(&machine.memory, output), 5);
+
+        let source = "name: UnshelveAsTag\n---\nrecord Pair:\n  u7 low\n  u7 high\nMon 30 Nov 2026 Start:\n  on Source\n  shelve\n  on Output\n  unshelve as\n  halt\nTue 1 Dec 2026 u7 Output\nPair Source = Pair(low=5, high=2)\n";
+        let package = compile_packer(MemPacker::new(source, BTreeMap::new())).unwrap();
+        let output = package.label_named("UnshelveAsTag.Output").unwrap().day;
+        let mut machine = Machine::from_bytecode_calendar(package, MachineOptions);
+        run_machine(&mut machine, 100);
+        assert_eq!(machine.status, MachineStatus::Halted);
+        assert_eq!(low_rom_byte(&machine.memory, output), 5);
+
+        let source = "name: UnshelveAsAlias\n---\nMon 30 Nov 2026 Start:\n  shelve 300\n  on Output\n  unshelve as MyLabel\n  halt\nTue 1 Dec 2026 type MyLabel = u14\nu14 Output\n";
+        let package = compile_packer(MemPacker::new(source, BTreeMap::new())).unwrap();
+        let output = package.label_named("UnshelveAsAlias.Output").unwrap().day;
+        let mut machine = Machine::from_bytecode_calendar(package, MachineOptions);
+        run_machine(&mut machine, 100);
+        assert_eq!(machine.status, MachineStatus::Halted);
+        assert_eq!(
+            u16::from(low_rom_byte(&machine.memory, output))
+                | (u16::from(low_rom_byte(&machine.memory, output + 1)) << 7),
+            300
+        );
+
+        let source = "name: UnshelveAsField\n---\nrecord TypeBox:\n  type kind\nMon 30 Nov 2026 Start:\n  shelve 300\n  on Output\n  unshelve as Types.kind\n  halt\nTue 1 Dec 2026 TypeBox Types = TypeBox(kind=u14)\nu14 Output\n";
+        let package = compile_packer(MemPacker::new(source, BTreeMap::new())).unwrap();
+        let output = package.label_named("UnshelveAsField.Output").unwrap().day;
+        let mut machine = Machine::from_bytecode_calendar(package, MachineOptions);
+        run_machine(&mut machine, 100);
+        assert_eq!(machine.status, MachineStatus::Halted);
+        assert_eq!(
+            u16::from(low_rom_byte(&machine.memory, output))
+                | (u16::from(low_rom_byte(&machine.memory, output + 1)) << 7),
+            300
+        );
+    }
+
+    #[test]
+    fn record_path_override_allows_field_on_reinterpreted_array_element() {
+        use nineto5_lang::{Machine, MachineOptions, MachineStatus};
+        let source = "name: ArrayCast\n---\nrecord View:\n  u7 x\n  u7 y\nMon 30 Nov 2026 Start:\n  on (Bytes[0] as View).y\n  book 42\n  halt\nu7[4] Bytes\n";
+        let package = compile_packer(MemPacker::new(source, BTreeMap::new())).unwrap();
+        let bytes = package.label_named("ArrayCast.Bytes").unwrap().day;
+        let mut machine = Machine::from_bytecode_calendar(package, MachineOptions);
+        run_machine(&mut machine, 100);
+        assert_eq!(machine.status, MachineStatus::Halted);
+        assert_eq!(low_rom_byte(&machine.memory, bytes + 1), 42);
+    }
+
+    #[test]
+    fn record_path_override_rejects_unknown_types() {
+        let source = "name: CastTest\n---\nrecord Raw:\n  u7 x\nMon 30 Nov 2026 Start:\n  on Data.x as Missing\n  halt\nRaw Data\n";
+        assert!(compile_packer(MemPacker::new(source, BTreeMap::new())).is_err());
+    }
+
+    #[test]
+    fn record_path_overrides_format_pointer_paths() {
+        let source = "name: PointerCast\n---\nrecord Node:\n  u7 value\nMon 30 Nov 2026 Start:\n  on (*Ptr as Node).value as u14\n  on Ptr->value as u14\n  halt\nNode Data\nNode* Ptr = &Data\n";
+        let formatted = nineto5_ast::dump::format_schedule(source).unwrap();
+        assert!(formatted.contains("(*Ptr as Node).value as u14"));
+        assert!(formatted.contains("Ptr->value as u14"));
+        compile_packer(MemPacker::new(formatted, BTreeMap::new())).unwrap();
+    }
+
     fn test_slot(calendar: &Package, day: i32, hour: u32) -> Option<nineto5_lang::Bytecode> {
         if hour >= nineto5_lang::BITS_PER_DAY {
             return None;
@@ -2655,9 +3234,9 @@ mod tests {
         let day = U14::try_from(day).ok()?;
         let instruction = calendar.source_map.instruction_for_slot(day, hour as u8)?;
         let address = usize::from(instruction);
-        let opcode_id = *calendar.calendar.get(address)?;
+        let opcode_id = *calendar.rom.get(address)?;
         let argument = if nineto5_lang::Bytecode::opcode_has_argument(opcode_id) {
-            Some(*calendar.calendar.get(address + 1)?)
+            Some(*calendar.rom.get(address + 1)?)
         } else {
             None
         };
@@ -2714,7 +3293,8 @@ mod tests {
         let calendar = compile_entry(source.parse().unwrap());
         let index = calendar.label_named("Main.Index").unwrap();
         let buffer = calendar.label_named("Main.Buffer").unwrap();
-        assert!(index.day >= calendar.source_map.program_map_size);
+        assert_data_label(&calendar, index);
+        assert!(usize::from(index.day) < calendar.ram.len());
         assert_eq!(i32::from(buffer.day), i32::from(index.day) + 2);
         assert!(i32::from(buffer.day) + 4 <= U14_MAX as i32);
         assert!(calendar.schedule().start_day() < i32::from(calendar.source_map.program_map_size));
@@ -2745,7 +3325,8 @@ mod tests {
         let calendar = compile_packer(mem_loader(source, sources)).unwrap();
         let index = calendar.label_named("Lib.Index").unwrap();
         let buffer = calendar.label_named("Main.Buffer").unwrap();
-        assert!(i32::from(index.day) >= i32::from(calendar.metadata().rom_end));
+        assert_data_label(&calendar, index);
+        assert!(usize::from(index.day) < calendar.ram.len());
         assert_eq!(buffer.day, index.day + 1);
         for schedule in &calendar.source_map.schedules {
             assert!(schedule.start < calendar.source_map.program_map_size);
@@ -2763,7 +3344,6 @@ mod tests {
             ("overbook", 302),
             ("underbook", 298),
             ("recur", 600),
-            ("allot", 150),
             ("settle", 2),
         ] {
             let source = format!(
@@ -2774,17 +3354,17 @@ mod tests {
             let guard = i32::from(calendar.label_named("Main.Guard").unwrap().day);
             let mut machine =
                 Machine::from_bytecode_calendar(calendar.clone(), MachineOptions::default());
-            machine.run_bounded(100);
+            run_machine(&mut machine, 100);
             assert_eq!(
                 machine.status,
                 MachineStatus::Halted,
                 "{op}: {:?}",
                 machine.status
             );
-            let actual = u16::from(machine.memory.read_low_byte(wide as U14).unwrap())
-                | (u16::from(machine.memory.read_low_byte((wide + 1) as U14).unwrap()) << 7);
+            let actual = u16::from(low_rom_byte(&machine.memory, wide as U14))
+                | (u16::from(low_rom_byte(&machine.memory, (wide + 1) as U14)) << 7);
             assert_eq!(actual, expected, "{op}");
-            assert_eq!(machine.memory.read_low_byte(guard as U14).unwrap(), 127);
+            assert_eq!(low_rom_byte(&machine.memory, guard as U14), 127);
         }
     }
 
@@ -2795,7 +3375,8 @@ mod tests {
         let calendar = compile_entry(schedule);
         let data = calendar.label_named("Main.Variable").unwrap();
         let code = calendar.label_named("Main.Plain").unwrap();
-        assert!(i32::from(data.day) >= i32::from(calendar.metadata().rom_end));
+        assert_data_label(&calendar, data);
+        assert!(usize::from(data.day) < calendar.ram.len());
         assert!(code.day < calendar.source_map.program_map_size);
         assert_eq!(calendar.get_byte(i32::from(data.day)), 2);
         assert_eq!(calendar.get_byte(i32::from(code.day) + 1), 4);
@@ -2942,7 +3523,7 @@ mod tests {
                 .unwrap();
         let calendar = compile_entry(schedule);
         let day = i32::from(calendar.label_named("Test.Wide").unwrap().day);
-        assert!(day >= i32::from(calendar.metadata().rom_end));
+        assert!(usize::try_from(day).unwrap() < calendar.ram.len());
         assert_eq!(calendar.get_byte(day), 2);
         assert_eq!(calendar.get_byte(day + 1), 2);
         assert!(!matches!(
@@ -3083,7 +3664,8 @@ mod tests {
             .unwrap();
         let calendar = compile_entry(schedule);
         let data = calendar.label_named("Test.Register").unwrap();
-        assert!(i32::from(data.day) >= i32::from(calendar.metadata().rom_end));
+        assert_data_label(&calendar, data);
+        assert!(usize::from(data.day) < calendar.ram.len());
         assert!(matches!(
             test_slot(&calendar, calendar.schedule().start_day(), 0),
             Some(Bytecode::Halt(_))
@@ -3095,12 +3677,13 @@ mod tests {
         let schedule = "name: Test\n---\nMon 13 Apr 1970 Dated = 1u14\nWed 15 Apr 1970 Relative = 2u14\nPacked = 3u14\nStart:\n  halt\n".parse().unwrap();
         let calendar = compile_entry(schedule);
         for name in ["Test.Dated", "Test.Relative"] {
-            let address = i32::from(calendar.label_named(name).unwrap().day);
-            assert!(address >= i32::from(calendar.metadata().rom_end));
+            let label = calendar.label_named(name).unwrap();
+            assert_data_label(&calendar, label);
+            assert!(usize::from(label.day) < calendar.ram.len());
         }
         let packed = calendar.label_named("Test.Packed").unwrap();
-        assert!(i32::from(packed.day) >= i32::from(calendar.metadata().rom_end));
-        assert!(i32::from(packed.day) >= i32::from(calendar.metadata().rom_end));
+        assert_data_label(&calendar, packed);
+        assert!(usize::from(packed.day) < calendar.ram.len());
         assert_eq!(calendar.get_byte(i32::from(packed.day)), 3);
     }
 

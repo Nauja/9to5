@@ -1,4 +1,4 @@
-//! Render a compiled [`Calendar16k`] as a PNG calendar image (header + month calendars).
+//! Render a compiled [`Calendar32k`] as a PNG calendar image (header + month calendars).
 //!
 //! Renders only the entry schedule body — dependency schedules are never walked
 //! or drawn. Does not embed payloads; callers use
@@ -8,7 +8,7 @@ use ab_glyph::{Font, FontRef, PxScale, ScaleFont};
 use image::{Rgba, RgbaImage};
 use nineto5_core::date::{day_from_ymd, day_to_date, monday_of, weekday_of};
 use nineto5_core::working_hour_at;
-use nineto5_core::{ArenaIndex, U14};
+use nineto5_core::U14;
 use nineto5_lang::{
     Calendar, CalendarValueType, Memory, Package, SourceMapInstruction, BITS_PER_DAY,
 };
@@ -81,19 +81,14 @@ fn package_data_address(package: &Package, logical_day: U14) -> Option<U14> {
     if logical_day < package.source_map.program_map_size {
         return None;
     }
-    let offset = logical_day - package.source_map.program_map_size;
-    package.metadata().rom_end.checked_add(offset)
+    Some(logical_day - package.source_map.program_map_size)
 }
 
 fn package_day_byte(package: &Package, day: i32) -> u8 {
     if day < 0 {
         return 0;
     }
-    package
-        .calendar
-        .get(day as usize)
-        .map(|word| (word & U14::from(0x7fu8)) as u8)
-        .unwrap_or(0)
+    package.ram.get(day as usize).map(|byte| *byte).unwrap_or(0)
 }
 
 fn package_display_day_byte(package: &Package, day: U14) -> u8 {
@@ -601,11 +596,34 @@ pub fn calendar_to_png_with_month_limit(
     let font =
         FontRef::try_from_slice(FONT_BYTES).map_err(|e| CalendarError::Font(e.to_string()))?;
 
-    let linked_start = i32::from(package.metadata().start_address);
+    let entry = package.metadata().start_address;
+    let source_origin = schedule.source_start_day.min(i32::MAX as u32) as i32;
+    let source_date = |day: i32, source: Option<&SourceMapInstruction>| {
+        source.map_or_else(
+            || {
+                let offset = day.saturating_sub(schedule.start_day()).max(0) as u32;
+                advance_workdays(source_origin, offset)
+            },
+            |source| source.source_day.min(i32::MAX as u32) as i32,
+        )
+    };
+    // The entry address points into the opcode arena. Get its date from the
+    // matching slot, since the compiled-to-source day map uses RAM addresses.
     let today = package
         .source_map
-        .source_day_for_calendar_day(linked_start)
-        .map_or(linked_start, |day| day.min(i32::MAX as u32) as i32);
+        .compiled_day_for_instruction(entry)
+        .and_then(|day| {
+            let slot = package
+                .source_map
+                .days
+                .get(&day)?
+                .slots
+                .iter()
+                .find(|slot| slot.instruction == entry)?;
+            let source = (!slot.source.raw.is_empty()).then_some(&slot.source);
+            Some(source_date(i32::from(day), source))
+        })
+        .unwrap_or(source_origin);
     let name = schedule.header.name.as_deref().unwrap_or("Untitled");
     let author = schedule.header.author.as_deref().unwrap_or("");
     let description = schedule.header.blurb.as_deref().unwrap_or("");
@@ -620,11 +638,8 @@ pub fn calendar_to_png_with_month_limit(
             (metadata.schedule == package.source_map.entry).then(|| RenderLabel {
                 address: label.day,
                 source_day: metadata.source_day,
-                span: CalendarValueType::span_at(
-                    ArenaIndex::from(label.kind),
-                    calendar.type_spans(),
-                )
-                .unwrap_or(1),
+                span: CalendarValueType::span_at(U14::from(label.kind), calendar.type_spans())
+                    .unwrap_or(1),
                 name: metadata.bare_name().to_owned(),
             })
         })
@@ -651,17 +666,13 @@ pub fn calendar_to_png_with_month_limit(
         })
         .map(|(_, other)| other.start_day())
         .min();
+    let mut first_event_day = today;
     let mut last_event_day = today;
     for &day in package.source_map.days.keys() {
         let day = i32::from(day);
         if day < schedule.start_day() || next_schedule_start.is_some_and(|end| day >= end) {
             continue;
         }
-        let source_day = package
-            .source_map
-            .source_day_for_calendar_day(day)
-            .unwrap_or(day as u32) as i32;
-        byte_by_day.insert(source_day, package_display_day_byte(package, day as U14));
         for hour_index in 0..u32::from(BITS_PER_DAY) {
             let Some(hour) = working_hour_at(hour_index) else {
                 continue;
@@ -673,14 +684,17 @@ pub fn calendar_to_png_with_month_limit(
             {
                 continue;
             }
-            let source = package_source_for_slot(package, day, hour_index as usize)
-                .map(|source| source.raw.as_str());
+            let source = package_source_for_slot(package, day, hour_index as usize);
+            let source_day = source_date(day, source);
+            byte_by_day.insert(source_day, package_display_day_byte(package, day as U14));
+            let source = source.map(|source| source.raw.as_str());
             {
                 by_day.entry(source_day).or_default().push(RenderEvent {
                     hour,
                     title: event_title(source),
                     color: instruction_color(source),
                 });
+                first_event_day = first_event_day.min(source_day);
                 last_event_day = last_event_day.max(source_day);
             }
         }
@@ -692,8 +706,8 @@ pub fn calendar_to_png_with_month_limit(
         .iter()
         .map(|label| next_workday_on_or_after(label.source_day as i32))
         .min()
-        .unwrap_or(today)
-        .min(today);
+        .unwrap_or(first_event_day)
+        .min(first_event_day);
     let last_day = labels
         .iter()
         .map(|label| {
@@ -851,12 +865,12 @@ pub fn calendar_to_png_with_month_limit(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use nineto5_lang::{Calendar16k, Schedule, ScheduleHeader, SourceMap};
+    use nineto5_lang::{Calendar32k, Schedule, ScheduleHeader, SourceMap};
 
     #[test]
     fn calendar_to_png_produces_valid_png() {
         let day = day_from_ymd(1970, 3, 13).unwrap();
-        let calendar = Calendar16k::new();
+        let calendar = Calendar32k::new();
         let mut source_map = SourceMap::default();
         source_map.entry = 0;
         source_map.schedules.push(Schedule {
@@ -871,12 +885,19 @@ mod tests {
             source: Some("name: Demo".to_owned()),
         });
         let package = Package::new(
-            nineto5_lang::CalendarType::Calendar16k,
+            nineto5_lang::CalendarType::Calendar32k,
             calendar.as_u14_words().to_vec(),
             source_map,
         );
         let png = calendar_to_png(&package).unwrap();
         assert!(png.len() > 100);
         assert_eq!(&png[..8], b"\x89PNG\r\n\x1a\n");
+
+        // The metadata chunk added by the packer must not make the rendered
+        // image unreadable to ordinary PNG viewers.
+        let embedded = crate::embed_calendar_buffer(&png, &package).unwrap();
+        let decoded = image::load_from_memory(&embedded).unwrap();
+        assert!(decoded.width() > 0);
+        assert!(decoded.height() > 0);
     }
 }

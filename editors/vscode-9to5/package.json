@@ -1,0 +1,198 @@
+{
+  "name": "9to5-vscode",
+  "displayName": "9to5 Language Support",
+  "description": "Language server, syntax highlighting, and commands for 9to5 calendar schedules.",
+  "version": "0.1.0",
+  "publisher": "nauja",
+  "license": "MIT",
+  "engines": {
+    "vscode": "^1.85.0"
+  },
+  "categories": [
+    "Programming Languages"
+  ],
+  "main": "./extension.js",
+  "activationEvents": [
+    "onLanguage:9to5",
+    "onDebugResolve:9to5",
+    "onFileSystem:nineto5-package-source"
+  ],
+  "contributes": {
+    "customEditors": [
+      {
+        "viewType": "9to5.packageSource",
+        "displayName": "9to5 Package Source",
+        "selector": [
+          {
+            "filenamePattern": "*.9t5c"
+          }
+        ],
+        "priority": "default"
+      }
+    ],
+    "languages": [
+      {
+        "id": "9to5",
+        "aliases": [
+          "9to5",
+          "9to5 schedule"
+        ],
+        "extensions": [
+          ".9t5"
+        ],
+        "configuration": "./language-configuration.json"
+      }
+    ],
+    "grammars": [
+      {
+        "language": "9to5",
+        "scopeName": "source.9to5",
+        "path": "./syntaxes/9to5.tmLanguage.json"
+      }
+    ],
+    "breakpoints": [
+      {
+        "language": "9to5"
+      }
+    ],
+    "debuggers": [
+      {
+        "type": "9to5",
+        "label": "9to5",
+        "languages": [
+          "9to5"
+        ],
+        "configurationAttributes": {
+          "launch": {
+            "required": [
+              "program"
+            ],
+            "properties": {
+              "program": {
+                "type": "string",
+                "description": "Path to the .9t5 schedule or .9t5c package to debug."
+              },
+              "stopOnEntry": {
+                "type": "boolean",
+                "default": false,
+                "description": "Pause before the first instruction."
+              },
+              "input": {
+                "type": "string",
+                "default": "",
+                "description": "Input supplied to the schedule before execution."
+              }
+            }
+          }
+        },
+        "initialConfigurations": [
+          {
+            "type": "9to5",
+            "request": "launch",
+            "name": "Debug Current Schedule",
+            "program": "${file}"
+          }
+        ]
+      }
+    ],
+    "commands": [
+      {
+        "command": "9to5.runSchedule",
+        "title": "9to5: Run Schedule"
+      },
+      {
+        "command": "9to5.debugSchedule",
+        "title": "9to5: Debug Schedule"
+      },
+      {
+        "command": "9to5.packSchedule",
+        "title": "9to5: Pack Schedule"
+      },
+      {
+        "command": "9to5.packSchedulePng",
+        "title": "9to5: Pack Schedule as PNG"
+      },
+      {
+        "command": "9to5.convertBfTo9to5",
+        "title": "9to5: BF to 9to5"
+      },
+      {
+        "command": "9to5.infoSchedule",
+        "title": "9to5: Schedule Info"
+      },
+      {
+        "command": "9to5.infoScheduleFull",
+        "title": "9to5: Schedule Info (Full)"
+      },
+      {
+        "command": "9to5.unpackCalendar",
+        "title": "9to5: Unpack Calendar"
+      },
+      {
+        "command": "9to5.formatSchedule",
+        "title": "9to5: Format Schedule"
+      },
+      {
+        "command": "9to5.updateCli",
+        "title": "9to5: Update CLI"
+      }
+    ],
+    "menus": {
+      "editor/title": [
+        {
+          "command": "9to5.runSchedule",
+          "when": "resourceExtname == .9t5 || resourceExtname == .b || resourceExtname == .bf || resourceExtname == .ook || resourceExtname == .9t5c || resourceExtname == .png",
+          "group": "navigation@1"
+        },
+        {
+          "command": "9to5.debugSchedule",
+          "when": "resourceExtname == .9t5 || resourceExtname == .9t5c",
+          "group": "navigation@2"
+        },
+        {
+          "command": "9to5.packSchedule",
+          "when": "resourceExtname == .9t5 || resourceExtname == .b || resourceExtname == .bf || resourceExtname == .ook",
+          "group": "navigation@3"
+        },
+        {
+          "command": "9to5.packSchedulePng",
+          "when": "resourceExtname == .9t5 || resourceExtname == .b || resourceExtname == .bf || resourceExtname == .ook || resourceExtname == .9t5c",
+          "group": "navigation@4"
+        },
+        {
+          "command": "9to5.convertBfTo9to5",
+          "when": "resourceExtname == .b || resourceExtname == .bf || resourceExtname == .ook",
+          "group": "navigation@5"
+        },
+        {
+          "command": "9to5.formatSchedule",
+          "when": "resourceExtname == .9t5",
+          "group": "navigation@6"
+        },
+        {
+          "command": "9to5.unpackCalendar",
+          "when": "resourceExtname == .9t5c || resourceExtname == .png",
+          "group": "navigation@3"
+        }
+      ]
+    },
+    "configuration": {
+      "title": "9to5",
+      "properties": {
+        "9to5.cliPath": {
+          "type": "string",
+          "default": "",
+          "description": "Optional path to an existing 9to5 CLI. Leave empty to download the matching CLI on first use."
+        },
+        "9to5.analyzerPath": {
+          "type": "string",
+          "default": "",
+          "description": "Optional path to an existing 9to5 analyzer. Leave empty to download the matching analyzer on first use."
+        }
+      }
+    }
+  },
+  "dependencies": {
+    "vscode-languageclient": "^9.0.1"
+  }
+}

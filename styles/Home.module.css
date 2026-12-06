@@ -28,12 +28,145 @@
   margin-left: auto;
 }
 
-.features,
-.downloads,
-.usage,
-.documentation {
+.siteSection {
   scroll-margin-top: 3.5rem;
+  padding-top: 48px;
+  color: #4a453a;
+  font-family: var(--font-mono, "IBM Plex Mono", "Courier New", monospace);
+  font-size: 0.875rem;
+  line-height: 1.7;
 }
+
+.siteSectionTitle {
+  margin: 0 0 10px;
+  font-family: var(--font-display, "Fraunces", Georgia, serif);
+  font-size: 1.35rem;
+  font-weight: 800;
+  letter-spacing: 0.02em;
+  color: #a33a29;
+}
+
+.newsIntro {
+  margin: 0 0 10px;
+  color: #4a453a;
+  font-size: 0.88rem;
+  line-height: 1.5;
+}
+
+.newsArchive .newsIntro {
+  margin-bottom: 20px;
+}
+
+.newsArticle {
+  padding-bottom: 22px;
+  border-bottom: 1px solid #c9c1b2;
+  scroll-margin-top: 88px;
+}
+
+.newsArticle:last-child {
+  border-bottom: 0;
+}
+
+.newsArticleHeader time,
+.newsArticleDate {
+  color: #696253;
+  font: 600 0.75rem/1.45 var(--font-mono, "IBM Plex Mono", "Courier New", monospace);
+}
+
+.newsArticleDate {
+  display: block;
+  margin-top: 10px;
+}
+
+.newsArticleLink {
+  color: inherit;
+  text-decoration: none;
+}
+
+.newsArticleLink:hover,
+.newsArticleLink:focus-visible {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.newsArticleHeader p {
+  margin: 0;
+}
+
+.newsArticleBody {
+  margin-top: 10px;
+}
+
+.newsArticleBody p {
+  margin: 0;
+}
+
+.newsBackLink a {
+  color: #a33a29;
+  font-size: 0.82rem;
+  text-underline-offset: 3px;
+}
+
+.newsBackLink {
+  margin: 0 0 16px;
+}
+
+.newsArticlePage {
+  max-width: 860px;
+  padding-bottom: 22px;
+  border-top: 1px solid #c9c1b2;
+  scroll-margin-top: 88px;
+}
+
+.newsList {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.newsItem {
+  display: grid;
+  grid-template-columns: 108px minmax(0, 1fr);
+  gap: 8px 18px;
+  align-items: baseline;
+  padding: 12px 0;
+  border-bottom: 1px solid #c9c1b2;
+}
+
+.newsItem:last-child {
+  padding-bottom: 24px;
+  border-bottom: 0;
+}
+
+.newsItem h3 {
+  margin: 0;
+  font: 700 0.95rem/1.4 var(--font-mono, "IBM Plex Mono", "Courier New", monospace);
+  letter-spacing: 0.04em;
+}
+
+.newsItem time {
+  color: #696253;
+  font: 600 0.75rem/1.45 var(--font-mono, "IBM Plex Mono", "Courier New", monospace);
+}
+
+.newsItem h3 a {
+  color: #a33a29;
+  text-decoration: none;
+}
+
+.newsItem h3 a:hover,
+.newsItem h3 a:focus-visible {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+@media (max-width: 540px) {
+  .newsItem {
+    grid-template-columns: 1fr;
+    gap: 3px;
+  }
+}
+
 
 .siteNav a {
   color: #4a453a;
@@ -303,7 +436,6 @@
 }
 
 .features {
-  padding-top: 48px;
   max-width: none;
 }
 
@@ -312,7 +444,6 @@
   grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
   align-items: start;
   gap: 28px;
-  padding-top: 48px;
 }
 
 .typesIntro {
@@ -320,23 +451,11 @@
   grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
   align-items: start;
   gap: 28px;
-  padding-top: 48px;
-}
-
-.assemblerTitle {
-  margin: 0 0 10px;
-  font-family: var(--font-display, "Fraunces", Georgia, serif);
-  font-size: 1.35rem;
-  font-weight: 800;
-  letter-spacing: 0.02em;
-  color: #a33a29;
 }
 
 .assemblerCopy p {
   max-width: 50rem;
   margin: 0;
-  color: #4a453a;
-  line-height: 1.7;
 }
 
 .assemblerCopy p + p {
@@ -353,8 +472,6 @@
 
 .typesCopy p {
   margin: 0;
-  color: #4a453a;
-  line-height: 1.7;
 }
 
 .typesCopy p + p {
@@ -373,22 +490,9 @@
   border: 0;
 }
 
-.features h2,
-.downloads h2,
-.usage h2,
-.documentation h2 {
-  margin: 0 0 10px;
-  font-family: var(--font-display, "Fraunces", Georgia, serif);
-  font-size: 1.35rem;
-  font-weight: 800;
-  letter-spacing: 0.02em;
-  color: #a33a29;
-}
-
 .downloads,
 .usage,
 .documentation {
-  padding-top: 48px;
   max-width: none;
 }
 
@@ -402,12 +506,6 @@
     grid-template-columns: 1fr;
     gap: 18px;
   }
-}
-
-.downloads h2,
-.usage h2,
-.documentation h2 {
-  margin-bottom: 10px;
 }
 
 .releaseTitle {

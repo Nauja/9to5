@@ -14,19 +14,35 @@ Compile a text schedule and its dependencies into a `.9t5c` calendar package:
 9to5-sck pack path/to/schedule.9t5
 ```
 
-The entry schedule can select its calendar address-space limit in the header:
-`calendar: 2k`, `4k`, `8k`, or `16k`. The default is
-`16k`. The package stores a versioned calendar image using the selected
-profile's fixed size. Type, label, and arena sections are initialized as
-needed; unused words are zero-filled.
+The entry schedule can select a memory profile in its `memory` header: `128`, `256`, `512`,
+`1k`, `2k`, `ram128`, `ram256`, `ram512`, `ram1k`, `ram2k`, `4k`, `8k`, `16k`, `32k`,
+`ram4k`, `ram8k`, `ram16k`, `ram32k`, or `vec`. Without an explicit profile, SCK selects
+the smallest fixed profile that fits. Base profiles allocate 80% of total storage to ROM and 20% to RAM;
+`ram` profiles split memory evenly.
+`ram32k` uses 16 KiB RAM, the full U14 RAM address space. Every fixed profile supports at least one custom type and two
+labels. Type, label, and program sections are initialized as needed; unused
+words are zero-filled. `vec` grows
+its type, label, and program sections to fit the compiled program, up to 128
+type entries and U14-bounded label, ROM, and RAM addresses.
+If an explicit fixed profile is too small, `pack` prints its section usage
+against that profile's limits and highlights the overflowing sections.
 
 The `.9t5c` container starts with `9T5C`, a length-prefixed version string
 from `nineto5-lang`, and a calendar type ID. It then stores the complete
-fixed-size U14 calendar image in little-endian order, followed by an optional
-length-prefixed source map. The image begins with two metadata words
-(`start_address`, `rom_end`), then the type descriptors, type spans, label
-addresses, and the shared arena. The arena contains bytecode, the program map,
-and writable data.
+fixed-size U14 ROM image in little-endian order, followed by the profile-sized
+RAM byte array and an optional length-prefixed source map. The ROM image
+contains type descriptors, type spans, label addresses, the shared opcode
+program, and metadata at the end. The logical-day-to-opcode program map lives in
+the optional source map. The selected profile determines the ROM and RAM
+capacities.
+
+The compiler places only used primitive and composite types in the type table.
+Builtin syscall stack contracts are defined in SCK and contribute the
+primitive types their handlers consume or shelve; they are compiler metadata
+and do not add source-language dependencies to the runtime crate. When
+embedding SCK, custom syscall mappings can declare the same contract with
+`insert_typed` so those types are included too. Its input list follows
+stack-pop order (top first); its output list follows shelf order.
 
 Register custom syscall names with numeric IDs using repeated options:
 
@@ -53,14 +69,15 @@ To keep the input unchanged, write the formatted source to another path:
 ```
 
 Inspect source or package metadata. With the default `bf` feature, source input
-can be `.9t5`, `.b`, `.bf`, or `.ook`. Use `--rom` or `--ram` to list labels in
-either memory area; `--event` adds event times for code labels:
+can be `.9t5`, `.b`, `.bf`, or `.ook`. Use `--rom` to display the ROM
+subsection, or `--ram` to list labels in RAM:
 
 ```bash
-9to5-sck info path/to/calendar.9t5c --rom --ram --event
+9to5-sck info path/to/calendar.9t5c --rom --ram
 ```
 
-Use `--full` as shorthand for both memory areas and event details:
+Use `--full` to show the ROM and RAM details, event information, and
+schedule-grouped listings:
 
 ```bash
 9to5-sck info path/to/calendar.9t5c --full
@@ -100,15 +117,16 @@ command. This lets a host compile its own syscall vocabulary without modifying
 or rebuilding SCK:
 
 ```rust
-use std::collections::HashMap;
-use nineto5_core::U14;
-use nineto5_sck::{cli::PackArgs, SyscallMapping};
+use nineto5_sck::{cli::PackArgs, SyscallMapping, TypeExpr};
 
 fn pack_custom(pack_args: PackArgs) -> anyhow::Result<()> {
-    let syscalls: SyscallMapping = HashMap::from([(
+    let mut syscalls = SyscallMapping::new();
+    syscalls.insert_typed(
         "log".to_owned(),
         12,
-    )]);
+        vec![TypeExpr::U14],
+        vec![TypeExpr::Bool],
+    );
     pack_args.run(syscalls)
 }
 ```

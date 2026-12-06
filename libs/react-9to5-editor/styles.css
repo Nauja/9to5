@@ -18,8 +18,30 @@
 }
 
 .nineto5-source-editor__error-line {
+  position: relative;
   background: rgba(163, 58, 41, 0.12);
-  box-shadow: inset 3px 0 0 #a33a29;
+}
+
+.nineto5-source-editor__error-line[style*="--error-length"] {
+  background-image: linear-gradient(#a33a29, #a33a29);
+  background-repeat: no-repeat;
+  background-size: var(--error-length) 2px;
+  background-position: calc(12px + var(--error-column)) calc(100% - 1px);
+}
+
+.nineto5-source-editor__error-tooltip {
+  position: fixed;
+  z-index: 1000;
+  max-width: min(60ch, calc(100vw - 1rem));
+  padding: 3px 7px;
+  border: 1px solid #c9a090;
+  border-radius: 2px;
+  background: #f6e6e0;
+  color: #84291e;
+  box-shadow: 2px 2px 0 rgba(33, 37, 48, 0.18);
+  font: 13px/1.55 var(--font-mono, "IBM Plex Mono", "Courier New", monospace);
+  overflow-wrap: anywhere;
+  pointer-events: none;
 }
 
 .nineto5-source-editor__active-line {
@@ -28,7 +50,6 @@
 
 .nineto5-source-editor__active-line.nineto5-source-editor__error-line {
   background: rgba(163, 58, 41, 0.12);
-  box-shadow: inset 3px 0 0 #a33a29;
 }
 
 .nineto5-source-editor__error {
