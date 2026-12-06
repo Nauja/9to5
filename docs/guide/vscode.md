@@ -1,10 +1,10 @@
 # VS Code extension
 
-The 9to5 Language Support extension adds a language server, syntax highlighting, formatting, and schedule commands to Visual Studio Code for `.9t5` files.
+The 9to5 Calendar Programming extension adds a language server, syntax highlighting, formatting, and schedule commands to Visual Studio Code for `.9t5` files.
 
 ## Install
 
-After the extension is published, install [9to5 Language Support from the Visual Studio Marketplace](https://marketplace.visualstudio.com/items?itemName=nauja.9to5-vscode), or search for its name in the Extensions view. The extension supports VS Code 1.85 and later.
+After the extension is published, install [9to5 Calendar Programming from the Visual Studio Marketplace](https://marketplace.visualstudio.com/items?itemName=nauja.9to5-vscode), or search for its name in the Extensions view. The extension supports VS Code 1.85 and later.
 
 For local development, open `editors/vscode-9to5` in VS Code and press **F5**. The Extension Development Host opens with the repository's `public/examples` folder available to try.
 
