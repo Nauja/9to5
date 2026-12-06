@@ -122,7 +122,7 @@ const samples: SampleMeta[] = [
   },
   {
     "slug": "pico-time",
-    "name": "Time",
+    "name": "PicoTime",
     "blurb": "Read UTC time and display the hour and minute on a TM1637"
   },
   {

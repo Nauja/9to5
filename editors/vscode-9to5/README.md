@@ -19,11 +19,11 @@ This extension provides language-server features, syntax highlighting, formattin
 - **9to5: Format Schedule** formats the active saved schedule and updates the editor buffer.
 - **9to5: Update CLI** downloads the latest CLI release when the extension manages the executable.
 
-The first time you open a `.9t5` file, the extension downloads the separate `9to5-analyzer` executable from the matching GitHub release. The first time you run a schedule command, it downloads the full `9to5` CLI. Both are cached in VS Code's extension storage. Automatic downloads are available for Linux x86-64, macOS Apple Silicon, and Windows x86-64. Set `9to5.analyzerPath` or `9to5.cliPath` in VS Code settings to use existing executables. The CLI resolves schedule dependencies using its normal rules; set `NINETO5_HOME` in the VS Code environment when needed.
+The first time you open a `.9t5` file, the extension downloads the separate `9to5-analyzer` executable from the matching GitHub release. The first time you run a schedule command, it downloads the full `9to5` CLI. Both are cached in VS Code's extension storage. Automatic downloads are available for Linux x86-64, macOS Apple Silicon, and Windows x86-64. Set `9to5.analyzerPath` or `9to5.cliPath` in VS Code settings to use existing executables. The opened workspace folder is the default schedule home for resolving shared dependencies. Set `9to5.homePath` to override it with another directory containing a `schedules` folder; for example, `${workspaceFolder}` selects this repository's schedules. This setting applies to the language server, CLI commands, and debug sessions.
 
 ## Development
 
-Open this directory in VS Code and press **F5** to install the extension's dependencies, bundle it, and launch an Extension Development Host with the repository's `public/examples` folder open. Choose a `.9t5` file in that new window to try the language server and commands. If you launch the host from the command line, run `npm ci` and `npm run bundle` in this directory first.
+Open this directory in VS Code and press **F5** to install the extension's dependencies, bundle it, and launch an Extension Development Host with the repository root open. Choose a `.9t5` file under `public/examples` to try the language server and commands. If you launch the host from the command line, run `npm ci` and `npm run bundle` in this directory first.
 
 ## Publishing
 

@@ -3,7 +3,7 @@ set -eu
 
 repo_root=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 cd "$repo_root"
-export NINETO5_HOME="$repo_root/public"
+export NINETO5_HOME="$repo_root"
 
 CARGO_BUILD_JOBS=1 \
 CARGO_PROFILE_DEV_DEBUG=0 \

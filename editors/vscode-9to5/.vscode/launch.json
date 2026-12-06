@@ -8,7 +8,7 @@
       "preLaunchTask": "Prepare 9to5 extension",
       "args": [
         "--extensionDevelopmentPath=${workspaceFolder}",
-        "${workspaceFolder}/../../public/examples"
+        "${workspaceFolder}/../.."
       ]
     }
   ]

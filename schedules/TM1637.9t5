@@ -8,7 +8,7 @@ blurb: "Send hour and minute values to a TM1637 four-digit display"
 #     - TM1637
 # Dependencies are resolved beside the caller first, then from
 # $NINETO5_HOME/schedules/TM1637.9t5. In this repository, set NINETO5_HOME to
-# the public directory when compiling a caller from public/examples.
+# the repository root when compiling a caller from public/examples.
 #
 # Call TM1637.DisplayTime with two packed-BCD u7 values on the data stack:
 # shelf the hour first, then the minute. DisplayTime unshelves the minute

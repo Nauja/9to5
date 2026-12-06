@@ -1,6 +1,6 @@
 [package]
 name = "nineto5-wasm"
-version = "0.2.0"
+version = "0.2.1"
 edition = "2021"
 description = "WebAssembly bindings for the 9to5 Schedule Compiler Kit"
 license = "MIT"

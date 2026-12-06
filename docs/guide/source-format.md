@@ -39,7 +39,7 @@ For a file entry schedule, the compiler first looks beside that file for
 `{name}.9t5`, then falls back to
 `$NINETO5_HOME/schedules/{name}.9t5`. It loads dependencies recursively. If
 `NINETO5_HOME` is unset, the configured home directory is used; in a repo
-checkout, set it to `public` to load from `public/schedules`.
+checkout, set it to the repository root to load from `schedules`.
 
 ## Day headers and events
 
