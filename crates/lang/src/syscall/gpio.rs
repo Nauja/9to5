@@ -9,6 +9,9 @@ use nineto5_core::U7;
 pub trait GpioService {
     fn get(&self, pin: U7) -> bool;
     fn set(&self, pin: U7, high: bool);
+
+    /// Stop driving a pin and return it to input mode, when supported.
+    fn release(&self, _pin: U7) {}
 }
 
 /// Default GPIO service for hosts without GPIO support.

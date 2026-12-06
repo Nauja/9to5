@@ -25,8 +25,10 @@ filesystem. The binary reserves a 128 KiB allocator heap for runtime metadata;
 the return stack is a fixed 128-frame array.
 
 Enable `rtc-clock` to read UTC time from a DS3231-compatible RTC at I2C address
-`0x68`, using I2C1 on GP14 (SDA) and GP15 (SCL). The `time` syscall reports an
-error if the RTC cannot be read or its oscillator-stop flag is set.
+`0x68`, using I2C0 on GP4 (SDA) and GP5 (SCL) by default. Enable `pimoroni` as
+well to use the labeled I2C terminal on the Pico Explorer Base (GP20 SDA,
+GP21 SCL). The `time` syscall reports an error if the RTC cannot be read.
+An invalid RTC is initialized to 2000-01-01 17:00:00 UTC.
 
 To embed a calendar instead, set `NINETO5_PICO_EMBEDDED_CALENDAR` to either a
 `.9t5` source schedule or a `.9t5c` package, then enable `embedded-calendar`.

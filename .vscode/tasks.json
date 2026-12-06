@@ -13,14 +13,15 @@
         "-p",
         "nineto5-pico",
         "--features",
-        "embedded-calendar",
+        "embedded-calendar,rtc-clock,pimoroni",
         "--bin",
         "9to5-pico"
       ],
       "options": {
         "cwd": "${workspaceFolder}",
         "env": {
-          "NINETO5_PICO_EMBEDDED_CALENDAR": "${workspaceFolder}/public/examples/blink.9t5"
+          "NINETO5_PICO_EMBEDDED_CALENDAR": "${workspaceFolder}/public/examples/pico-time.9t5",
+          "NINETO5_HOME": "${workspaceFolder}/public"
         }
       },
       "group": {

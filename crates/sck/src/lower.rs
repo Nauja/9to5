@@ -90,6 +90,7 @@ fn builtin_syscall_id(name: &str) -> Option<U14> {
         "islabel" => Some(Syscall::IsLabel.id()),
         "gpioget" => Some(Syscall::GpioGet.id()),
         "gpioset" => Some(Syscall::GpioSet.id()),
+        "gpiorelease" => Some(Syscall::GpioRelease.id()),
         "sleep" => Some(Syscall::Sleep.id()),
         "time" => Some(Syscall::Time.id()),
         "millis" => Some(Syscall::Millis.id()),

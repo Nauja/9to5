@@ -6,7 +6,8 @@
   ]],
   ["GPIO", [
     [38, "gpioget", "Pop a u7 pin number and push a bool indicating whether the pin is high; hosts without GPIO support report low."],
-    [39, "gpioset", "Pop a bool high/low value, then a u7 pin number, and set that host GPIO pin; hosts without GPIO support ignore the write."]
+    [39, "gpioset", "Pop a bool high/low value, then a u7 pin number, and set that host GPIO pin; hosts without GPIO support ignore the write."],
+    [45, "gpiorelease", "Pop a u7 pin number and return that GPIO pin to input mode, releasing the output driver; hosts without GPIO support ignore the request."]
   ]],
   ["Timing", [
     [40, "sleep", "Pop a duration as u14 milliseconds and ask the host to wait that long. Hosts without delay support continue immediately."],

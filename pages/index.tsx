@@ -134,7 +134,8 @@ export const getStaticProps: GetStaticProps<HomeProps> = async () => {
       (filename) =>
         filename.endsWith('.9t5') &&
         filename !== 'assembler.9t5' &&
-        filename !== 'blink.9t5',
+        filename !== 'blink.9t5' &&
+        filename !== 'pico-time.9t5',
     )
     .sort((a, b) => a.localeCompare(b))
     .map((filename) => {

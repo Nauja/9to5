@@ -56,7 +56,7 @@ function documentGroups(documents: MarkdownDocument[]) {
     reference: 'Reference',
     adrs: 'Architecture decisions',
   };
-  const gettingStartedSlugs = new Set(['guide/downloads', 'guide/usage']);
+  const gettingStartedSlugs = new Set(['guide/downloads', 'guide/usage', 'guide/vscode']);
   const embeddingSlugs = new Set([
     'guide/embed-on-the-web',
     'guide/run-on-the-pico',
@@ -79,7 +79,6 @@ function documentGroups(documents: MarkdownDocument[]) {
     'guide/source-format',
     'guide/first-schedule',
     'guide/running-and-packaging',
-    'guide/vscode',
     'guide/instructions',
     'guide/addresses',
     'guide/control-flow',
