@@ -21,7 +21,7 @@
         "cwd": "${workspaceFolder}",
         "env": {
           "NINETO5_PICO_EMBEDDED_CALENDAR": "${workspaceFolder}/public/examples/pico-time.9t5",
-          "NINETO5_HOME": "${workspaceFolder}/public"
+          "NINETO5_HOME": "${workspaceFolder}"
         }
       },
       "group": {

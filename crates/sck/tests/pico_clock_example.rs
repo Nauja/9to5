@@ -73,8 +73,8 @@ impl GpioService for Gpio {
 fn pico_time_sends_bcd_hours_and_minutes_to_tm1637() {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let path = root.join("public/examples/pico-time.9t5");
-    let home = root.join("public");
-    let package = nineto5_sck::compile_path_with_home(&path, Some(&home)).unwrap();
+    let home = root.as_path();
+    let package = nineto5_sck::compile_path_with_home(&path, Some(home)).unwrap();
     for (seconds, expected_digits) in [
         (0, [63, 63, 63, 63]),
         (23 * 3600 + 45 * 60 + 59, [91, 79, 102, 109]),

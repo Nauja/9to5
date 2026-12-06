@@ -72,7 +72,7 @@ needs real wall-clock time. Its battery keeps time across Pico resets. The
 feature, the `time` syscall reports a runtime error on Pico.
 
 The [pico-time.9t5](https://github.com/Nauja/9to5/blob/main/public/examples/pico-time.9t5)
-example uses the reusable [TM1637.9t5](https://github.com/Nauja/9to5/blob/main/public/schedules/TM1637.9t5)
+example uses the reusable [TM1637.9t5](https://github.com/Nauja/9to5/blob/main/schedules/TM1637.9t5)
 dependency to display `HH:MM` on a TM1637 four-digit module. Its public
 `TM1637.DisplayTime` routine consumes the minute value first, then the hour
 value from the stack. Connect module DIO to GP4 and CLK to GP3 on the Pico
@@ -81,7 +81,7 @@ Build it with:
 
 ```sh
 NINETO5_PICO_EMBEDDED_CALENDAR="$(pwd)/public/examples/pico-time.9t5" \
-  NINETO5_HOME="$(pwd)/public" \
+  NINETO5_HOME="$(pwd)" \
   cargo build --release --target thumbv6m-none-eabi \
   -p nineto5-pico --features embedded-calendar,rtc-clock,pimoroni --bin 9to5-pico
 ```

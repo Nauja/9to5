@@ -3,6 +3,6 @@ set -eu
 
 repo_root=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 cd "$repo_root"
-export NINETO5_HOME="$repo_root/public"
+export NINETO5_HOME="$repo_root"
 
 cargo run -p nineto5-sck --features cli -- "$@"

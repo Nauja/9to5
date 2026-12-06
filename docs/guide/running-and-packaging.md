@@ -109,8 +109,8 @@ Dependencies are named in the source header's `schedules` list. The compiler
 first looks beside the entry schedule for `{name}.9t5`, then in
 `$NINETO5_HOME/schedules/{name}.9t5`. If `NINETO5_HOME` is unset, it uses the
 configured home directory. Dependencies are loaded recursively. For a
-repository checkout, set `NINETO5_HOME` to the repository's `public`
-directory, which contains `public/schedules`.
+repository checkout, set `NINETO5_HOME` to the repository root, which contains
+the `schedules` directory.
 
 When a schedule is packed, its dependency sources are compiled into the same calendar. The resulting package can run without resolving those dependencies again.
 
