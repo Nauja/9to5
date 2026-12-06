@@ -11,6 +11,7 @@ on:
       - "crates/lang/**"
       - "crates/png/**"
       - "crates/sck/**"
+      - "schedules/**"
       - "public/examples/**"
       - ".github/workflows/examples-pack.yml"
   pull_request:
@@ -22,12 +23,14 @@ on:
       - "crates/lang/**"
       - "crates/png/**"
       - "crates/sck/**"
+      - "schedules/**"
       - "public/examples/**"
       - ".github/workflows/examples-pack.yml"
   workflow_dispatch:
 
 env:
   CARGO_TERM_COLOR: always
+  NINETO5_HOME: ${{ github.workspace }}
 
 jobs:
   compile:
