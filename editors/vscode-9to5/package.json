@@ -5,13 +5,28 @@
   "version": "0.2.0",
   "publisher": "nauja",
   "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Nauja/9to5.git"
+  },
   "engines": {
     "vscode": "^1.85.0"
   },
   "categories": [
     "Programming Languages"
   ],
-  "main": "./extension.js",
+  "main": "./dist/extension.js",
+  "files": [
+    "dist/extension.js",
+    "README.md",
+    "LICENSE",
+    "language-configuration.json",
+    "syntaxes/**"
+  ],
+  "scripts": {
+    "bundle": "esbuild extension.js --bundle --minify --platform=node --format=cjs --target=node18 --external:vscode --outfile=dist/extension.js",
+    "vscode:prepublish": "npm run bundle"
+  },
   "activationEvents": [
     "onLanguage:9to5",
     "onDebugResolve:9to5",
@@ -192,7 +207,8 @@
       }
     }
   },
-  "dependencies": {
+  "devDependencies": {
+    "esbuild": "^0.28.2",
     "vscode-languageclient": "^9.0.1"
   }
 }

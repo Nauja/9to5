@@ -10,6 +10,25 @@
         "cwd": "${workspaceFolder}"
       },
       "problemMatcher": []
+    },
+    {
+      "label": "Bundle 9to5 extension",
+      "type": "shell",
+      "command": "npm",
+      "args": ["run", "bundle"],
+      "options": {
+        "cwd": "${workspaceFolder}"
+      },
+      "problemMatcher": []
+    },
+    {
+      "label": "Prepare 9to5 extension",
+      "dependsOn": [
+        "Install 9to5 extension dependencies",
+        "Bundle 9to5 extension"
+      ],
+      "dependsOrder": "sequence",
+      "problemMatcher": []
     }
   ]
 }

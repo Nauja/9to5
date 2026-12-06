@@ -23,7 +23,7 @@ The first time you open a `.9t5` file, the extension downloads the separate `9to
 
 ## Development
 
-Open this directory in VS Code and press **F5** to install the extension's dependencies and launch an Extension Development Host with the repository's `public/examples` folder open. Choose a `.9t5` file in that new window to try the language server and commands. If you launch the host from the command line, run `npm ci` in this directory first.
+Open this directory in VS Code and press **F5** to install the extension's dependencies, bundle it, and launch an Extension Development Host with the repository's `public/examples` folder open. Choose a `.9t5` file in that new window to try the language server and commands. If you launch the host from the command line, run `npm ci` and `npm run bundle` in this directory first.
 
 ## Publishing
 
