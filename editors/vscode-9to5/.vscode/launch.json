@@ -5,7 +5,7 @@
       "name": "Run 9to5 Extension",
       "type": "extensionHost",
       "request": "launch",
-      "preLaunchTask": "Install 9to5 extension dependencies",
+      "preLaunchTask": "Prepare 9to5 extension",
       "args": [
         "--extensionDevelopmentPath=${workspaceFolder}",
         "${workspaceFolder}/../../public/examples"
