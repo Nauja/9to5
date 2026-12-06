@@ -1,0 +1,23 @@
+name: "PicoTime"
+blurb: "Read UTC time and display the hour and minute on a TM1637"
+schedules:
+  - TM1637
+---
+record ClockState:
+  u7 hour
+  u7 minute
+  u7 second
+
+Mon 30 Nov 2026
+Refresh:
+  time
+  unshelve Clock.second
+  unshelve Clock.minute
+  unshelve Clock.hour
+  # DisplayTime consumes minutes first, then hours from the stack.
+  shelve Clock.hour
+  shelve Clock.minute
+  consult TM1637.DisplayTime
+  handoff Refresh
+
+ClockState Clock

@@ -121,9 +121,9 @@ const samples: SampleMeta[] = [
     "blurb": "Demonstrate multiple SCK errors reporting"
   },
   {
-    "slug": "pico-seven-segment-clock",
-    "name": "PicoSevenSegmentClock",
-    "blurb": "Display UTC hours and minutes on a multiplexed four-digit display"
+    "slug": "pico-time",
+    "name": "PicoTime",
+    "blurb": "Read UTC time and display the hour and minute on a TM1637"
   },
   {
     "slug": "records",
@@ -134,11 +134,6 @@ const samples: SampleMeta[] = [
     "slug": "stack-verifier",
     "name": "StackVerifier",
     "blurb": "Demonstrate SCK stack verifier"
-  },
-  {
-    "slug": "time",
-    "name": "Records",
-    "blurb": "Declare a record and access its fields"
   }
 ];
 export default samples;

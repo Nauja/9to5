@@ -2,11 +2,15 @@
 
 The 9to5 Calendar Programming extension adds a language server, syntax highlighting, formatting, and schedule commands to Visual Studio Code for `.9t5` files.
 
+![The 9to5 Visual Studio Code extension showing a debug session](/news/2026-12-06-release-0-2-0/vscode-debug.jpg)
+
 ## Install
 
-After the extension is published, install [9to5 Calendar Programming from the Visual Studio Marketplace](https://marketplace.visualstudio.com/items?itemName=nauja.9to5-vscode), or search for its name in the Extensions view. The extension supports VS Code 1.85 and later.
+Install [9to5 Calendar Programming from the Visual Studio Marketplace](https://marketplace.visualstudio.com/items?itemName=nauja.9to5-vscode), or search for its name in the Extensions view. The extension supports VS Code 1.85 and later.
 
-For local development, open `editors/vscode-9to5` in VS Code and press **F5**. The Extension Development Host opens with the repository's `public/examples` folder available to try.
+![9to5 Calendar Programming listed in the Visual Studio Code Marketplace](/news/2026-12-06-release-0-2-0/vscode-extension.jpg)
+
+For local development, open `editors/vscode-9to5` in VS Code and press **F5**. The Extension Development Host opens the repository root; choose a `.9t5` file under `public/examples` to try the extension.
 
 ## Use the extension
 
@@ -29,7 +33,7 @@ The Command Palette provides all of these commands. Run, Pack, Pack as PNG, and 
 
 The extension downloads the separate `9to5-analyzer` executable from the project's [GitHub releases](https://github.com/Nauja/9to5/releases) the first time you open a `.9t5` file. It downloads the full `9to5` CLI the first time you run a schedule command. Both are cached in VS Code's global extension storage. Automatic downloads are supported on Linux x86-64, macOS Apple Silicon, and Windows x86-64. Set **9to5: Analyzer Path** or **9to5: Cli Path** to use existing executables. The extension needs network access to GitHub for initial downloads and CLI updates.
 
-To use an existing CLI instead, set **9to5: Cli Path** in VS Code settings to its executable path. If your schedule imports dependencies from a schedule home directory, set `NINETO5_HOME` in the environment from which VS Code is launched. The extension runs the CLI with the saved schedule's directory as its working directory.
+To use an existing CLI instead, set **9to5: Cli Path** in VS Code settings to its executable path. The opened workspace folder is the default schedule home for imports. Set **9to5: Home Path** to override it with the directory containing the `schedules` folder. The selected path is passed as `NINETO5_HOME` to the language server, CLI commands, and debug sessions; `${workspaceFolder}` selects the repository root here. The CLI also runs with the saved entry schedule's directory as its working directory.
 
 ## Debug a schedule
 

@@ -51,7 +51,7 @@ type HomeProps = {
   releaseDescription: string;
   /** ISO timestamp when this static page was generated. */
   builtAt: string;
-  news: { slug: string; path: string; title: string; date: string; summary: string }[];
+  news: { slug: string; path: string; title: string; date: string }[];
 };
 
 function UsageCode({ children }: { children: string }) {
@@ -134,7 +134,8 @@ export const getStaticProps: GetStaticProps<HomeProps> = async () => {
       (filename) =>
         filename.endsWith('.9t5') &&
         filename !== 'assembler.9t5' &&
-        filename !== 'blink.9t5',
+        filename !== 'blink.9t5' &&
+        filename !== 'pico-time.9t5',
     )
     .sort((a, b) => a.localeCompare(b))
     .map((filename) => {
@@ -155,7 +156,7 @@ export const getStaticProps: GetStaticProps<HomeProps> = async () => {
       releaseUrl,
       releaseDescription,
       builtAt: new Date().toISOString(),
-      news: readNews().slice(0, 3).map(({ slug, path, title, date, summary }) => ({ slug, path, title, date, summary })),
+      news: readNews().slice(0, 3).map(({ slug, path, title, date }) => ({ slug, path, title, date })),
     },
   };
 };

@@ -1,9 +1,12 @@
 [package]
 name = "nineto5-png"
-version = "0.2.0"
+version = "0.2.1"
 edition = "2021"
 description = "9to5 PNG calendar codec: embed/extract calendars in tEXt chunks"
 license = "MIT"
+documentation = "https://docs.rs/nineto5-png"
+homepage.workspace = true
+repository.workspace = true
 
 [features]
 default = ["std"]

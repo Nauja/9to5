@@ -4,6 +4,7 @@ on:
   push:
     tags:
       - "v*"
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -12,6 +13,7 @@ jobs:
   publish:
     name: Publish Rust crates to crates.io
     runs-on: ubuntu-latest
+    environment: release
     permissions:
       contents: read
       id-token: write

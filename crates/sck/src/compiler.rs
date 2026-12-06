@@ -765,6 +765,8 @@ fn verifier_effect(
     syscall_mapping: Option<&SyscallMapping>,
     labels: &[Label],
     label_kinds: &[Option<TypeExpr>],
+    record_types: &[crate::LinkedRecordType],
+    data_pointer_kind: Option<TypeExpr>,
 ) -> StackEffect {
     use Bytecode as B;
     use TypeExpr as T;
@@ -824,11 +826,39 @@ fn verifier_effect(
         B::UnshelveData(_)
         | B::UnshelveImmediate(_)
         | B::UnshelveLabel(_)
-        | B::UnshelveExtended(_)
-        | B::UnshelveAsImmediate(_)
+        | B::UnshelveExtended(_) => effect.inputs.push(StackInput::consume_any()),
+        B::UnshelveAsImmediate(_)
         | B::UnshelveAsLabel(_)
         | B::UnshelveAsExtended(_)
-        | B::UnshelveAsData => effect.inputs.push(StackInput::consume_any()),
+        | B::UnshelveAsData => {
+            let kind = match slot.bytecode {
+                B::UnshelveAsData => data_pointer_kind,
+                B::UnshelveAsImmediate(ImmediateArgKind::Type) => {
+                    slot.immediate_value().and_then(|value| match value {
+                        nineto5_lang::ImmediateValue::Type(index) => {
+                            verifier_type_at(type_indices, index)
+                        }
+                        _ => None,
+                    })
+                }
+                B::UnshelveAsLabel(index) => known_label_type(U14::from(index)),
+                B::UnshelveAsExtended(_) => slot
+                    .extra_args_type
+                    .and_then(|index| verifier_type_at(type_indices, index)),
+                _ => None,
+            };
+            if let Some(kind) = kind {
+                if let Some(fields) = verifier_record_fields(kind, record_types) {
+                    effect
+                        .inputs
+                        .extend(fields.into_iter().rev().map(|_| StackInput::consume_any()));
+                } else {
+                    effect.inputs.push(StackInput::consume_any());
+                }
+            } else {
+                effect.inputs.push(StackInput::consume_any());
+            }
+        }
         B::DispatchSyscall(id) => return verifier_syscall_effect(U14::from(id), syscall_mapping),
         B::DispatchImmediate(ImmediateArgKind::U14) => {
             if let Some(id) = slot.operand {
@@ -839,6 +869,17 @@ fn verifier_effect(
         _ => {}
     }
     effect
+}
+
+fn verifier_record_fields(
+    kind: TypeExpr,
+    record_types: &[crate::LinkedRecordType],
+) -> Option<Vec<TypeExpr>> {
+    let TypeExpr::Record(index) = kind else {
+        return None;
+    };
+    let record = record_types.get(usize::from(index))?;
+    Some(record.fields.iter().map(|field| field.kind).collect())
 }
 
 fn verifier_syscall_effect(id: U14, mapping: Option<&SyscallMapping>) -> StackEffect {
@@ -1420,6 +1461,7 @@ impl Compiler {
         image[metadata_start] = metadata.start_address;
         if let Some(verifier) = &self.stack_verifier {
             let mut instructions = Vec::with_capacity(verifier_slots.len() + 1);
+            let mut verifier_data_pointer_kind = None;
             for (address, next_address, slot, source) in verifier_slots {
                 let effect = verifier_effect(
                     &slot,
@@ -1427,7 +1469,31 @@ impl Compiler {
                     self.syscall_mapping.as_ref(),
                     &path_labels,
                     &self.label_kinds,
+                    &self.record_types,
+                    verifier_data_pointer_kind,
                 );
+                if matches!(
+                    slot.bytecode,
+                    Bytecode::OnLabel(_) | Bytecode::OnImmediate(ImmediateArgKind::Label)
+                ) {
+                    verifier_data_pointer_kind = slot
+                        .label_base()
+                        .and_then(|base| {
+                            self.label_kinds
+                                .get(usize::from(base.index()))
+                                .copied()
+                                .flatten()
+                        })
+                        .or_else(|| {
+                            slot.label_base().and_then(|base| {
+                                path_labels
+                                    .get(usize::from(base.index()))
+                                    .and_then(|label| {
+                                        verifier_type_at(&self.type_indices, U14::from(label.kind))
+                                    })
+                            })
+                        });
+                }
                 let target = slot.label_base().and_then(|base| {
                     let label = path_labels.get(usize::from(base.index()))?;
                     if type_table.get(usize::from(label.kind)) != Some(&CalendarValueType::Label) {

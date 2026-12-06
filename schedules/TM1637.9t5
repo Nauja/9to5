@@ -1,0 +1,193 @@
+name: "TM1637"
+blurb: "Send hour and minute values to a TM1637 four-digit display"
+---
+# TM1637 four-digit display driver for 9to5 programs.
+#
+# Add this schedule as a dependency in the caller's YAML header:
+#   schedules:
+#     - TM1637
+# Dependencies are resolved beside the caller first, then from
+# $NINETO5_HOME/schedules/TM1637.9t5. In this repository, set NINETO5_HOME to
+# the repository root when compiling a caller from public/examples.
+#
+# Call TM1637.DisplayTime with two packed-BCD u7 values on the data stack:
+# shelf the hour first, then the minute. DisplayTime unshelves the minute
+# first and then the hour, so the minute must be on top. For example:
+#   shelve Clock.hour
+#   shelve Clock.minute
+#   consult TM1637.DisplayTime
+# The values use the same encoding as the time syscall (17:05 is 0x17, 0x05).
+# The routine updates the display and returns; it does not read a clock.
+#
+# This driver currently uses Pico Explorer Base pins CLK=GP3 and DIO=GP4.
+# The host must provide GPIO set, read, and release support; DIO is released
+# for TM1637 data bits and acknowledgement. The display is left on at maximum
+# brightness, and its middle colon is enabled between the hour and minute.
+record DisplayState:
+  u7 clk
+  u7 dio
+  u14 byte
+  u7 bit
+  u7 bit_value
+  bool ack
+
+Mon 30 Nov 2026
+DisplayTime:
+  # Stack interface: minute is on top, with hour below it.
+  unshelve _Minute
+  unshelve _Hour
+  # Pico Explorer Base wiring: CLK GP3, DIO GP4.
+  on Display.clk
+  book 3
+  on Display.dio
+  book 4
+  shelve Display.clk
+  shelve High
+  gpioset
+  shelve Display.dio
+  gpiorelease
+
+  # Extract the four decimal digits from packed BCD hour and minute values.
+  on Digits[0]
+  book _Hour
+  shift by -4
+  on Digits[1]
+  book _Hour
+  merge only-and 15
+  on Digits[2]
+  book _Minute
+  shift by -4
+  on Digits[3]
+  book _Minute
+  merge only-and 15
+
+  # Set data mode: automatic address increment.
+  consult _StartCondition
+  on Display.byte
+  book 0x40
+  consult _SendByte
+  consult _StopCondition
+
+  # Start at digit address zero and send HH:MM. Bit 7 on digit 1 lights
+  # the colon between the hour and minute pairs.
+  consult _StartCondition
+  on Display.byte
+  book 0xc0
+  consult _SendByte
+  on Value
+  book Digits[0]
+  on Display.byte
+  book Patterns[Value]
+  consult _SendByte
+  on Value
+  book Digits[1]
+  on Display.byte
+  book Patterns[Value]
+  overbook 128
+  consult _SendByte
+  on Value
+  book Digits[2]
+  on Display.byte
+  book Patterns[Value]
+  consult _SendByte
+  on Value
+  book Digits[3]
+  on Display.byte
+  book Patterns[Value]
+  consult _SendByte
+  consult _StopCondition
+
+  # Display on at maximum brightness.
+  consult _StartCondition
+  on Display.byte
+  book 0x8f
+  consult _SendByte
+  consult _StopCondition
+  return
+
+_StartCondition:
+  shelve Display.clk
+  shelve High
+  gpioset
+  shelve Display.dio
+  gpiorelease
+  shelve Display.dio
+  shelve Off
+  gpioset
+  shelve Display.clk
+  shelve Off
+  gpioset
+  return
+
+_StopCondition:
+  shelve Display.clk
+  shelve Off
+  gpioset
+  shelve Display.dio
+  shelve Off
+  gpioset
+  shelve Display.clk
+  shelve High
+  gpioset
+  shelve Display.dio
+  gpiorelease
+  return
+
+_SendByte:
+  on Display.bit
+  book 0
+
+_SendBit:
+  shelve Display.clk
+  shelve Off
+  gpioset
+  on Display.bit_value
+  book Display.byte
+  merge only-and 1
+  handoff _SendZero if == 0
+  # A one is sent by releasing DIO; the module's pull-up raises the line.
+  shelve Display.dio
+  gpiorelease
+  handoff _SendClockHigh
+
+_SendZero:
+  shelve Display.dio
+  shelve Off
+  gpioset
+
+_SendClockHigh:
+  shelve Display.clk
+  shelve High
+  gpioset
+  shelve Display.clk
+  shelve Off
+  gpioset
+  on Display.byte
+  shift by -1
+  inc Display.bit
+  on Display.bit
+  handoff _SendBit if < 8
+
+  # Release DIO for the ninth clock and sample the TM1637 acknowledgement.
+  shelve Display.dio
+  gpiorelease
+  shelve Display.clk
+  shelve High
+  gpioset
+  shelve Display.dio
+  gpioget
+  unshelve Display.ack
+  shelve Display.clk
+  shelve Off
+  gpioset
+  return
+
+# 0–9 segment masks; bit 7 is reserved for the colon on digit 1.
+u7[4] Digits
+u7[10] Patterns = [63, 6, 91, 79, 102, 109, 125, 7, 127, 111]
+u14 Value
+u7 _Minute
+u7 _Hour
+bool High = true
+bool Off
+DisplayState Display

@@ -59,6 +59,7 @@ pub enum Syscall {
     Millis,
     DataType,
     Div,
+    GpioRelease,
 }
 
 impl Syscall {
@@ -407,6 +408,14 @@ impl<P: PrintService, R: ReadService, G: GpioService, T: TimeService> SyscallHan
                     return Err(MachineError::Runtime);
                 }
                 self.gpio_service.set(pin as U7, value != 0);
+                Ok(Some(SyscallFlow::Advance))
+            }
+            Ok(Syscall::GpioRelease) => {
+                let (kind, pin) = machine.pop_scalar_calendar_type()?;
+                if kind != CalendarValueType::U7 {
+                    return Err(MachineError::Runtime);
+                }
+                self.gpio_service.release(pin as U7);
                 Ok(Some(SyscallFlow::Advance))
             }
             _ => Ok(None),

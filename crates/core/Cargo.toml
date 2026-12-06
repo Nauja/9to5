@@ -1,9 +1,12 @@
 [package]
 name = "nineto5-core"
-version = "0.2.0"
+version = "0.2.1"
 edition = "2021"
 description = "Shared 9to5 foundation: constants, civil-date helpers, and alloc/std shim"
 license = "MIT"
+documentation = "https://docs.rs/nineto5-core"
+homepage.workspace = true
+repository.workspace = true
 
 [features]
 default = []

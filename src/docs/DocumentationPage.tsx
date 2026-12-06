@@ -52,35 +52,46 @@ function documentGroups(documents: MarkdownDocument[]) {
   const labels: Record<string, string> = {
     'getting-started': 'Getting Started',
     guide: 'Guides',
+    embedding: 'Embedding',
     reference: 'Reference',
     adrs: 'Architecture decisions',
   };
-  const gettingStartedSlugs = new Set(['guide/downloads', 'guide/usage']);
+  const gettingStartedSlugs = new Set(['guide/downloads', 'guide/usage', 'guide/vscode']);
+  const embeddingSlugs = new Set([
+    'guide/embed-on-the-web',
+    'guide/run-on-the-pico',
+    'guide/display',
+    'guide/adding-a-host',
+  ]);
   const groups = new Map<string, MarkdownDocument[]>();
   for (const document of documents) {
     const section = gettingStartedSlugs.has(document.slug)
       ? 'getting-started'
-      : document.slug.split('/')[0] ?? 'other';
+      : embeddingSlugs.has(document.slug)
+        ? 'embedding'
+        : document.slug.split('/')[0] ?? 'other';
     groups.set(section, [...(groups.get(section) ?? []), document]);
   }
   if (!groups.has('reference')) groups.set('reference', []);
-  const orderedSections = ['getting-started', 'guide', 'reference', 'adrs'];
+  const orderedSections = ['getting-started', 'guide', 'embedding', 'reference', 'adrs'];
   const guideOrder = [
     'guide/calendar-model',
     'guide/source-format',
     'guide/first-schedule',
     'guide/running-and-packaging',
-    'guide/vscode',
-    'guide/embed-on-the-web',
-    'guide/run-on-the-pico',
     'guide/instructions',
     'guide/addresses',
     'guide/control-flow',
     'guide/data-types',
     'guide/data-and-stack',
     'guide/syscalls',
-    'guide/display',
     'guide/memory-model',
+  ];
+  const embeddingOrder = [
+    'guide/embed-on-the-web',
+    'guide/run-on-the-pico',
+    'guide/display',
+    'guide/adding-a-host',
   ];
   return [...groups].map(([section, entries]) => ({
     title: labels[section] ?? section.replace(/[-_]/g, ' ').replace(/\b\w/g, (letter) => letter.toUpperCase()),
@@ -91,6 +102,8 @@ function documentGroups(documents: MarkdownDocument[]) {
           const bRank = guideOrder.indexOf(b.slug);
           return (aRank < 0 ? guideOrder.length : aRank) - (bRank < 0 ? guideOrder.length : bRank);
         })
+      : section === 'embedding'
+        ? [...entries].sort((a, b) => embeddingOrder.indexOf(a.slug) - embeddingOrder.indexOf(b.slug))
       : entries,
   })).sort((a, b) => {
     const aRank = orderedSections.indexOf(a.section);

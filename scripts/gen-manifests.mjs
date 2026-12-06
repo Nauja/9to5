@@ -1,6 +1,6 @@
 // Generate the build-time manifest for example `.9t5` files.
 // Examples may live in nested folders under `public/examples/` (slug = relative
-// path without `.9t5`). Standard-library schedules live in `public/schedules/`.
+// path without `.9t5`). Standard-library schedules live in `schedules/`.
 // Writes website sample metadata for the example browser.
 import {
   readdirSync,

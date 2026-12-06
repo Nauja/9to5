@@ -72,9 +72,8 @@ fn embedded_calendar(out_dir: &Path) {
         nineto5_sck::CalendarType::CalendarRam512 => "pico_calendar_ram256",
         nineto5_sck::CalendarType::CalendarRam1k => "pico_calendar_ram512",
         nineto5_sck::CalendarType::CalendarRam2k => "pico_calendar_ram1k",
-        nineto5_sck::CalendarType::Calendar128 | nineto5_sck::CalendarType::CalendarRam128 => {
-            panic!("the Pico host does not support this calendar profile")
-        }
+        nineto5_sck::CalendarType::Calendar128 => "pico_calendar_64",
+        nineto5_sck::CalendarType::CalendarRam128 => "pico_calendar_ram64",
         nineto5_sck::CalendarType::Vec => {
             panic!("the Pico host requires a fixed calendar profile, not `vec`")
         }
@@ -91,6 +90,8 @@ fn embedded_calendar(out_dir: &Path) {
 }
 
 fn main() {
+    println!("cargo:rustc-check-cfg=cfg(pico_calendar_64)");
+    println!("cargo:rustc-check-cfg=cfg(pico_calendar_ram64)");
     println!("cargo:rustc-check-cfg=cfg(pico_calendar_2k)");
     println!("cargo:rustc-check-cfg=cfg(pico_calendar_16k)");
     println!("cargo:rustc-check-cfg=cfg(pico_calendar_8k)");

@@ -59,27 +59,29 @@ the Pico's USB connector.
 
 ## Four-digit UTC clock example
 
-[`pico-seven-segment-clock.9t5`](/examples/pico-seven-segment-clock.9t5)
-drives a bare, multiplexed, common-cathode four-digit display. It uses GP2–GP8
-for segments A–G, each with a current-limiting resistor. GP9–GP12 drive the
-four digit commons, left to right, through active-high NPN or logic-level NMOS
-low-side switches. Use suitable base or gate resistors and pull-downs, share
-ground, and choose the LED supply and resistors so the Pico pins, drivers, and
-display remain within their current and voltage ratings. Leave the decimal
-points and colon disconnected. This wiring does not apply to TM1637 or MAX7219
-modules, which have their own controllers.
-
 The optional `rtc-clock` feature reads time from a DS3231-compatible RTC module
-over I2C1 (GP14 SDA, GP15 SCL, address `0x68`). Connect the module's 3.3 V,
-ground, SDA, and SCL pins to the Pico. The RTC must be set to UTC; its battery
-keeps time across Pico resets. The `time` syscall reports a runtime error if
-the RTC cannot be read or its oscillator-stop flag indicates invalid time.
-Without this feature, the `time` syscall reports a runtime error on Pico.
+at address `0x68`. By default it uses the common Pico I2C0 pins GP4 SDA and
+GP5 SCL. Enable the `pimoroni` feature to use the Pico Explorer Base's labeled
+I2C terminal on GP20 SDA and GP21 SCL. Connect the module's 3.3 V, ground, SDA,
+and SCL pins to the selected pins.
+If the RTC time is invalid or its oscillator-stop flag is set, the firmware
+initializes it to 2000-01-01 17:00:00 UTC; the clock then advances from that
+fixed starting point. Set the RTC to actual UTC externally if your program
+needs real wall-clock time. Its battery keeps time across Pico resets. The
+`time` syscall reports a runtime error if the RTC cannot be read. Without this
+feature, the `time` syscall reports a runtime error on Pico.
 
-From the repository root, build the example with:
+The [pico-time.9t5](https://github.com/Nauja/9to5/blob/main/public/examples/pico-time.9t5)
+example uses the reusable [TM1637.9t5](https://github.com/Nauja/9to5/blob/main/schedules/TM1637.9t5)
+dependency to display `HH:MM` on a TM1637 four-digit module. Its public
+`TM1637.DisplayTime` routine consumes the minute value first, then the hour
+value from the stack. Connect module DIO to GP4 and CLK to GP3 on the Pico
+Explorer Base; the RTC uses its labeled GP20/GP21 I2C terminal with `pimoroni`.
+Build it with:
 
 ```sh
-NINETO5_PICO_EMBEDDED_CALENDAR="$(pwd)/public/examples/pico-seven-segment-clock.9t5" \
+NINETO5_PICO_EMBEDDED_CALENDAR="$(pwd)/public/examples/pico-time.9t5" \
+  NINETO5_HOME="$(pwd)" \
   cargo build --release --target thumbv6m-none-eabi \
-  -p nineto5-pico --features embedded-calendar,rtc-clock --bin 9to5-pico
+  -p nineto5-pico --features embedded-calendar,rtc-clock,pimoroni --bin 9to5-pico
 ```

@@ -1,9 +1,12 @@
 [package]
 name = "nineto5-sck"
-version = "0.2.0"
+version = "0.2.1"
 edition = "2021"
 description = "9to5 Schedule Compiler Kit"
 license = "MIT"
+documentation = "https://docs.rs/nineto5-sck"
+homepage.workspace = true
+repository.workspace = true
 
 [lib]
 crate-type = ["rlib"]

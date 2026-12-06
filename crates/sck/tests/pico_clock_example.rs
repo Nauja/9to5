@@ -15,42 +15,67 @@ impl TimeService for Clock {
 
 #[derive(Default)]
 struct Display {
-    pins: [bool; 13],
-    enabled: Vec<(u8, u8)>,
+    pins: [bool; 30],
+    bit_count: u8,
+    byte: u8,
+    frame: Option<Vec<u8>>,
+    frames: Vec<Vec<u8>>,
 }
+
 struct Gpio(Rc<RefCell<Display>>);
 impl GpioService for Gpio {
     fn get(&self, pin: u8) -> bool {
         self.0.borrow().pins[pin as usize]
     }
+
     fn set(&self, pin: u8, high: bool) {
         let mut display = self.0.borrow_mut();
-        if (2..=8).contains(&pin) {
-            assert!(
-                !display.pins[9..13].iter().any(|value| *value),
-                "segment changed while a digit was enabled"
-            );
-        }
+        let previous_clock = display.pins[3];
+        let previous_data = display.pins[4];
         display.pins[pin as usize] = high;
-        if (9..=12).contains(&pin) && high {
-            assert_eq!(
-                display.pins[9..13].iter().filter(|value| **value).count(),
-                1
-            );
-            let pattern = (2..=8).fold(0, |mask, segment| {
-                mask | (u8::from(display.pins[segment]) << (segment - 2))
-            });
-            display.enabled.push((pin, pattern));
+
+        if pin == 4 && display.pins[3] {
+            if previous_data && !high && display.frame.is_none() {
+                display.frame = Some(Vec::new());
+                display.bit_count = 0;
+                display.byte = 0;
+            } else if !previous_data && high {
+                if let Some(frame) = display.frame.take() {
+                    display.frames.push(frame);
+                }
+            }
         }
+
+        if pin == 3 && !previous_clock && high && display.frame.is_some() {
+            if display.bit_count < 8 {
+                if display.pins[4] {
+                    display.byte |= 1 << display.bit_count;
+                }
+                display.bit_count += 1;
+                if display.bit_count == 8 {
+                    let byte = display.byte;
+                    display.frame.as_mut().unwrap().push(byte);
+                    display.byte = 0;
+                }
+            } else {
+                // The ninth pulse is the display's acknowledge bit.
+                display.bit_count = 0;
+            }
+        }
+    }
+
+    fn release(&self, pin: u8) {
+        self.0.borrow_mut().pins[pin as usize] = true;
     }
 }
 
 #[test]
-fn pico_clock_displays_bcd_hours_and_minutes_without_ghosting() {
-    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../public/examples/pico-seven-segment-clock.9t5");
-    let package = nineto5_sck::compile_path(&path).unwrap();
-    for (seconds, expected) in [
+fn pico_time_sends_bcd_hours_and_minutes_to_tm1637() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let path = root.join("public/examples/pico-time.9t5");
+    let home = root.as_path();
+    let package = nineto5_sck::compile_path_with_home(&path, Some(home)).unwrap();
+    for (seconds, expected_digits) in [
         (0, [63, 63, 63, 63]),
         (23 * 3600 + 45 * 60 + 59, [91, 79, 102, 109]),
     ] {
@@ -63,7 +88,7 @@ fn pico_clock_displays_bcd_hours_and_minutes_without_ghosting() {
             .time_service(Clock(seconds))
             .build()
             .unwrap();
-        let target_steps = machine.steps + 3000;
+        let target_steps = machine.steps + 5000;
         while machine.steps < target_steps {
             match machine.status {
                 MachineStatus::Running => machine.step(),
@@ -77,20 +102,18 @@ fn pico_clock_displays_bcd_hours_and_minutes_without_ghosting() {
                 _ => break,
             }
         }
-        assert_eq!(machine.status, MachineStatus::Running);
+
         let display = display.borrow();
-        assert!(
-            display.enabled.len() >= 4,
-            "display did not complete one frame"
-        );
-        assert_eq!(
-            &display.enabled[..4],
-            &[
-                (9, expected[0]),
-                (10, expected[1]),
-                (11, expected[2]),
-                (12, expected[3])
-            ]
-        );
+        let expected_data = vec![
+            0xc0,
+            expected_digits[0],
+            expected_digits[1] | 0x80,
+            expected_digits[2],
+            expected_digits[3],
+        ];
+        assert!(display.frames.len() >= 3, "display did not complete a frame");
+        assert_eq!(display.frames[0], [0x40]);
+        assert_eq!(display.frames[1], expected_data);
+        assert_eq!(display.frames[2], [0x8f]);
     }
 }

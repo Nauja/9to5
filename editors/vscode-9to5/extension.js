@@ -168,13 +168,34 @@ function analyzerPath(context) {
   return executablePath(context, 'analyzer');
 }
 
+function scheduleHomePath() {
+  const configuredHome = vscode.workspace.getConfiguration('9to5').get('homePath', '').trim();
+  const workspace = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
+  const home = configuredHome || workspace;
+  if (!home) return undefined;
+  const expanded = home.replaceAll('${workspaceFolder}', workspace || '');
+  return path.isAbsolute(expanded)
+    ? expanded
+    : path.resolve(workspace || process.cwd(), expanded);
+}
+
+function scheduleEnvironment() {
+  const home = scheduleHomePath();
+  return { ...process.env, ...(home ? { NINETO5_HOME: home } : {}) };
+}
+
+function scheduleHomeEnvironment() {
+  const home = scheduleHomePath();
+  return home ? { NINETO5_HOME: home } : undefined;
+}
+
 function reportInstallError(error) {
   vscode.window.showErrorMessage(`Could not install or start 9to5: ${error.message}`);
 }
 
 function runCli(executable, args, cwd) {
   return new Promise((resolve, reject) => {
-    const child = spawn(executable, args, { cwd, shell: false });
+    const child = spawn(executable, args, { cwd, env: scheduleEnvironment(), shell: false });
     let stdout = '';
     let stderr = '';
     child.stdout.on('data', data => { stdout += data.toString(); });
@@ -211,7 +232,10 @@ async function startLanguageServer(context) {
   const serverOptions = {
     command: await analyzerPath(context),
     args: [],
-    options: { cwd: vscode.workspace.workspaceFolders?.[0]?.uri.fsPath },
+    options: {
+      cwd: vscode.workspace.workspaceFolders?.[0]?.uri.fsPath,
+      env: scheduleEnvironment(),
+    },
   };
   const languageClient = new LanguageClient(
     '9to5-language-server',
@@ -306,6 +330,7 @@ function activate(context) {
       const terminal = vscode.window.createTerminal({
         name: `9to5: ${path.basename(file)}`,
         cwd: path.dirname(file),
+        env: scheduleHomeEnvironment(),
       });
       terminal.show();
       terminal.sendText(`${quote(executable)} run ${quote(file)}`);
@@ -360,7 +385,10 @@ function activate(context) {
       } catch (error) {
         throw new Error(`The configured 9to5 CLI could not start the debug adapter. Update the CLI or build it from this checkout. ${error.message}`);
       }
-      return new vscode.DebugAdapterExecutable(executable, ['debug-adapter'], { cwd });
+      return new vscode.DebugAdapterExecutable(executable, ['debug-adapter'], {
+        cwd,
+        env: scheduleEnvironment(),
+      });
     },
   });
 
@@ -389,6 +417,7 @@ function activate(context) {
     if (asPng) args.push('--png');
     const child = spawn(executable, args, {
       cwd: path.dirname(file),
+      env: scheduleEnvironment(),
       shell: false,
     });
     child.stdout.on('data', data => channel.append(data.toString()));

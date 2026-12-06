@@ -20,8 +20,8 @@ CARGO_BUILD_JOBS=1 CARGO_PROFILE_DEV_DEBUG=0 CARGO_PROFILE_DEV_INCREMENTAL=false
 
 `syscalls.9t5` reads one character from stdin with `brief`, then exercises both
 the direct `print` instruction and `dispatch` forms. For example, pipe `hello`
-to it. Fixtures are standalone source schedules; they do not depend on
-`language/public/schedules`.
+to it. Fixtures are standalone source schedules; they do not depend on the
+shared schedules under the repository's `schedules/` directory.
 
 ## Coverage
 
