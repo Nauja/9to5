@@ -524,6 +524,7 @@ struct DraftDay {
     source_day: Option<u32>,
     slots: [U14; BITS_PER_DAY as usize],
     sources: [Option<SourceMapInstruction>; BITS_PER_DAY as usize],
+    source_lines: [Option<String>; BITS_PER_DAY as usize],
 }
 
 impl Default for DraftDay {
@@ -533,6 +534,7 @@ impl Default for DraftDay {
             source_day: None,
             slots: [0; BITS_PER_DAY as usize],
             sources: core::array::from_fn(|_| None),
+            source_lines: core::array::from_fn(|_| None),
         }
     }
 }
@@ -1134,6 +1136,7 @@ impl Compiler {
                     if slot != 0 {
                         target.slots[index] = slot;
                         target.sources[index] = draft.sources[index].clone();
+                        target.source_lines[index] = draft.source_lines[index].clone();
                     }
                 }
             }
@@ -1181,6 +1184,9 @@ impl Compiler {
                     .context("instruction end address overflow")?;
                 let source = draft.sources[hour].as_ref().map(|source| StackSource {
                     raw: source.raw.clone(),
+                    source_line: draft.source_lines[hour]
+                        .clone()
+                        .unwrap_or_else(|| source.raw.clone()),
                     line: source.line_no,
                     column: source.column,
                     length: source.length,
@@ -1488,13 +1494,20 @@ impl Compiler {
                 })
                 .map_err(|error| {
                     if let Some(source) = &error.source {
-                        let context = format!(
-                            "{}:{}:{}",
-                            entry_name.unwrap_or("Schedule"),
-                            source.line,
-                            source.column
-                        );
-                        anyhow::Error::new(error).context(context)
+                        anyhow::Error::new(CompileDiagnosticsError {
+                            diagnostics: vec![CompileDiagnostic {
+                                schedule: entry_name.unwrap_or("Schedule").to_owned(),
+                                location: SourceMapInstruction {
+                                    raw: source.raw.clone(),
+                                    line_no: source.line,
+                                    column: source.column,
+                                    length: source.length,
+                                    source_day: 0,
+                                },
+                                source_line: source.source_line.clone(),
+                                message: error.message.clone(),
+                            }],
+                        })
                     } else {
                         anyhow::Error::new(error)
                     }
@@ -1754,6 +1767,7 @@ impl Compiler {
         hour: usize,
         slot: BytecodeSlot<crate::lower::PendingRecordPathItem>,
         source: Option<SourceMapInstruction>,
+        source_line: Option<String>,
         source_day: u32,
     ) {
         let Some(days) = self.schedule_days.get_mut(schedule as usize) else {
@@ -1769,6 +1783,7 @@ impl Compiler {
         draft.byte |= 1 << hour;
         draft.slots[hour] = instruction.word_offset.unwrap_or(0);
         draft.sources[hour] = source;
+        draft.source_lines[hour] = source_line;
     }
 
     /// Remember the earliest instruction day while the schedule is laid out.

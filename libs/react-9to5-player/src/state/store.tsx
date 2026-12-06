@@ -266,7 +266,7 @@ function withProgram(
   labelSpans: Map<number, number> = new Map(),
   compiled: CalendarPackage | null = null,
 ): AppState {
-  return {
+  return toWorker({
     ...state,
     program,
     labels,
@@ -278,11 +278,12 @@ function withProgram(
     machine: null,
     mode: "ready",
     ticking: false,
+    runId: state.runId + 1,
     weekStart: defaultWeekStart(program, today),
     enabledLibraries: enabled.filter(s => s !== 'stack'),
     module,
     parseError: null,
-  };
+  }, { type: "abort" });
 }
 
 /** The source calendar; dependency sources are supplied explicitly to the SCK. */

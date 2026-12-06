@@ -138,6 +138,8 @@ pub enum StackFlow {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StackSource {
     pub raw: String,
+    /// Full authored source line containing the instruction.
+    pub source_line: String,
     pub line: u32,
     pub column: u32,
     pub length: u32,
@@ -173,9 +175,8 @@ impl fmt::Display for StackVerificationError {
         if let Some(source) = &self.source {
             write!(
                 f,
-                "{}{}\n{}{}\n{}",
-                " ".repeat(source.column.saturating_sub(1) as usize),
-                source.raw,
+                "\n{}\n{}{}\n{}",
+                source.source_line,
                 " ".repeat(source.column.saturating_sub(1) as usize),
                 "^".repeat(source.length.max(1) as usize),
                 self.message,

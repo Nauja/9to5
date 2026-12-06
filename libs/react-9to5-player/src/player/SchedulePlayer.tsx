@@ -66,14 +66,14 @@ function errorCount(message: string): number {
 }
 
 function errorSpans(message: string): { line: number; column: number; length: number; message?: string }[] {
-  return [...message.matchAll(/(?:^|\n\n)[^:\n]+:(\d+):(\d+)\n[^\n]*\n([ \t]*)(\^+)(?:\nerror: ([^\n]+))?/g)]
+  const diagnostics = [...message.matchAll(/(?:^|\n\n)[^:\n]+:(\d+):(\d+)\n[^\n]*\n([ \t]*)(\^+)(?:\nerror: ([^\n]+))?/g)]
     .map((match) => ({
       line: Number(match[1]),
       column: Number(match[2]),
       length: match[4].length,
       message: match[5],
-    }))
-    .filter((span) => Number.isInteger(span.line) && span.line > 0);
+    }));
+  return diagnostics.filter((span) => Number.isInteger(span.line) && span.line > 0);
 }
 
 /**
@@ -225,6 +225,11 @@ function SchedulePlayerDesk({
 }) {
   const state = useApp();
   const dispatch = useDispatch();
+  const handleScheduleSelection = useCallback((name: string) => {
+    if (name === scheduleName) return;
+    dispatch({ type: 'reset' });
+    onScheduleSelect(name);
+  }, [dispatch, onScheduleSelect, scheduleName]);
   const autoplayed = useRef(false);
   const initialCalendarViewApplied = useRef(false);
   const [sourceView, setSourceView] = useState(initialView === 'source');
@@ -269,7 +274,7 @@ function SchedulePlayerDesk({
         trailing={<PlayerTransport disabled={compilationPending} />}
         scheduleName={scheduleNames.length > 1 ? scheduleName : undefined}
         scheduleNames={scheduleNames}
-        onScheduleSelect={onScheduleSelect}
+        onScheduleSelect={handleScheduleSelection}
         sourceView={sourceView}
         calendarViewsDisabled={compilationPending}
         onSourceClick={() => setSourceView(true)}

@@ -1,18 +1,13 @@
 name: "CountToFive"
 blurb: "Loop until a value reaches five"
-schedules:
-- "hello"
 ---
 Mon 30 Nov 2026
 Count:
-  on Hello.Message
   on Value
   halt if >= 5
   overbook
   shelve
-  print
-  shelve '\n'
-  print
+  println
   handoff Count
 
 u7 Value

@@ -6,7 +6,7 @@ description = "9to5 calendar language AST types and chumsky parser"
 license = "MIT"
 
 [lib]
-crate-type = ["cdylib", "rlib"]
+crate-type = ["rlib"]
 
 [features]
 default = ["std", "yaml", "parser"]

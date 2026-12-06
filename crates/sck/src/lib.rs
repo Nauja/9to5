@@ -2641,6 +2641,10 @@ impl Compiler {
                         };
                     let (source_line, source_column, source_length) =
                         source_location.unwrap_or((slot.line_no as u32, 0, 0));
+                    let source_line_text = source
+                        .lines()
+                        .nth(source_line.saturating_sub(1) as usize)
+                        .map(str::to_owned);
                     let source = include_source_map.then(|| nineto5_lang::SourceMapInstruction {
                         raw: slot.raw.clone(),
                         line_no: source_line,
@@ -2655,6 +2659,7 @@ impl Compiler {
                         usize::from(hour),
                         bytecode,
                         source,
+                        source_line_text,
                         source_event_day,
                     );
                 }

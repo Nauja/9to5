@@ -14,7 +14,7 @@ if (spawnSync('wasm-bindgen', ['--version'], { stdio: 'ignore' }).error?.code ==
 }
 
 const modules = [
-  { crate: 'nineto5-ast', output: 'nineto5_ast', flags: [], command: 'build' },
+  { crate: 'nineto5-ast', output: 'nineto5_ast', flags: ['--lib', '--crate-type', 'cdylib'], command: 'rustc' },
   { crate: 'nineto5-wasm', output: 'nineto5_sck', flags: [], command: 'build' },
 ];
 

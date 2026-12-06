@@ -116,9 +116,9 @@ const samples: SampleMeta[] = [
     "blurb": "Print a zero-terminated string"
   },
   {
-    "slug": "pico",
-    "name": "Pico",
-    "blurb": "Print a zero-terminated string"
+    "slug": "multi-errors",
+    "name": "MultiErrors",
+    "blurb": "Demonstrate multiple SCK errors reporting"
   },
   {
     "slug": "pico-seven-segment-clock",
@@ -129,6 +129,11 @@ const samples: SampleMeta[] = [
     "slug": "records",
     "name": "Records",
     "blurb": "Declare a record and access its fields"
+  },
+  {
+    "slug": "stack-verifier",
+    "name": "StackVerifier",
+    "blurb": "Demonstrate SCK stack verifier"
   },
   {
     "slug": "time",

@@ -4,11 +4,9 @@ import { useEffect } from 'react';
 import Head from 'next/head';
 import { useRouter } from 'next/router';
 import type { GetStaticProps } from 'next';
-import { Nav, Navbar } from 'react-bootstrap';
 import { parse as parseYaml } from 'yaml';
 import {
   Apple,
-  ArrowDown,
   Discord,
   FileEarmarkTextFill,
   Github,
@@ -20,6 +18,9 @@ import { DownloadSection } from '../src/DownloadSection';
 import { renderMarkdown } from '../src/docs/markdown';
 import { SourceEmbed } from '../src/SourceEmbed';
 import { SourceBox } from '../src/SourceBox';
+import { readNews } from '../src/news';
+import { SiteLayout } from '../src/SiteLayout';
+import { SiteSection } from '../src/SiteSection';
 import {
   FeatureExample,
   FeatureExamplePair,
@@ -50,21 +51,8 @@ type HomeProps = {
   releaseDescription: string;
   /** ISO timestamp when this static page was generated. */
   builtAt: string;
+  news: { slug: string; path: string; title: string; date: string; summary: string }[];
 };
-
-function formatBuildTime(iso: string): string {
-  const d = new Date(iso);
-  return new Intl.DateTimeFormat('en-GB', {
-    year: 'numeric',
-    month: 'short',
-    day: 'numeric',
-    hour: '2-digit',
-    minute: '2-digit',
-    hour12: false,
-    timeZone: 'UTC',
-    timeZoneName: 'short',
-  }).format(d);
-}
 
 function UsageCode({ children }: { children: string }) {
   return (
@@ -167,6 +155,7 @@ export const getStaticProps: GetStaticProps<HomeProps> = async () => {
       releaseUrl,
       releaseDescription,
       builtAt: new Date().toISOString(),
+      news: readNews().slice(0, 3).map(({ slug, path, title, date, summary }) => ({ slug, path, title, date, summary })),
     },
   };
 };
@@ -181,6 +170,7 @@ export default function Home({
   releaseUrl,
   releaseDescription,
   builtAt,
+  news,
 }: HomeProps) {
   const base = process.env.NEXT_PUBLIC_BASE_PATH ?? '';
   const websiteBase = `https://nauja.github.io${base || '/9to5'}`;
@@ -199,7 +189,26 @@ export default function Home({
   }, [router]);
 
   return (
-    <main className={`${styles.page} container-xl`} id="top">
+    <SiteLayout
+      page="home"
+      builtAt={builtAt}
+      topPlayer={(
+        <DeferredProgramPlayer
+          schedule={program}
+          scheduleUrls={Object.fromEntries(
+            examples.map((example) => [
+              example.name,
+              `${base}/examples/${encodeURIComponent(example.slug)}.9t5`,
+            ] as const),
+          )}
+          initialScheduleName={examples.find((example) => example.slug === HERO_EXAMPLE_SLUG)?.name}
+          initialView="source"
+          allowSourceEdits
+          schedulesBaseUrl={`${base}/schedules`}
+          variant="hero"
+        />
+      )}
+    >
       <Head>
         <title>9to5 - The calendar is the computer</title>
         <meta
@@ -208,93 +217,13 @@ export default function Home({
         />
       </Head>
 
-      <section className={styles.hero} aria-label="9to5">
-        <div className={styles.heroCopy}>
-          <div className={styles.titleBlock}>
-            <h1 className={styles.brand}>9to5</h1>
-            <div className={styles.titleRow}>
-              <p className={styles.tagline}>Department of Scheduled Computation</p>
-              <a className={styles.tryIt} href="#try">
-                Run It
-                <ArrowDown aria-hidden />
-              </a>
-            </div>
-          </div>
-        </div>
-
-        <div className={styles.heroVisual} id="try">
-          <div className={styles.heroStage}>
-            <div className={styles.heroPlayer}>
-              <DeferredProgramPlayer
-                schedule={program}
-                scheduleUrls={Object.fromEntries(
-                  examples.map((example) => [
-                    example.name,
-                    `${base}/examples/${encodeURIComponent(example.slug)}.9t5`,
-                  ] as const),
-                )}
-                initialScheduleName={examples.find((example) => example.slug === HERO_EXAMPLE_SLUG)?.name}
-                initialView="source"
-                allowSourceEdits
-                schedulesBaseUrl={`${base}/schedules`}
-                variant="hero"
-              />
-            </div>
-          </div>
-        </div>
-      </section>
-
-      <Navbar
-        expand="lg"
-        variant="light"
-        sticky="top"
-        collapseOnSelect
-        className={styles.siteNav}
-        aria-label="Site navigation"
-      >
-        <Navbar.Brand className={styles.navBrand} href={`${base}/`}>
-          9to5
-        </Navbar.Brand>
-        <Navbar.Toggle aria-controls="site-navigation-links" aria-label="Toggle navigation">
-          <span className="navbar-toggler-icon" />
-        </Navbar.Toggle>
-        <Navbar.Collapse id="site-navigation-links">
-          <Nav className={`${styles.navLinks} navbar-nav`}>
-            <Nav.Link href="#language">Features</Nav.Link>
-            <Nav.Link href="#download">Download</Nav.Link>
-            <Nav.Link href="#usage">Usage</Nav.Link>
-            <Nav.Link href={`${base}/docs/`}>Docs</Nav.Link>
-            <Nav.Link href={`${base}/9to5_instruction_set.html`}>Instruction Set</Nav.Link>
-            <Nav.Link
-              className={styles.githubLink}
-              href="https://discord.gg/8UdeCE74ug"
-              title="Join the 9to5 Discord server"
-              aria-label="9to5 on Discord"
-              target="_blank"
-              rel="noreferrer"
-            >
-              <span>Discord</span>
-              <Discord aria-hidden />
-            </Nav.Link>
-            <Nav.Link
-              className={styles.githubLink}
-              href="https://github.com/Nauja/9to5"
-              title="Source on GitHub"
-              aria-label="Nauja/9to5 on GitHub"
-            >
-              <span>Nauja/9to5</span>
-              <Github aria-hidden />
-            </Nav.Link>
-          </Nav>
-        </Navbar.Collapse>
-      </Navbar>
-
-      <section
+      <SiteSection
         className={styles.features}
         id="language"
-        aria-label="Language features"
+        title="The calendar is the computer"
+        titleId="language-title"
+        ariaLabel="Language features"
       >
-        <h2>The calendar is the computer</h2>
         <p className={styles.featuresLead}>
           9to5 is an esoteric language and a general-purpose 7-bit CPU where scheduling is
           programming: events are instructions, days are memory, labels are
@@ -342,75 +271,95 @@ export default function Home({
             />
           </SourceBox>
         </ul>
-      </section>
+      </SiteSection>
 
-      <section className={styles.assemblerIntro} aria-labelledby="assembler-title">
-        <div className={styles.assemblerCopy}>
-          <h2 className={styles.assemblerTitle} id="assembler-title">
-            An assembler-like language
-          </h2>
-          <p>
-            Inspired by the 6502, 9to5 keeps instructions explicit and control
-            flow close to the machine. It uses a seven-bit CPU whose
-            memory and instruction slots are laid out on a calendar, rather
-            than around byte-addressed memory. The language aims to stay close
-            to that machine, so each opcode should feel like it counts.
-          </p>
-          <p>
-            Alongside low-cost staples like <code>handoff Loop</code>, 9to5 has
-            combined forms uncommon on traditional CPUs, like{' '}
-            <code>handoff Loop if == Value</code>: easier to write, but larger in
-            the program image.
-          </p>
-        </div>
-        <FeatureSource filename="assembler.9t5" program={assemblerProgram} />
-      </section>
+      <SiteSection
+        className={styles.assemblerIntro}
+        title="An assembler-like language"
+        titleId="assembler-title"
+        ariaLabelledBy="assembler-title"
+      >
+        {(heading) => (
+          <>
+            <div className={styles.assemblerCopy}>
+              {heading}
+              <p>
+                Inspired by the 6502, 9to5 keeps instructions explicit and control
+                flow close to the machine. It uses a seven-bit CPU whose
+                memory and instruction slots are laid out on a calendar, rather
+                than around byte-addressed memory. The language aims to stay close
+                to that machine, so each opcode should feel like it counts.
+              </p>
+              <p>
+                Alongside low-cost staples like <code>handoff Loop</code>, 9to5 has
+                combined forms uncommon on traditional CPUs, like{' '}
+                <code>handoff Loop if == Value</code>: easier to write, but larger in
+                the program image.
+              </p>
+            </div>
+            <FeatureSource filename="assembler.9t5" program={assemblerProgram} />
+          </>
+        )}
+      </SiteSection>
 
-      <section className={styles.typesIntro} aria-labelledby="types-title">
-        <FeatureSource filename="records.9t5" program={typesProgram} />
-        <div className={styles.typesCopy}>
-          <h2 className={styles.assemblerTitle} id="types-title">
-            With typed labels
-          </h2>
-          <p>
-            Inspired by C, 9to5 uses declared labels as variables and pointers
-            to refer directly to memory. Records work like C structs, with
-            named, typed fields laid out consecutively. Type checks and
-            implicit casts help prevent errors: a number pushed onto the stack
-            with{' '}
-            <code>shelve</code> carries its type and can be converted to another
-            numeric type when popped with <code>unshelve</code>, with width
-            conversion that protects neighboring memory.
-          </p>
-          <p>
-            The goal is C-like zero-overhead typing: types describe memory
-            layout, without classes, function objects, or inheritance.
-          </p>
-        </div>
-      </section>
+      <SiteSection
+        className={styles.typesIntro}
+        title="With typed labels"
+        titleId="types-title"
+        ariaLabelledBy="types-title"
+      >
+        {(heading) => (
+          <>
+            <FeatureSource filename="records.9t5" program={typesProgram} />
+            <div className={styles.typesCopy}>
+              {heading}
+              <p>
+                Inspired by C, 9to5 uses declared labels as variables and pointers
+                to refer directly to memory. Records work like C structs, with
+                named, typed fields laid out consecutively. Type checks and
+                implicit casts help prevent errors: a number pushed onto the stack
+                with{' '}
+                <code>shelve</code> carries its type and can be converted to another
+                numeric type when popped with <code>unshelve</code>, with width
+                conversion that protects neighboring memory.
+              </p>
+              <p>
+                The goal is C-like zero-overhead typing: types describe memory
+                layout, without classes, function objects, or inheritance.
+              </p>
+            </div>
+          </>
+        )}
+      </SiteSection>
 
-      <section className={styles.assemblerIntro} aria-labelledby="embedded-title">
-        <div className={styles.assemblerCopy}>
-          <h2 className={styles.assemblerTitle} id="embedded-title">
-            Designed for embedded systems
-          </h2>
-          <p>
-            9to5 can run on the Raspberry Pi Pico and, like Lua, can be embedded
-            in a host program or run on the web. SCK produces compact calendars
-            for memory-constrained devices, compiling source into compact
-            bytecode so firmware does not need to carry a parser or syntax tree
-            at runtime.
-          </p>
-          <p>
-            Each calendar has fixed sections: metadata, type descriptors and
-            spans and labels, followed by the opcode program and metadata.
-          </p>
-        </div>
-        <FeatureSource filename="blink.9t5" program={embeddedProgram} />
-      </section>
+      <SiteSection
+        className={styles.assemblerIntro}
+        title="Designed for embedded systems"
+        titleId="embedded-title"
+        ariaLabelledBy="embedded-title"
+      >
+        {(heading) => (
+          <>
+            <div className={styles.assemblerCopy}>
+              {heading}
+              <p>
+                9to5 can run on the Raspberry Pi Pico and, like Lua, can be embedded
+                in a host program or run on the web. SCK produces compact calendars
+                for memory-constrained devices, compiling source into compact
+                bytecode so firmware does not need to carry a parser or syntax tree
+                at runtime.
+              </p>
+              <p>
+                Each calendar has fixed sections: metadata, type descriptors and
+                spans and labels, followed by the opcode program and metadata.
+              </p>
+            </div>
+            <FeatureSource filename="blink.9t5" program={embeddedProgram} />
+          </>
+        )}
+      </SiteSection>
 
-      <section className={styles.downloads} id="download" aria-label="Download">
-        <h2>Download</h2>
+      <SiteSection className={styles.downloads} id="download" title="Download" ariaLabel="Download">
         <p className={styles.featuresLead}>Choose the build that fits your setup.</p>
         <p className={styles.releaseTitle}>
           <a href={releaseUrl} target="_blank" rel="noreferrer">
@@ -487,10 +436,9 @@ export default function Home({
           </SourceBox>
         </ul>
 
-      </section>
+      </SiteSection>
 
-      <section className={styles.usage} id="usage" aria-label="Usage">
-        <h2>Usage</h2>
+      <SiteSection className={styles.usage} id="usage" title="Usage" ariaLabel="Usage">
         <p className={styles.sectionLead}>
           You can run the Hello world example straight from its URL:
         </p>
@@ -524,14 +472,34 @@ export default function Home({
   loading="lazy"
   style="border: 0"
 ></iframe>`}</UsageCode>
-      </section>
+      </SiteSection>
 
-      <section
+      <SiteSection
+        id="news"
+        title="News"
+        titleId="news-title"
+        ariaLabelledBy="news-title"
+      >
+        <p className={styles.newsIntro}>Updates from the language, compiler, and tools.</p>
+        <ul className={styles.newsList}>
+          {news.map((item) => (
+            <li className={styles.newsItem} key={item.slug}>
+              <time dateTime={item.date}>{item.date}</time>
+              <h3><a href={`${base}/${item.path}/`}>{item.title}</a></h3>
+            </li>
+          ))}
+        </ul>
+        <p className={styles.allReleases}>
+          <a href={`${base}/news/`}>All News</a>
+        </p>
+      </SiteSection>
+
+      <SiteSection
         className={styles.documentation}
         id="docs"
-        aria-label="Learn"
+        title="Learn"
+        ariaLabel="Learn"
       >
-        <h2>Learn</h2>
         <p className={styles.featuresLead}>Guides and references to help you learn 9to5.</p>
         <div className={styles.downloadVariants}>
           <DownloadSection
@@ -555,13 +523,8 @@ export default function Home({
             action={{ label: 'Open repository', icon: <Github className={styles.downloadIcon} aria-hidden />, href: 'https://github.com/Nauja/9to5', external: true }}
           />
         </div>
-      </section>
+      </SiteSection>
 
-      <footer className={styles.siteFooter}>
-        <p>
-          Site built <time dateTime={builtAt}>{formatBuildTime(builtAt)}</time>
-        </p>
-      </footer>
-    </main>
+    </SiteLayout>
   );
 }

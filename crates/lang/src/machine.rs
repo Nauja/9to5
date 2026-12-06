@@ -8,6 +8,7 @@ use crate::ImmediateValue;
 use crate::{CalendarValueType, Memory};
 #[cfg(test)]
 use alloc::string::String;
+use alloc::{vec, vec::Vec};
 use nineto5_core::mask_for_width;
 use nineto5_core::{
     cells_for_width, pack_u32_7, unpack_u32_7, CalendarDay, DataPointer, F14, I14, U14, U14_MAX, U7,
@@ -1501,11 +1502,23 @@ fn encode_scalar(
 }
 
 impl<M: Memory> Machine<M> {
+    /// Read the scalar currently selected by the data pointer.
+    pub fn read_data_value(&self) -> Result<(CalendarValueType, u32), MachineError> {
+        let kind = self.data_kind();
+        Ok((kind, self.read_kind_u32(i32::from(self.data_pointer), kind)?))
+    }
+
+    /// Write raw scalar bits using the type selected by the data pointer.
+    pub fn write_data_value(&mut self, value: u32) -> Result<(), MachineError> {
+        self.write_kind_u32(i32::from(self.data_pointer), self.data_kind(), value)
+    }
+
     pub(crate) fn data_pointer_type_index(&self) -> U14 {
         self.data_type_index()
     }
 
-    pub(crate) fn pop_integer_width(&mut self, width: u8) -> Result<u32, MachineError> {
+    /// Pop a scalar integer and cast it to the requested 7- or 14-bit width.
+    pub fn pop_integer_width(&mut self, width: u8) -> Result<u32, MachineError> {
         let (kind, value) = self.pop_scalar_calendar_type()?;
         if kind == CalendarValueType::F14 {
             return Err(MachineError::Runtime);
@@ -1519,7 +1532,8 @@ impl<M: Memory> Machine<M> {
             .ok_or_else(|| MachineError::Runtime)
     }
 
-    pub(crate) fn pop_scalar_calendar_type(
+    /// Pop a scalar operand and return its type and raw bits.
+    pub fn pop_scalar_calendar_type(
         &mut self,
     ) -> Result<(CalendarValueType, u32), MachineError> {
         if self.stack_is_empty() {
@@ -1558,7 +1572,8 @@ impl<M: Memory> Machine<M> {
         Ok((kind, unpack_u32_7(&bytes[..count])))
     }
 
-    pub(crate) fn push_scalar_value(
+    /// Push a scalar operand with the given type and raw bits.
+    pub fn push_scalar_value(
         &mut self,
         value: u32,
         kind: CalendarValueType,
