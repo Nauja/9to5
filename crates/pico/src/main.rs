@@ -20,6 +20,7 @@ use hal::clocks::Clock;
 use hal::fugit::RateExtU32;
 #[cfg(not(feature = "embedded-calendar"))]
 use hal::gpio::FunctionSpi;
+#[cfg(feature = "rtc-clock")]
 use hal::i2c::I2C;
 use hal::pac;
 #[cfg(not(feature = "embedded-calendar"))]
@@ -102,20 +103,19 @@ enum PicoGpioPin {
     Output(PicoOutputPin),
 }
 
-#[cfg(feature = "rtc-clock")]
-struct PicoUnknown<C> {
+struct PicoTimeService<C> {
     timer: hal::Timer,
     clock: C,
 }
 
-#[cfg(not(feature = "rtc-clock"))]
-struct PicoUnknown {
-    timer: hal::Timer,
-}
-
-#[cfg(feature = "rtc-clock")]
 trait PicoClockService {
     fn utc_seconds_since_midnight(&self) -> Option<u32>;
+}
+
+impl PicoClockService for () {
+    fn utc_seconds_since_midnight(&self) -> Option<u32> {
+        None
+    }
 }
 
 #[cfg(feature = "rtc-clock")]
@@ -493,45 +493,29 @@ impl OutputPin for PicoGpioPin {
     }
 }
 
-#[cfg(feature = "rtc-clock")]
-impl<C: PicoClockService> UnknownSyscallHandler for PicoUnknown<C> {
+impl<C: PicoClockService> TimeService for PicoTimeService<C> {
     fn monotonic_millis(&self) -> Option<u64> {
         Some(self.timer.get_counter().ticks() / 1_000)
     }
-    #[cfg(feature = "rtc-clock")]
+
     fn utc_seconds_since_midnight(&self) -> Option<u32> {
         self.clock.utc_seconds_since_midnight()
     }
+
     fn sleep_ms(&self, millis: nineto5_core::U14) {
         // RP2040 runs at the configured 125 MHz system clock.
         cortex_m::asm::delay(u32::from(millis).saturating_mul(125_000));
     }
-
-    fn dispatch_unknown(
-        &self,
-        _id: nineto5_core::U14,
-        _context: &mut dyn nineto5_lang::SyscallContext,
-    ) -> Result<Option<nineto5_lang::SyscallFlow>, nineto5_lang::MachineError> {
-        Ok(None)
-    }
 }
 
-#[cfg(not(feature = "rtc-clock"))]
-impl UnknownSyscallHandler for PicoUnknown {
-    fn monotonic_millis(&self) -> Option<u64> {
-        Some(self.timer.get_counter().ticks() / 1_000)
-    }
-    fn sleep_ms(&self, millis: nineto5_core::U14) {
-        cortex_m::asm::delay(u32::from(millis).saturating_mul(125_000));
-    }
+struct PicoSyscallHandler<P: PrintService, R: ReadService, G: GpioService, T: TimeService> {
+    language: SyscallHandler<P, R, G, T>,
 }
 
-struct PicoSyscallHandler<P: PrintService, R: ReadService, G: GpioService> {
-    language: SyscallHandler<P, R, G, PicoTimeService>,
-}
-
-impl<P: PrintService, R: ReadService, G: GpioService> PicoSyscallHandler<P, R, G> {
-    fn new(print_service: P, read_service: R, gpio: G, time: PicoTimeService) -> Self {
+impl<P: PrintService, R: ReadService, G: GpioService, T: TimeService>
+    PicoSyscallHandler<P, R, G, T>
+{
+    fn new(print_service: P, read_service: R, gpio: G, time: T) -> Self {
         Self {
             language: SyscallHandlerBuilder::default()
                 .print_service(print_service)
@@ -643,14 +627,20 @@ fn main() -> ! {
         // DS3231-compatible modules commonly expose SDA on GP14 and SCL on GP15.
         let i2c = I2C::i2c1(
             peripherals.I2C1,
-            pins.gpio14.into_function(),
-            pins.gpio15.into_function(),
+            pins.gpio14
+                .into_function()
+                .into_pull_type::<hal::gpio::PullUp>(),
+            pins.gpio15
+                .into_function()
+                .into_pull_type::<hal::gpio::PullUp>(),
             100.kHz(),
             &mut peripherals.RESETS,
             clocks.peripheral_clock.freq(),
         );
         clock::Ds3231Clock::new(i2c)
     };
+    #[cfg(not(feature = "rtc-clock"))]
+    let clock = ();
     let (uart_reader, uart_writer) = uart.split();
     let print_service = WritePrintServiceBuilder::default()
         .writer(uart_writer)
@@ -661,11 +651,7 @@ fn main() -> ! {
         print_service,
         read_service,
         gpio_service,
-        PicoTimeService {
-            timer,
-            #[cfg(feature = "rtc-clock")]
-            clock,
-        },
+        PicoTimeService { timer, clock },
     );
     let mut machine = Machine::<PicoCalendar>::new_empty(MachineOptions);
 

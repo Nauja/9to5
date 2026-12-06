@@ -2,9 +2,13 @@
 
 The 9to5 Calendar Programming extension adds a language server, syntax highlighting, formatting, and schedule commands to Visual Studio Code for `.9t5` files.
 
+![The 9to5 Visual Studio Code extension showing a debug session](/news/2026-12-06-release-0-2-0/vscode-debug.jpg)
+
 ## Install
 
-After the extension is published, install [9to5 Calendar Programming from the Visual Studio Marketplace](https://marketplace.visualstudio.com/items?itemName=nauja.9to5-vscode), or search for its name in the Extensions view. The extension supports VS Code 1.85 and later.
+Install [9to5 Calendar Programming from the Visual Studio Marketplace](https://marketplace.visualstudio.com/items?itemName=nauja.9to5-vscode), or search for its name in the Extensions view. The extension supports VS Code 1.85 and later.
+
+![9to5 Calendar Programming listed in the Visual Studio Code Marketplace](/news/2026-12-06-release-0-2-0/vscode-extension.jpg)
 
 For local development, open `editors/vscode-9to5` in VS Code and press **F5**. The Extension Development Host opens with the repository's `public/examples` folder available to try.
 

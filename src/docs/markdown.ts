@@ -30,7 +30,11 @@ function escapeHtml(value: string): string {
 
 function markdownHref(rawHref: string, currentSlug: string): string {
   const href = rawHref.replace(/&amp;/g, '&');
-  if (/^(https?:|mailto:|#|\/)/i.test(href)) return href;
+  if (/^(https?:|mailto:|#)/i.test(href) || href.startsWith('//')) return href;
+  if (href.startsWith('/')) {
+    const basePath = process.env.NEXT_PUBLIC_BASE_PATH ?? '';
+    return basePath && !href.startsWith(`${basePath}/`) ? `${basePath}${href}` : href;
+  }
   if (/^[a-z][a-z\d+.-]*:/i.test(href)) return '#';
 
   const [filePart, ...fragmentParts] = href.split('#');
@@ -56,6 +60,15 @@ function renderInline(value: string, currentSlug: string): string {
   text = text.replace(/`([^`]+)`/g, (_match, code: string) =>
     protect(`<code>${code}</code>`),
   );
+  text = text.replace(/!\[([^\]]*)\]\(([^\s)]+)(?:\s+"([^"]*)")?\)/g, (_match, alt: string, href: string, title?: string) => {
+    let src = markdownHref(href, currentSlug);
+    const basePath = process.env.NEXT_PUBLIC_BASE_PATH ?? '';
+    if (src.startsWith('/') && !src.startsWith('//') && basePath && !src.startsWith(`${basePath}/`)) {
+      src = `${basePath}${src}`;
+    }
+    const titleAttr = title ? ` title="${escapeHtml(title)}"` : '';
+    return protect(`<img src="${escapeHtml(src)}" alt="${alt}"${titleAttr} loading="lazy" decoding="async">`);
+  });
   text = text.replace(/\[([^\]]+)\]\(([^\s)]+)(?:\s+"([^"]*)")?\)/g, (_match, label: string, href: string, title?: string) => {
     const safeHref = escapeHtml(markdownHref(href, currentSlug));
     const titleAttr = title ? ` title="${escapeHtml(title)}"` : '';
