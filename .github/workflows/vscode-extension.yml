@@ -3,9 +3,16 @@ name: Publish VS Code extension
 on:
   release:
     types: [published]
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: Release tag to publish (for example, v0.1.0)
+        required: true
+        type: string
 
 permissions:
   contents: read
+  id-token: write
 
 jobs:
   publish:
@@ -14,7 +21,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          ref: ${{ github.event.release.tag_name }}
+          ref: ${{ github.event.release.tag_name || inputs.release_tag }}
 
       - uses: actions/setup-node@v4
         with:
@@ -23,7 +30,7 @@ jobs:
       - name: Verify release tag matches extension version
         working-directory: editors/vscode-9to5
         env:
-          RELEASE_TAG: ${{ github.event.release.tag_name }}
+          RELEASE_TAG: ${{ github.event.release.tag_name || inputs.release_tag }}
         run: |
           VERSION="$(node -p "require('./package.json').version")"
           if [[ "${RELEASE_TAG}" != "v${VERSION}" ]]; then
@@ -37,11 +44,5 @@ jobs:
 
       - name: Publish extension
         working-directory: editors/vscode-9to5
-        env:
-          VSCE_PAT: ${{ secrets.VSCE_PAT }}
         run: |
-          if [[ -z "${VSCE_PAT}" ]]; then
-            echo "Set the VSCE_PAT repository secret to publish the extension." >&2
-            exit 1
-          fi
-          npx --yes @vscode/vsce publish
+          npx --yes @vscode/vsce@latest publish --oidc

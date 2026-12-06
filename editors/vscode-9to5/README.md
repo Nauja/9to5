@@ -27,7 +27,7 @@ Open this directory in VS Code and press **F5** to install the extension's depen
 
 ## Publishing
 
-The GitHub Actions workflow publishes this extension to the Visual Studio Marketplace when a GitHub Release is published. Before publishing, bump `version` in `package.json` and create a release with the matching `v<version>` tag (for example, `v0.1.0`). Add a `VSCE_PAT` repository secret containing a Marketplace publishing token for the `nauja` publisher. The workflow packages and publishes the extension with `@vscode/vsce`.
+The GitHub Actions workflow publishes this extension to the Visual Studio Marketplace when a GitHub Release is published, or manually from the Actions tab with a release tag. Before publishing, bump `version` in `package.json` and create a release with the matching `v<version>` tag (for example, `v0.1.0`). Configure a Trusted Publishing policy for this repository and `.github/workflows/vscode-extension.yml` in the Marketplace publisher settings. The workflow uses GitHub Actions OIDC and does not need a `VSCE_PAT` secret.
 
 ## License
 
