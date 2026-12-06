@@ -11,6 +11,7 @@ type PageProps = {
 
 const docsRoot = path.join(process.cwd(), 'docs');
 const examplesRoot = path.join(process.cwd(), 'public', 'examples');
+
 function renderDocument(slug: string, file: string): MarkdownDocument {
   const sourceExamples: NonNullable<MarkdownDocument['sourceExamples']> = [];
   const playerEmbeds: NonNullable<MarkdownDocument['playerEmbeds']> = [];
@@ -74,6 +75,7 @@ function findMarkdownFiles(directory: string): string[] {
 
 function readDocuments(): MarkdownDocument[] {
   return findMarkdownFiles(docsRoot)
+    .filter((file) => path.relative(docsRoot, file).split(path.sep)[0] !== 'news')
     .sort()
     .map((file) => {
       const slug = path.relative(docsRoot, file).replace(/\\/g, '/').replace(/\.md$/, '');

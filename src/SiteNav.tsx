@@ -27,7 +27,7 @@ export function SiteNav({ page }: { page: 'home' | 'news' }) {
           <Nav.Link href={homeSection('language')}>Features</Nav.Link>
           <Nav.Link href={homeSection('download')}>Download</Nav.Link>
           <Nav.Link href={homeSection('usage')}>Usage</Nav.Link>
-          <Nav.Link href={homeSection('news')}>News</Nav.Link>
+          <Nav.Link href={`${base}/news/`}>News</Nav.Link>
           <Nav.Link href={`${base}/docs/`}>Docs</Nav.Link>
           <Nav.Link href={`${base}/9to5_instruction_set.html`}>Instruction Set</Nav.Link>
           <Nav.Link

@@ -162,6 +162,15 @@
   margin: 0 0 18px;
 }
 
+.article img,
+.welcome img {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  margin: 20px 0;
+  border: 1px solid #000;
+}
+
 .article ul,
 .article ol,
 .welcome ul {

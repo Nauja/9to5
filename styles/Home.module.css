@@ -80,13 +80,15 @@
 
 .newsArticleLink {
   color: inherit;
-  text-decoration: none;
+  text-decoration: underline;
+  text-decoration-color: transparent;
+  text-underline-offset: 3px;
+  transition: text-decoration-color 120ms ease;
 }
 
 .newsArticleLink:hover,
 .newsArticleLink:focus-visible {
-  text-decoration: underline;
-  text-underline-offset: 3px;
+  text-decoration-color: #a33a29;
 }
 
 .newsArticleHeader p {
@@ -99,6 +101,41 @@
 
 .newsArticleBody p {
   margin: 0;
+}
+
+.newsArticleBody p + p {
+  margin-top: 0.8em;
+}
+
+.newsArticleBody a {
+  color: #a33a29;
+  text-underline-offset: 3px;
+}
+
+.newsArticleBody code {
+  color: #a33a29;
+}
+
+.newsArticleBody h3 {
+  margin: 20px 0 8px;
+  color: #a33a29;
+  font-family: var(--font-display, "Fraunces", Georgia, serif);
+  font-size: 1.05rem;
+  font-weight: 800;
+  line-height: 1.35;
+  letter-spacing: 0.02em;
+}
+
+.newsArticleBody img {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  margin: 20px 0;
+  border: 1px solid #000;
+}
+
+.newsArticleBody > .newsSourceBox {
+  margin: 18px 0;
 }
 
 .newsBackLink a {
@@ -133,9 +170,12 @@
   border-bottom: 1px solid #c9c1b2;
 }
 
+.newsItem:first-child {
+  border-top: 1px solid #c9c1b2;
+}
+
 .newsItem:last-child {
   padding-bottom: 24px;
-  border-bottom: 0;
 }
 
 .newsItem h3 {
@@ -506,11 +546,21 @@
     grid-template-columns: 1fr;
     gap: 18px;
   }
+
+  .typesIntro > .typesCopy {
+    order: 1;
+  }
+
+  .typesIntro > .featureSourceEmbed {
+    order: 2;
+  }
 }
 
 .releaseTitle {
-  display: inline-block;
+  display: block;
   margin: 0 0 22px;
+  padding-top: 12px;
+  border-top: 1px solid #c9c1b2;
   color: #a33a29;
   font: 700 0.95rem/1.4 var(--font-mono, "IBM Plex Mono", "Courier New", monospace);
   letter-spacing: 0.04em;
@@ -575,6 +625,10 @@
 }
 
 .downloads > .featuresLead {
+  margin-bottom: 6px;
+}
+
+.documentation > .featuresLead {
   margin-bottom: 6px;
 }
 
@@ -705,10 +759,19 @@
   margin: 0 0 28px;
 }
 
+.downloads .downloadVariants {
+  padding-bottom: 12px;
+  border-bottom: 1px solid #c9c1b2;
+}
+
 .allReleases {
   margin: -16px 0 28px;
   text-align: right;
   font-size: 0.85rem;
+}
+
+.newsList + .allReleases {
+  margin-top: 12px;
 }
 
 .allReleases a {
@@ -718,6 +781,8 @@
 
 .documentation .downloadVariants {
   grid-template-columns: repeat(4, minmax(0, 1fr));
+  padding-top: 12px;
+  border-top: 1px solid #c9c1b2;
 }
 
 .downloadSubsection {

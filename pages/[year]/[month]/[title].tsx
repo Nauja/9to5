@@ -2,10 +2,9 @@ import type { GetStaticPaths, GetStaticProps } from 'next';
 import Head from 'next/head';
 import { SiteLayout } from '../../../src/SiteLayout';
 import { SiteSection } from '../../../src/SiteSection';
+import { NewsBody } from '../../../src/NewsBody';
 import { readNews, type NewsItem } from '../../../src/news';
 import styles from '../../../styles/Home.module.css';
-
-const base = process.env.NEXT_PUBLIC_BASE_PATH ?? '';
 
 type NewsArticleProps = { article: NewsItem; builtAt: string };
 
@@ -29,10 +28,9 @@ export default function NewsArticlePage({ article, builtAt }: NewsArticleProps) 
     <SiteLayout page="news" builtAt={builtAt}>
       <Head>
         <title>{article.title} · 9to5 News</title>
-        <meta name="description" content={article.summary} />
+        <meta name="description" content={`${article.title} · 9to5 News`} />
       </Head>
       <section className={styles.newsArchive} aria-labelledby="news-title">
-        <p className={styles.newsBackLink}><a href={`${base}/news/`}>← All News</a></p>
         <SiteSection
           as="article"
           className={styles.newsArticlePage}
@@ -40,14 +38,8 @@ export default function NewsArticlePage({ article, builtAt }: NewsArticleProps) 
           titleId="news-title"
           ariaLabelledBy="news-title"
         >
-          <header className={styles.newsArticleHeader}>
-            <time dateTime={article.date}>{article.date}</time>
-            <p>{article.summary}</p>
-          </header>
-          <div
-            className={styles.newsArticleBody}
-            dangerouslySetInnerHTML={{ __html: article.html }}
-          />
+          <NewsBody blocks={article.blocks} />
+          <time className={styles.newsArticleDate} dateTime={article.date}>{article.date}</time>
         </SiteSection>
       </section>
     </SiteLayout>

@@ -8,9 +8,52 @@ export type NewsItem = {
   path: string;
   title: string;
   date: string;
-  summary: string;
-  html: string;
+  blocks: NewsContentBlock[];
 };
+
+export type NewsContentBlock =
+  | { kind: 'markdown'; html: string }
+  | { kind: 'source'; title: string; code: string };
+
+const multiErrorsOutput = `Error: compiling public/examples/multi-errors.9t5: compilation found 2 errors
+
+MultiErrors:9:9
+  09:00 missing
+        ^^^^^^^
+error: unknown syscall or invalid syscall signature \`missing\`
+
+MultiErrors:11:9
+  10:00 unshelve as 1
+        ^^^^^^^^^^^^^
+error: the value in \`unshelve as\` must have type \`type\` (use typeof(...))`;
+
+const stackVerifierOutput = `Error: compiling public/examples/stack-verifier.9t5: compilation found 1 errors
+
+StackVerifier:11:9
+  11:00 print
+        ^^^^^
+error: needs another Any input, but the stack is empty`;
+
+function renderNewsContent(slug: string, markdown: string): NewsContentBlock[] {
+  const markers = new Map([
+    ['{{multi-errors-output}}', { title: 'Compiler output', code: multiErrorsOutput }],
+    ['{{stack-verifier-output}}', { title: 'Stack verifier output', code: stackVerifierOutput }],
+  ]);
+  const markerPattern = /\{\{(?:multi-errors|stack-verifier)-output\}\}/g;
+  const blocks: NewsContentBlock[] = [];
+  let start = 0;
+  for (const match of markdown.matchAll(markerPattern)) {
+    const markerIndex = match.index ?? 0;
+    const html = renderMarkdown(`news/${slug}`, markdown.slice(start, markerIndex)).html;
+    if (html) blocks.push({ kind: 'markdown', html });
+    const source = markers.get(match[0]);
+    if (source) blocks.push({ kind: 'source', ...source });
+    start = markerIndex + match[0].length;
+  }
+  const remainingHtml = renderMarkdown(`news/${slug}`, markdown.slice(start)).html;
+  if (remainingHtml) blocks.push({ kind: 'markdown', html: remainingHtml });
+  return blocks;
+}
 
 const newsRoot = path.join(process.cwd(), 'docs', 'news');
 
@@ -38,15 +81,15 @@ export function readNews(): NewsItem[] {
       if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) {
         throw new Error(`News file has an invalid date: ${filename}`);
       }
-      const document = renderMarkdown(`news/${slug}`, frontMatter[2]);
+      const bodyWithoutSourceMarkers = frontMatter[2].replace(/\{\{(?:multi-errors|stack-verifier)-output\}\}/g, '');
+      const document = renderMarkdown(`news/${slug}`, bodyWithoutSourceMarkers);
       const title = String(metadata.title ?? document.title);
       return {
         slug,
         path: `${date.slice(0, 4)}/${date.slice(5, 7)}/${titleSlug(title)}`,
         title,
         date,
-        summary: String(metadata.summary ?? ''),
-        html: document.html,
+        blocks: renderNewsContent(slug, frontMatter[2]),
       };
     })
     .sort((a, b) => b.date.localeCompare(a.date) || b.slug.localeCompare(a.slug));

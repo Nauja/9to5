@@ -331,6 +331,7 @@ impl Default for Package {
 impl Package {
     /// Construct a package from the raw U14 memory image for its selected
     /// profile. The word vector is resized to the profile's address-space size.
+    #[cfg(feature = "source-map")]
     pub fn new(calendar_type: CalendarType, calendar: Vec<U14>, source_map: SourceMap) -> Self {
         Self::new_with_ram(
             calendar_type,
@@ -340,6 +341,7 @@ impl Package {
         )
     }
 
+    #[cfg(feature = "source-map")]
     pub fn new_with_ram(
         calendar_type: CalendarType,
         calendar: Vec<U14>,
@@ -365,6 +367,15 @@ impl Package {
                 source_map,
             );
         }
+        Self::new_fixed_with_ram(calendar_type, calendar, ram, source_map)
+    }
+
+    fn new_fixed_with_ram(
+        calendar_type: CalendarType,
+        calendar: Vec<U14>,
+        ram: Vec<U7>,
+        source_map: SourceMap,
+    ) -> Self {
         let mut words = calendar;
         words.resize(calendar_type.memory_words(), 0);
         words.truncate(calendar_type.memory_words());
@@ -752,7 +763,7 @@ impl Package {
                     SourceMap::default(),
                 )
             } else {
-                Self::new_with_ram(calendar_type, words, ram, SourceMap::default())
+                Self::new_fixed_with_ram(calendar_type, words, ram, SourceMap::default())
             };
             package.version = version;
             Ok(package)

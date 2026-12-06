@@ -59,7 +59,7 @@ the Pico's USB connector.
 
 ## Four-digit UTC clock example
 
-[`pico-seven-segment-clock.9t5`](/examples/pico-seven-segment-clock.9t5)
+[pico-seven-segment-clock.9t5](/examples/pico-seven-segment-clock.9t5)
 drives a bare, multiplexed, common-cathode four-digit display. It uses GP2–GP8
 for segments A–G, each with a current-limiting resistor. GP9–GP12 drive the
 four digit commons, left to right, through active-high NPN or logic-level NMOS

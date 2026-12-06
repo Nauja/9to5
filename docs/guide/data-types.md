@@ -27,11 +27,6 @@ or address operand after `as` must evaluate to a value of type `type`. The
 runtime checks that the requested span fits on the stack, but cannot determine
 whether it ends at a value boundary.
 
-> [!WARNING]
-> `unshelve as` is dangerous: its requested span may consume only part of a
-> stack value and corrupt the remaining stack data. Use it only when you know
-> the stack layout.
-
 Multi-byte values use consecutive seven-bit payload bytes. Arrays repeat an element type;
 for example, `char[32] Text` reserves 32 characters. A string initializer
 includes a zero terminator, so its array must have room for that terminator.
