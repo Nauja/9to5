@@ -1,6 +1,6 @@
 //! Debug Adapter Protocol server for a single source schedule.
 use crate::{
-    host_services::{BriefQueue, CliIoService},
+    host_services::{BriefQueue, CliReader, CliWriter},
     slot_for_program_counter,
     syscalls::CliSyscallHandler,
     value_format::format_value_at,
@@ -167,12 +167,14 @@ impl Session {
             ..BriefQueue::default()
         }));
         let output = Arc::new(Mutex::new(Vec::new()));
-        let io = CliIoService::with_queues(input, Arc::clone(&output), source_map);
+        let reader = CliReader::new(input);
+        let writer = CliWriter::new(Arc::clone(&output));
+        let handler = CliSyscallHandler::new(reader, writer, &package.source_map);
         Ok(Self {
             program,
             package_source,
             machine: Machine::from_bytecode_calendar(package, MachineOptions),
-            handler: CliSyscallHandler::new(io),
+            handler,
             output,
             executable_lines,
             breakpoints: HashSet::new(),

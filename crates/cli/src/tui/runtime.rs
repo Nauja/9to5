@@ -6,7 +6,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
-use crate::host_services::{BriefQueue, CliIoService};
+use crate::host_services::{BriefQueue, CliReader, CliWriter};
 use crate::syscalls::CliSyscallHandler;
 use nineto5_core::U14;
 use nineto5_lang::{Calendar, Machine, MachineOptions, MachineStatus, Memory};
@@ -534,12 +534,10 @@ impl Runtime {
             queue.waiting = false;
             queue.eof = false;
         }
-        let io = CliIoService::with_queues(
-            Arc::clone(&self.input_queue),
-            Arc::clone(&self.print_sink),
-            &self.loaded.as_ref().unwrap().package.source_map,
-        );
-        let handler = CliSyscallHandler::new(io);
+        let reader = CliReader::new(Arc::clone(&self.input_queue));
+        let writer = CliWriter::new(Arc::clone(&self.print_sink));
+        let source_map = &self.loaded.as_ref().unwrap().package.source_map;
+        let handler = CliSyscallHandler::new(reader, writer, source_map);
         let machine = Machine::from_bytecode_calendar(calendar, MachineOptions);
         let loaded = self.loaded.as_mut().unwrap();
         loaded.machine = Some(machine);

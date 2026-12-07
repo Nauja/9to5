@@ -1,23 +1,28 @@
 //! CLI-specific syscalls that are not built into the language machine.
 
-use crate::host_services::CliIoService;
+use crate::host_services::{CliReader, CliWriter};
 use nineto5_lang::{
-    Machine, MachineError, NullGpioService, PrintService, StdTimeService, SyscallFlow,
-    SyscallHandler, SyscallHandlerBuilder,
+    Machine, MachineError, NullGpioService, SourceMap, StdReadService, StdTimeService, SyscallFlow,
+    SyscallHandler, SyscallHandlerBuilder, WritePrintService, WritePrintServiceBuilder,
 };
 
 /// CLI dispatcher. CLI-specific syscall IDs can be handled before falling
 /// back to the language builtins.
 pub struct CliSyscallHandler {
-    language: SyscallHandler<CliIoService, CliIoService>,
+    language: SyscallHandler<WritePrintService<CliWriter>, StdReadService<CliReader>>,
 }
 
 impl CliSyscallHandler {
-    pub fn new(io: CliIoService) -> Self {
+    pub(crate) fn new(reader: CliReader, writer: CliWriter, source_map: &SourceMap) -> Self {
+        let print_service = WritePrintServiceBuilder::default()
+            .writer(writer)
+            .source_map(Some(source_map.clone()))
+            .build()
+            .expect("CLI print service has a writer and source map");
         Self {
             language: SyscallHandlerBuilder::default()
-                .print_service(io.clone())
-                .read_service(io)
+                .print_service(print_service)
+                .read_service(StdReadService::new(reader))
                 .gpio_service(NullGpioService)
                 .time_service(StdTimeService)
                 .build()
@@ -35,10 +40,6 @@ impl CliSyscallHandler {
             || self.language.dispatch(id, machine),
             |result| Ok(Some(result)),
         )
-    }
-
-    pub fn flush(&self) {
-        self.language.print_service().flush();
     }
 
     fn dispatch_extra<M: nineto5_lang::Memory>(

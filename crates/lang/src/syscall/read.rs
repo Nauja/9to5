@@ -2,6 +2,8 @@
 
 #[cfg(any(feature = "std", feature = "embedded"))]
 use core::cell::Cell;
+#[cfg(feature = "std")]
+use core::cell::RefCell;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum IoReadError {
@@ -68,23 +70,41 @@ impl<R: embedded_io::Read> ReadService for EmbeddedReadService<R> {
 }
 
 /// Standard input used by the default `std` machine.
-#[derive(Debug, Default)]
+#[derive(Debug)]
 #[cfg(feature = "std")]
-pub struct StdReadService {
+pub struct StdReadService<R = std::io::Stdin> {
+    reader: RefCell<R>,
     unread: Cell<Option<char>>,
 }
 
 #[cfg(feature = "std")]
-impl ReadService for StdReadService {
+impl<R> StdReadService<R> {
+    pub const fn new(reader: R) -> Self {
+        Self {
+            reader: RefCell::new(reader),
+            unread: Cell::new(None),
+        }
+    }
+}
+
+#[cfg(feature = "std")]
+impl Default for StdReadService<std::io::Stdin> {
+    fn default() -> Self {
+        Self::new(std::io::stdin())
+    }
+}
+
+#[cfg(feature = "std")]
+impl<R: std::io::Read> ReadService for StdReadService<R> {
     fn read(&self) -> Result<char, IoReadError> {
         if let Some(character) = self.unread.take() {
             return Ok(character);
         }
-        use std::io::Read;
         let mut byte = [0; 1];
-        let stdin = std::io::stdin();
-        let mut stdin = stdin.lock();
-        match stdin.read(&mut byte) {
+        match self.reader.borrow_mut().read(&mut byte) {
+            Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+                Err(IoReadError::NoInput)
+            }
             Ok(0) | Err(_) => Err(IoReadError::Eof),
             Ok(_) if byte[0].is_ascii() => Ok(char::from(byte[0])),
             Ok(_) => Ok('\u{fffd}'),
