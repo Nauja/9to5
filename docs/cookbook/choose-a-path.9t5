@@ -1,0 +1,18 @@
+name: "CookbookChooseAPath"
+blurb: "Choose a path with a conditional branch"
+---
+Mon 01 Jan 2024 Main:
+  on Score
+  handoff Passed if >= 10
+  shelve &TryAgain
+  println
+  halt
+
+Passed:
+  shelve &PassedText
+  println
+  halt
+
+u7 Score = 12
+char[] TryAgain = "Try again"
+char[] PassedText = "Passed"

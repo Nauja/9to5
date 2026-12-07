@@ -1,4 +1,4 @@
-# Usage
+# CLI Usage
 
 After downloading the [CLI](downloads.md), run a source schedule directly or
 open it in the terminal UI:
