@@ -10,7 +10,9 @@ This site is the practical guide and reference for writing, compiling, and runni
 ## Start here
 
 - [Downloads](guide/downloads.md) compares the available CLI and compiler builds.
-- [Usage](guide/usage.md) gives quick examples for the CLI and SCK.
+- [CLI Usage](guide/usage.md) gives quick examples for the CLI and SCK.
+- [Cookbook](guide/cookbook.md) shows how to write small programs for common tasks.
+- [Understanding errors](guide/errors.md) explains parser, compiler, verifier, and runtime failures.
 - [VS Code extension](guide/vscode.md) explains editor setup, commands, formatting, and CLI downloads.
 
 ## Read the guides

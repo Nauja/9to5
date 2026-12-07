@@ -19,9 +19,13 @@ function renderDocument(slug: string, file: string): MarkdownDocument {
   const sourceExampleIndex = (filename: string) => {
     const existing = sourceExampleIndices.get(filename);
     if (existing !== undefined) return existing;
+    const docsFilename = filename.startsWith('docs/') ? filename.slice('docs/'.length) : filename;
+    const docsPath = path.join(docsRoot, docsFilename);
     const sourcePath = filename.startsWith('guide/')
       ? path.join(docsRoot, filename)
-      : path.join(examplesRoot, filename);
+      : fs.existsSync(docsPath)
+        ? docsPath
+        : path.join(examplesRoot, filename);
     const source = fs.readFileSync(sourcePath, 'utf8').trimEnd();
     const index = sourceExamples.push({ filename: path.basename(filename), source }) - 1;
     sourceExampleIndices.set(filename, index);

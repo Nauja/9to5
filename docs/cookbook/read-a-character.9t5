@@ -1,0 +1,7 @@
+name: "CookbookReadACharacter"
+blurb: "Read and print one character"
+---
+Mon 01 Jan 2024 Main:
+  brief
+  println
+  halt

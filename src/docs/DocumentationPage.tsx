@@ -56,7 +56,20 @@ function documentGroups(documents: MarkdownDocument[]) {
     reference: 'Reference',
     adrs: 'Architecture decisions',
   };
-  const gettingStartedSlugs = new Set(['guide/downloads', 'guide/usage', 'guide/vscode']);
+  const gettingStartedSlugs = new Set([
+    'guide/downloads',
+    'guide/usage',
+    'guide/first-schedule',
+    'guide/cookbook',
+    'guide/vscode',
+  ]);
+  const gettingStartedOrder = [
+    'guide/downloads',
+    'guide/usage',
+    'guide/first-schedule',
+    'guide/cookbook',
+    'guide/vscode',
+  ];
   const embeddingSlugs = new Set([
     'guide/embed-on-the-web',
     'guide/run-on-the-pico',
@@ -79,6 +92,7 @@ function documentGroups(documents: MarkdownDocument[]) {
     'guide/source-format',
     'guide/first-schedule',
     'guide/running-and-packaging',
+    'guide/errors',
     'guide/instructions',
     'guide/addresses',
     'guide/control-flow',
@@ -96,7 +110,9 @@ function documentGroups(documents: MarkdownDocument[]) {
   return [...groups].map(([section, entries]) => ({
     title: labels[section] ?? section.replace(/[-_]/g, ' ').replace(/\b\w/g, (letter) => letter.toUpperCase()),
     section,
-    entries: section === 'guide'
+    entries: section === 'getting-started'
+      ? [...entries].sort((a, b) => gettingStartedOrder.indexOf(a.slug) - gettingStartedOrder.indexOf(b.slug))
+      : section === 'guide'
       ? [...entries].sort((a, b) => {
           const aRank = guideOrder.indexOf(a.slug);
           const bRank = guideOrder.indexOf(b.slug);

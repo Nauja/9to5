@@ -1,0 +1,15 @@
+name: "CookbookCallARoutine"
+blurb: "Call a routine that updates a value"
+---
+Mon 01 Jan 2024 Main:
+  consult Increment
+  on Value
+  shelve &Value
+  println
+  halt
+
+Increment:
+  inc Value
+  return
+
+u7 Value = 4
