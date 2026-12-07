@@ -2,8 +2,8 @@
 
 use crate::host_services::CliIoService;
 use nineto5_lang::{
-    Machine, MachineError, NullGpioService, StdTimeService, SyscallFlow, SyscallHandler,
-    SyscallHandlerBuilder,
+    Machine, MachineError, NullGpioService, PrintService, StdTimeService, SyscallFlow,
+    SyscallHandler, SyscallHandlerBuilder,
 };
 
 /// CLI dispatcher. CLI-specific syscall IDs can be handled before falling
@@ -35,6 +35,10 @@ impl CliSyscallHandler {
             || self.language.dispatch(id, machine),
             |result| Ok(Some(result)),
         )
+    }
+
+    pub fn flush(&self) {
+        self.language.print_service().flush();
     }
 
     fn dispatch_extra<M: nineto5_lang::Memory>(

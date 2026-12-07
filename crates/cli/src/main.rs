@@ -160,6 +160,7 @@ fn run(schedule: &Path, home: Option<&Path>, max_steps: u64) -> Result<()> {
                 let _ = machine.complete_task_root_return(false);
             }
             MachineStatus::Halted | MachineStatus::Paused | MachineStatus::WaitingForInput => {
+                handler.flush();
                 return Ok(());
             }
             MachineStatus::Error(error) => {
@@ -174,6 +175,7 @@ fn run(schedule: &Path, home: Option<&Path>, max_steps: u64) -> Result<()> {
                         report.push_str(&instruction);
                     }
                 }
+                handler.flush();
                 return Err(RuntimeFailure(format!("{report}\n\nError: {message}")).into());
             }
             MachineStatus::Running if machine.blocked => machine.blocked = false,

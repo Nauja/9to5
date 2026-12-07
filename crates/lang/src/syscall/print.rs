@@ -97,9 +97,10 @@ pub struct StdoutWriter;
 impl FmtWrite for StdoutWriter {
     fn write_str(&mut self, text: &str) -> fmt::Result {
         use std::io::Write;
-        let mut stdout = std::io::stdout().lock();
-        stdout.write_all(text.as_bytes()).map_err(|_| fmt::Error)?;
-        stdout.flush().map_err(|_| fmt::Error)
+        std::io::stdout()
+            .write_all(text.as_bytes())
+            .map_err(|_| fmt::Error)?;
+        std::io::stdout().flush().map_err(|_| fmt::Error)
     }
 }
 
