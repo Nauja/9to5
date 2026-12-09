@@ -44,6 +44,19 @@ types; enable `std` for standard-library host services. The `source-map`
 feature enables source locations. The `embedded` feature enables the
 embedded-hal GPIO and SPI adapters, SD-card support, and the embedded-io reader.
 
+## Runtime benchmark
+
+Run the dependency-free interpreter baseline from the repository root:
+
+```sh
+cargo bench -p nineto5-lang --bench runtime
+```
+
+It executes a fixed `BookData` instruction stream on `Calendar32k` and reports
+the median time per instruction and throughput across five samples. This is a
+repeatable baseline for comparing runtime changes, not a substitute for
+measuring representative programs on the target host.
+
 ## License
 
 MIT. See the repository [license text](../../LICENSE).

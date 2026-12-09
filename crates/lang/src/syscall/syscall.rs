@@ -114,7 +114,6 @@ impl<P: PrintService, R: ReadService, G: GpioService, T: TimeService> SyscallHan
                 trace[len] = machine.instruction_pointer;
                 len += 1;
                 self.print_service.print_trace(&trace[..len]);
-                self.print_service.flush();
                 Ok(Some(SyscallFlow::Advance))
             }
             Ok(Syscall::Brief) => match { self.read_service.read() } {
@@ -469,7 +468,6 @@ fn print_stack_value<M: Memory, P: PrintService, R: ReadService, G: GpioService,
         newline,
     )?;
     machine.discard_stack_record()?;
-    handler.print_service.flush();
     Ok(Some(SyscallFlow::Advance))
 }
 

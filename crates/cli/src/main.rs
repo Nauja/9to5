@@ -2,11 +2,12 @@ use anyhow::{bail, Context, Result};
 #[cfg(feature = "clap")]
 use clap::{Parser, Subcommand};
 use nineto5_cli::{
-    format_source_slot, host_services::CliIoService, source_day_for_slot, stack_trace,
-    syscalls::CliSyscallHandler,
+    format_source_slot, source_day_for_slot, stack_trace,
 };
 use nineto5_lang::{
-    Calendar, CalendarValueType, Machine, MachineError, MachineOptions, MachineStatus, Package,
+    Calendar, CalendarValueType, Machine, MachineError, MachineOptions, MachineStatus, NullGpioService,
+    Package, StdReadService, StdTimeService, StdoutWriter, SyscallHandlerBuilder,
+    WritePrintServiceBuilder,
 };
 #[cfg(feature = "sck")]
 use nineto5_sck::cli::{ConvertArgs, FormatArgs, InfoArgs, PackArgs, UnpackArgs};
@@ -120,10 +121,19 @@ fn load_calendar(schedule: &Path, home: Option<&Path>) -> Result<Package> {
 
 fn run(schedule: &Path, home: Option<&Path>, max_steps: u64) -> Result<()> {
     let package = load_calendar(schedule, home)?;
-    let io = CliIoService::default();
-    io.set_source_map(&package.source_map);
     let mut machine = Machine::from_bytecode_calendar(package.clone(), MachineOptions);
-    let handler = CliSyscallHandler::new(io);
+    let print_service = WritePrintServiceBuilder::default()
+        .writer(StdoutWriter)
+        .source_map(Some(package.source_map.clone()))
+        .build()
+        .expect("CLI print service has a writer and source map");
+    let handler = SyscallHandlerBuilder::default()
+        .print_service(print_service)
+        .read_service(StdReadService::default())
+        .gpio_service(NullGpioService)
+        .time_service(StdTimeService)
+        .build()
+        .expect("CLI syscall handler has all required services");
 
     let mut steps_left = (max_steps != 0).then_some(max_steps);
     loop {

@@ -1,6 +1,6 @@
 [package]
 name = "nineto5-lang"
-version = "0.2.1"
+version = "0.2.2"
 edition = "2021"
 description = "9to5 bytecode and Calendar storage"
 license = "MIT"
@@ -27,6 +27,11 @@ std = [
 ]
 source-map = ["alloc"]
 embedded = ["alloc", "dep:embedded-hal", "dep:embedded-sdmmc", "dep:embedded-io"]
+
+[[bench]]
+name = "runtime"
+harness = false
+
 [dependencies]
 nineto5-core = { workspace = true }
 hashbrown = { workspace = true }

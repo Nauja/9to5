@@ -1,12 +1,12 @@
 //! Typed TUI runtime backed directly by [`nineto5_lang::Machine`].
 
 use anyhow::Result;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
-use crate::host_services::{BriefQueue, CliIoService};
+use crate::host_services::{BriefQueue, CliReader, CliWriter};
 use crate::syscalls::CliSyscallHandler;
 use nineto5_core::U14;
 use nineto5_lang::{Calendar, Machine, MachineOptions, MachineStatus, Memory};
@@ -65,7 +65,88 @@ pub struct CalendarLabel {
 pub struct CalendarView {
     pub events: Vec<CalendarEvent>,
     pub day_bytes: Vec<(i64, u8)>,
-    pub labels: Vec<CalendarLabel>,
+    pub labels: BTreeMap<i64, CalendarLabel>,
+    pub label_ends: BTreeSet<i64>,
+}
+
+#[derive(Default)]
+struct CalendarIndex {
+    code_events: BTreeMap<i64, Vec<(U14, u8)>>,
+    code_bytes: BTreeMap<i64, u8>,
+    source_to_addresses: BTreeMap<i64, Vec<i32>>,
+    labels: Vec<CalendarLabel>,
+    labels_by_day: BTreeMap<i64, Vec<usize>>,
+    label_ends: BTreeSet<i64>,
+}
+
+impl CalendarIndex {
+    fn new(package: &Package) -> Self {
+        let source_map = &package.source_map;
+        let mut index = Self::default();
+        for (&compiled_day, metadata) in &source_map.days {
+            for (hour_index, slot) in metadata.slots.iter().enumerate() {
+                if slot.instruction == 0 {
+                    continue;
+                }
+                let day = i64::from(slot.source.source_day);
+                *index.code_bytes.entry(day).or_default() |= 1 << hour_index;
+                index
+                    .code_events
+                    .entry(day)
+                    .or_default()
+                    .push((compiled_day, hour_index as u8));
+            }
+        }
+
+        for label_index in source_map.label_indices() {
+            let Ok(label) = package.get_label(label_index) else {
+                continue;
+            };
+            let Some(metadata) = source_map.labels.get(&label_index) else {
+                continue;
+            };
+            let start_day = i64::from(metadata.source_day);
+            let code_label = package.get_type(label.kind.into()).ok()
+                == Some(nineto5_lang::CalendarValueType::Label);
+            let span = if code_label {
+                1
+            } else {
+                i32::from(label_span(package, &label).max(1))
+            };
+            let last_day = advance_source_workdays(start_day, span - 1);
+            let calendar_label = CalendarLabel {
+                day: start_day,
+                name: metadata.bare_name().to_string(),
+                last_day,
+            };
+            let label_position = index.labels.len();
+            index.labels.push(calendar_label);
+            index.label_ends.insert(last_day);
+            let mut day = start_day;
+            while day <= last_day {
+                index
+                    .labels_by_day
+                    .entry(day)
+                    .or_default()
+                    .push(label_position);
+                day = advance_source_workdays(day, 1);
+            }
+
+            if !code_label {
+                // RAM labels start with a type-index byte; the type span
+                // counts payload bytes only.
+                for offset in 1..=span {
+                    let source_day = advance_source_workdays(start_day, offset - 1);
+                    index
+                        .source_to_addresses
+                        .entry(source_day)
+                        .or_default()
+                        .push(i32::from(label.day) + offset);
+                }
+            }
+        }
+        index
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -172,42 +253,6 @@ fn source_day_for_slot(package: &Package, source_map: &SourceMap, slot: (U14, u8
         .unwrap_or_else(|| source_day_for_address(package, source_map, i32::from(slot.0)))
 }
 
-/// Build the source-date view of the linked calendar. Several schedules can
-/// have authored entries on the same date, so their memory days share a view
-/// date while keeping their compiled addresses separate.
-fn source_days_to_addresses(package: &Package, source_map: &SourceMap) -> BTreeMap<i64, Vec<i32>> {
-    let mut source_to_addresses = BTreeMap::<i64, Vec<i32>>::new();
-
-    // Labels may point at code (ROM) or data (RAM). Only data labels represent
-    // calendar days whose stored bytes should appear in the day view.
-    for index in source_map.label_indices() {
-        let Ok(label) = package.get_label(index) else {
-            continue;
-        };
-        if package.get_type(label.kind.into()).ok() == Some(nineto5_lang::CalendarValueType::Label)
-        {
-            continue;
-        }
-        let Some(metadata) = source_map.labels.get(&index) else {
-            continue;
-        };
-        let span = label_span(package, &label);
-        // RAM labels start with a type-index byte, while the type span counts
-        // payload bytes only. Skip the prefix and include every payload byte.
-        for offset in 1..=i32::from(span) {
-            source_to_addresses
-                .entry(advance_source_workdays(
-                    i64::from(metadata.source_day),
-                    offset - 1,
-                ))
-                .or_default()
-                .push(i32::from(label.day) + offset);
-        }
-    }
-
-    source_to_addresses
-}
-
 fn label_span(package: &Package, label: &nineto5_lang::Label) -> U14 {
     nineto5_lang::CalendarValueType::span_at(
         nineto5_core::U14::from(label.kind),
@@ -219,6 +264,7 @@ fn label_span(package: &Package, label: &nineto5_lang::Label) -> U14 {
 struct LoadedState {
     /// Package-level source locations for the compiled calendar.
     package: Package,
+    calendar_index: CalendarIndex,
     /// Live machine — `None` while browsing the compiled image.
     machine: Option<CliMachine>,
     handler: Option<CliHandler>,
@@ -303,6 +349,7 @@ impl Runtime {
                 anyhow::bail!("source schedules require the nineto5-cli `sck` feature")
             }
         };
+        let calendar_index = CalendarIndex::new(&package);
         let today = today_utc();
         let entry = &package.source_map.schedules[package.source_map.entry as usize];
         let name = entry
@@ -358,6 +405,7 @@ impl Runtime {
         };
         self.loaded = Some(LoadedState {
             package,
+            calendar_index,
             machine: None,
             handler: None,
         });
@@ -374,31 +422,31 @@ impl Runtime {
             .map(|machine| &machine.memory)
             .unwrap_or(&l.package);
         let mut view = CalendarView::default();
-        let source_to_addresses = source_days_to_addresses(package, &l.package.source_map);
-        let mut code_bytes = BTreeMap::<i64, u8>::new();
-        for metadata in l.package.source_map.days.values() {
-            for (hour_index, slot) in metadata.slots.iter().enumerate() {
-                if slot.instruction == 0 {
+        for (&day, events) in l.calendar_index.code_events.range(from_day..=to_day) {
+            for &(compiled_day, hour_index) in events {
+                let Some(slot) = l
+                    .package
+                    .source_map
+                    .days
+                    .get(&compiled_day)
+                    .and_then(|metadata| metadata.slots.get(usize::from(hour_index)))
+                else {
                     continue;
-                }
-                let source_day = i64::from(slot.source.source_day);
-                if !(from_day..=to_day).contains(&source_day) {
-                    continue;
-                }
-                let hour =
-                    nineto5_core::working_hour_at(hour_index as u32).unwrap_or(WORK_START) as i64;
-                *code_bytes.entry(source_day).or_default() |= 1 << hour_index;
+                };
+                let hour = nineto5_core::working_hour_at(u32::from(hour_index))
+                    .unwrap_or(WORK_START) as i64;
                 view.events.push(CalendarEvent {
-                    day: source_day,
+                    day,
                     hour,
                     title: slot.source.raw.clone(),
                 });
             }
         }
         for day in from_day..=to_day {
-            let mut byte = code_bytes.get(&day).copied().unwrap_or(0);
+            let code_byte = l.calendar_index.code_bytes.get(&day).copied().unwrap_or(0);
+            let mut byte = code_byte;
             let mut value_byte = 0;
-            if let Some(addresses) = source_to_addresses.get(&day) {
+            if let Some(addresses) = l.calendar_index.source_to_addresses.get(&day) {
                 for &address in addresses {
                     let address_byte = usize::try_from(address)
                         .ok()
@@ -415,11 +463,7 @@ impl Runtime {
                     continue;
                 }
                 let hour = nineto5_core::working_hour_at(slot).unwrap_or(0) as i64;
-                if !view
-                    .events
-                    .iter()
-                    .any(|event| event.day == day && event.hour == hour)
-                {
+                if code_byte & (1 << slot) == 0 {
                     view.events.push(CalendarEvent {
                         day,
                         hour,
@@ -430,29 +474,22 @@ impl Runtime {
             view.day_bytes.push((day, byte));
         }
         view.labels = l
-            .package
-            .source_map
-            .label_indices()
-            .filter_map(|index| {
-                let label = package.get_label(index).ok()?;
-                let metadata = l.package.source_map.labels.get(&index)?;
-                let day = i64::from(metadata.source_day);
-                // Code labels have the label type; only data labels occupy
-                // their value span.
-                let span = if package.get_type(label.kind.into()).ok()
-                    == Some(nineto5_lang::CalendarValueType::Label)
-                {
-                    1
-                } else {
-                    i32::from(label_span(package, &label).max(1))
-                };
-                let last_day = advance_source_workdays(day, span - 1);
-                (day <= to_day && last_day >= from_day).then_some(CalendarLabel {
-                    day,
-                    name: metadata.bare_name().to_string(),
-                    last_day,
-                })
+            .calendar_index
+            .labels_by_day
+            .range(from_day..=to_day)
+            .filter_map(|(day, labels)| {
+                labels
+                    .first()
+                    .and_then(|index| l.calendar_index.labels.get(*index))
+                    .cloned()
+                    .map(|label| (*day, label))
             })
+            .collect();
+        view.label_ends = l
+            .calendar_index
+            .label_ends
+            .range(from_day..=to_day)
+            .copied()
             .collect();
         view
     }
@@ -534,12 +571,10 @@ impl Runtime {
             queue.waiting = false;
             queue.eof = false;
         }
-        let io = CliIoService::with_queues(
-            Arc::clone(&self.input_queue),
-            Arc::clone(&self.print_sink),
-            &self.loaded.as_ref().unwrap().package.source_map,
-        );
-        let handler = CliSyscallHandler::new(io);
+        let reader = CliReader::new(Arc::clone(&self.input_queue));
+        let writer = CliWriter::new(Arc::clone(&self.print_sink));
+        let source_map = &self.loaded.as_ref().unwrap().package.source_map;
+        let handler = CliSyscallHandler::new(reader, writer, source_map);
         let machine = Machine::from_bytecode_calendar(calendar, MachineOptions);
         let loaded = self.loaded.as_mut().unwrap();
         loaded.machine = Some(machine);

@@ -1,0 +1,11 @@
+name: "CookbookStoreAndPrint"
+blurb: "Store a value and print it"
+---
+Mon 01 Jan 2024 Main:
+  on Count
+  book 5
+  shelve &Count
+  println
+  halt
+
+u7 Count
