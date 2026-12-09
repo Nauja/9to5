@@ -114,6 +114,22 @@ impl Memory for CalendarRam {
             .fill(0);
         Ok(())
     }
+
+    fn clear_ram_bits(&mut self, start: U14, masks: &[U7]) -> Result<(), MemoryError> {
+        let start = usize::from(start);
+        let end = start
+            .checked_add(masks.len())
+            .filter(|&end| end <= self.bytes.len() && end <= usize::from(U14_MAX) + 1)
+            .ok_or(MemoryError::OutOfRange)?;
+        let bytes = self
+            .bytes
+            .get_mut(start..end)
+            .ok_or(MemoryError::OutOfRange)?;
+        for (byte, &mask) in bytes.iter_mut().zip(masks) {
+            *byte &= !(mask & U7_MAX);
+        }
+        Ok(())
+    }
 }
 
 impl<const RAM_COUNT: usize> Default for CalendarFixedRam<RAM_COUNT> {
@@ -200,6 +216,22 @@ impl<const RAM_COUNT: usize> Memory for CalendarFixedRam<RAM_COUNT> {
             .get_mut(start..end)
             .ok_or(MemoryError::OutOfRange)?
             .fill(0);
+        Ok(())
+    }
+
+    fn clear_ram_bits(&mut self, start: U14, masks: &[U7]) -> Result<(), MemoryError> {
+        let start = usize::from(start);
+        let end = start
+            .checked_add(masks.len())
+            .filter(|&end| end <= RAM_COUNT && end <= usize::from(U14_MAX) + 1)
+            .ok_or(MemoryError::OutOfRange)?;
+        let bytes = self
+            .bytes
+            .get_mut(start..end)
+            .ok_or(MemoryError::OutOfRange)?;
+        for (byte, &mask) in bytes.iter_mut().zip(masks) {
+            *byte &= !(mask & U7_MAX);
+        }
         Ok(())
     }
 }
