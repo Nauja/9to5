@@ -97,15 +97,18 @@ pub fn draw_schedule_navigation(f: &mut Frame, area: Rect, app: &App) {
         .direction(Direction::Vertical)
         .constraints([Constraint::Percentage(40), Constraint::Min(0)])
         .split(area);
-    let items = app
-        .schedules
+    let (schedule_start, schedule_end) = visible_list_range(
+        app.schedules.len(),
+        app.selected_schedule,
+        columns[0].height,
+    );
+    let items = app.schedules[schedule_start..schedule_end]
         .iter()
-        .enumerate()
-        .map(|(_, schedule)| ListItem::new(schedule.name.clone()))
+        .map(|schedule| ListItem::new(schedule.name.as_str()))
         .collect::<Vec<_>>();
     let mut state = ListState::default();
     if !items.is_empty() {
-        state.select(Some(app.selected_schedule));
+        state.select(Some(app.selected_schedule.saturating_sub(schedule_start)));
     }
     let schedule_focused = app.focus == Focus::Schedules;
     let schedule_list = List::new(items)
@@ -114,20 +117,32 @@ pub fn draw_schedule_navigation(f: &mut Frame, area: Rect, app: &App) {
         .highlight_style(list_selection_style());
     f.render_stateful_widget(schedule_list, columns[0], &mut state);
 
-    let labels: Vec<_> = app
-        .selected_schedule_labels()
+    let schedule_labels = app.selected_schedule_labels();
+    let (label_start, label_end) =
+        visible_list_range(schedule_labels.len(), app.selected_label, columns[1].height);
+    let labels: Vec<_> = schedule_labels[label_start..label_end]
         .iter()
-        .map(|label| ListItem::new(label.name.clone()))
+        .map(|label| ListItem::new(label.name.as_str()))
         .collect();
     let mut state = ListState::default();
     if !labels.is_empty() {
-        state.select(Some(app.selected_label));
+        state.select(Some(app.selected_label.saturating_sub(label_start)));
     }
     let label_list = List::new(labels)
         .block(list_block("LABELS", app.focus == Focus::Labels))
         .highlight_symbol("▶ ")
         .highlight_style(list_selection_style());
     f.render_stateful_widget(label_list, columns[1], &mut state);
+}
+
+fn visible_list_range(total: usize, selected: usize, area_height: u16) -> (usize, usize) {
+    let rows = area_height.saturating_sub(2).max(1) as usize;
+    if total <= rows {
+        return (0, total);
+    }
+    let selected = selected.min(total - 1);
+    let start = selected.saturating_sub(rows / 2).min(total - rows);
+    (start, start + rows)
 }
 
 fn list_block(title: &'static str, focused: bool) -> Block<'static> {
@@ -280,11 +295,7 @@ fn compact_label_caption(day: i64, app: &App, width: usize) -> (String, bool) {
         return (String::new(), false);
     };
     let is_start = label.day == day;
-    let is_end = app
-        .view
-        .labels
-        .iter()
-        .any(|candidate| candidate.last_day == day);
+    let is_end = app.view.label_ends.contains(&day);
     let text = if is_start && is_end {
         let name_budget = width.saturating_sub(2).max(1);
         let name: String = label.name.chars().take(name_budget).collect();

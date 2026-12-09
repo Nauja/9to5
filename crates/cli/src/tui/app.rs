@@ -11,6 +11,7 @@ use crate::tui::ui::theme::{self, Kind};
 use anyhow::Result;
 use nineto5_core::{working_hour_at, working_hour_index, BITS_PER_DAY};
 use std::cell::Cell;
+use std::collections::{BTreeMap, BTreeSet};
 use std::time::{Duration, Instant};
 
 fn kind_class(title: &str) -> &'static str {
@@ -59,7 +60,8 @@ pub struct LabelSeg {
 pub struct WeekView {
     pub events: Vec<Event>,
     pub day_bytes: Vec<(i64, u8)>, // (day, byte)
-    pub labels: Vec<LabelSeg>,
+    pub labels: BTreeMap<i64, LabelSeg>,
+    pub label_ends: BTreeSet<i64>,
 }
 
 impl WeekView {
@@ -75,9 +77,7 @@ impl WeekView {
             .unwrap_or(0)
     }
     pub fn label_of(&self, day: i64) -> Option<&LabelSeg> {
-        self.labels
-            .iter()
-            .find(|l| day >= l.day && day <= l.last_day)
+        self.labels.get(&day)
     }
 }
 
@@ -201,16 +201,22 @@ impl App {
         let labels = v
             .labels
             .into_iter()
-            .map(|l| LabelSeg {
-                day: l.day,
-                name: l.name,
-                last_day: l.last_day,
+            .map(|(day, label)| {
+                (
+                    day,
+                    LabelSeg {
+                        day: label.day,
+                        name: label.name,
+                        last_day: label.last_day,
+                    },
+                )
             })
             .collect();
         self.view = WeekView {
             events,
             day_bytes,
             labels,
+            label_ends: v.label_ends,
         };
         Ok(())
     }
@@ -407,13 +413,21 @@ impl App {
         self.temporary_status_until = Some(Instant::now() + Duration::from_millis(1500));
     }
 
-    pub fn refresh_temporary_status(&mut self) {
+    pub fn refresh_temporary_status(&mut self) -> bool {
         if self
             .temporary_status_until
             .is_some_and(|deadline| Instant::now() >= deadline)
         {
             self.update_status_for_focus();
+            true
+        } else {
+            false
         }
+    }
+
+    pub fn temporary_status_remaining(&self) -> Option<Duration> {
+        self.temporary_status_until
+            .map(|deadline| deadline.saturating_duration_since(Instant::now()))
     }
 
     pub fn nudge_step_delay(&mut self, delta: i64) {

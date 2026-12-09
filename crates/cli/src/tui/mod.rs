@@ -141,9 +141,13 @@ fn open_schedule(
 }
 
 fn app_loop(term: &mut Term, app: &mut App) -> Result<()> {
+    let mut redraw = true;
     while !app.should_quit {
-        app.refresh_temporary_status();
-        term.draw(|f| ui::render::draw(f, app))?;
+        redraw |= app.refresh_temporary_status();
+        if redraw {
+            term.draw(|f| ui::render::draw(f, app))?;
+            redraw = false;
+        }
 
         let ticking = app.mode == Mode::Run && app.ticking && !app.is_terminal();
         let instant = ticking && app.step_delay_ms == 0;
@@ -153,7 +157,8 @@ fn app_loop(term: &mut Term, app: &mut App) -> Result<()> {
         } else if ticking {
             Duration::from_millis(app.step_delay_ms.max(1))
         } else {
-            Duration::from_millis(200)
+            app.temporary_status_remaining()
+                .unwrap_or(Duration::from_secs(60 * 60))
         };
 
         if event::poll(timeout)? {
@@ -165,6 +170,7 @@ fn app_loop(term: &mut Term, app: &mut App) -> Result<()> {
                 }
                 _ => {}
             }
+            redraw = true;
         } else if ticking {
             if instant {
                 app.frame()?;
@@ -174,6 +180,7 @@ fn app_loop(term: &mut Term, app: &mut App) -> Result<()> {
             if app.is_terminal() {
                 app.ticking = false;
             }
+            redraw = true;
         }
     }
     Ok(())
