@@ -170,20 +170,50 @@ fn write_typed_value<W: FmtWrite>(
         );
         let count = total_span / stride;
         if element_kind == CalendarValueType::Char {
-            for offset in 0..count {
-                let index = usize::from(address)
+            const CHUNK_SIZE: usize = 32;
+            let mut chunk = [0; CHUNK_SIZE];
+            let start = usize::from(address);
+            for offset in (0..count).step_by(CHUNK_SIZE) {
+                let chunk_len = (count - offset).min(CHUNK_SIZE);
+                let chunk_start = start
                     .checked_add(offset)
                     .and_then(|index| U14::try_from(index).ok())
                     .ok_or(MachineError::Runtime)?;
-                let byte = memory
-                    .read_ram_byte(index)
-                    .map_err(|_| MachineError::Runtime)?;
-                if byte == 0 {
-                    break;
+                match memory.read_ram_bytes(chunk_start, &mut chunk[..chunk_len]) {
+                    Ok(()) => {
+                        let text_len = chunk[..chunk_len]
+                            .iter()
+                            .position(|&byte| byte == 0)
+                            .unwrap_or(chunk_len);
+                        if text_len != 0 {
+                            let text = core::str::from_utf8(&chunk[..text_len])
+                                .map_err(|_| MachineError::Runtime)?;
+                            writer.write_str(text).map_err(|_| MachineError::Runtime)?;
+                        }
+                        if text_len != chunk_len {
+                            return Ok(());
+                        }
+                    }
+                    Err(_) => {
+                        // Preserve the early-terminator behavior even when a
+                        // later byte in this chunk lies beyond the RAM range.
+                        for inner in 0..chunk_len {
+                            let index = start
+                                .checked_add(offset + inner)
+                                .and_then(|index| U14::try_from(index).ok())
+                                .ok_or(MachineError::Runtime)?;
+                            let byte = memory
+                                .read_ram_byte(index)
+                                .map_err(|_| MachineError::Runtime)?;
+                            if byte == 0 {
+                                return Ok(());
+                            }
+                            writer
+                                .write_char(char::from(byte))
+                                .map_err(|_| MachineError::Runtime)?;
+                        }
+                    }
                 }
-                writer
-                    .write_char(char::from(byte))
-                    .map_err(|_| MachineError::Runtime)?;
             }
             return Ok(());
         }
