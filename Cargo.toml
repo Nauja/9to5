@@ -11,7 +11,7 @@ repository = "https://github.com/Nauja/9to5"
 [workspace.dependencies]
 nineto5-core = { version = "0.2.1", path = "crates/core", default-features = false }
 nineto5-ast = { version = "0.2.1", path = "crates/ast", default-features = false }
-nineto5-lang = { version = "0.2.1", path = "crates/lang", default-features = false }
+nineto5-lang = { version = "0.2.2", path = "crates/lang", default-features = false }
 nineto5-bf = { version = "0.2.1", path = "crates/bf", default-features = false }
 nineto5-png = { version = "0.2.1", path = "crates/png", default-features = false }
 nineto5-sck = { version = "0.2.1", path = "crates/sck", default-features = false }
