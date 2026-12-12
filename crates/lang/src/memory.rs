@@ -38,7 +38,7 @@ pub trait Memory {
     /// represent 16,384, so a full 16K-byte RAM reports 16,383.
     fn stack_pointer_start(&self) -> u14;
     /// Read one descriptor from the fixed type table.
-    fn get_type(&self, index: CalendarTypeIndex) -> Result<CalendarTypeDescriptor, MemoryError>;
+    fn get_type(&self, index: CalendarTypeIndex) -> Result<&CalendarTypeDescriptor, MemoryError>;
     /// Find a type-table index for a calendar type marker.
     fn get_type_index<T: CalendarType + ?Sized>(
         &self,
@@ -51,7 +51,7 @@ pub trait Memory {
         while index <= u14::from(U7_MAX) {
             let type_index =
                 CalendarTypeIndex::try_from(index).map_err(|_| MachineError::Runtime)?;
-            if self.get_type(type_index).ok() == Some(*calendar_type.descriptor()) {
+            if self.get_type(type_index).ok() == Some(calendar_type.descriptor()) {
                 return Ok(type_index);
             }
             index = index.checked_add(1).ok_or(MachineError::Runtime)?;
@@ -205,7 +205,7 @@ pub trait Memory {
     {
         let type_index = self.read_type(address)?;
         let actual_type = self.get_type(type_index).map_err(MachineError::Memory)?;
-        if actual_type != <V::Type as CalendarPrimitiveType<V::Scalar>>::DESCRIPTOR {
+        if *actual_type != <V::Type as CalendarPrimitiveType<V::Scalar>>::DESCRIPTOR {
             return Err(MachineError::Runtime);
         }
         <V::Type as CalendarPrimitiveType<V::Scalar>>::read_value(self, address)
@@ -265,7 +265,7 @@ pub trait Memory {
     {
         let type_index = self.read_type(address)?;
         let actual_type = self.get_type(type_index).map_err(MachineError::Memory)?;
-        let decoder = T::try_from(actual_type).map_err(|_| MachineError::Runtime)?;
+        let decoder = T::try_from(*actual_type).map_err(|_| MachineError::Runtime)?;
         decoder.decode_value_from(self, address)
     }
 

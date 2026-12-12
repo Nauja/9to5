@@ -94,7 +94,7 @@ impl CalendarValue for Record {
                 }
                 let type_index =
                     CalendarTypeIndex::try_from(index).map_err(|_| core::fmt::Error)?;
-                if memory.get_type(type_index).ok() == Some(self.record_type.descriptor) {
+                if memory.get_type(type_index).ok() == Some(&self.record_type.descriptor) {
                     break type_index;
                 }
                 index = index.checked_add(1).ok_or(core::fmt::Error)?;

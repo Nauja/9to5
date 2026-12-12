@@ -7,7 +7,9 @@ use crate::{
 };
 use anyhow::{Context, Result, anyhow, bail};
 use nineto5_core::CalendarDay;
-use nineto5_lang::{CalendarType, Machine, MachineOptions, MachineStatus, Memory, Package, Stack};
+use nineto5_lang::{
+    CalendarType, Machine, MachineOptions, MachineStatus, Memory, Package, SourceMap, Stack,
+};
 use nineto5_sck::{compile_packer, packer_from_path_with_home, unpack_path};
 use serde_json::{Value, json};
 use std::{
@@ -97,6 +99,7 @@ enum Execution {
 struct Session {
     program: PathBuf,
     package_source: Option<String>,
+    source_map: SourceMap,
     machine: Machine<Package>,
     handler: CliSyscallHandler,
     output: Arc<Mutex<Vec<String>>>,
@@ -117,7 +120,7 @@ impl Session {
             .extension()
             .and_then(|extension| extension.to_str())
             .is_some_and(|extension| extension.eq_ignore_ascii_case("9t5c"));
-        let package = if is_package {
+        let mut package = if is_package {
             unpack_path(
                 program
                     .to_str()
@@ -126,7 +129,7 @@ impl Session {
         } else {
             compile_packer(packer_from_path_with_home(&program, None)?)?
         };
-        let source_map = &package.source_map;
+        let source_map = std::mem::take(&mut package.source_map);
         let entry = source_map
             .schedules
             .get(usize::try_from(source_map.entry).unwrap_or(usize::MAX))
@@ -167,10 +170,11 @@ impl Session {
         let output = Arc::new(Mutex::new(Vec::new()));
         let reader = CliReader::new(input);
         let writer = CliWriter::new(Arc::clone(&output));
-        let handler = CliSyscallHandler::new(reader, writer, &package.source_map);
+        let handler = CliSyscallHandler::new(reader, writer, &source_map);
         Ok(Self {
             program,
             package_source,
+            source_map,
             machine: Machine::from_bytecode_calendar(package, MachineOptions),
             handler,
             output,
@@ -222,7 +226,7 @@ impl Session {
     }
 
     fn location(&self, pc: u16) -> Option<(usize, u32, &str)> {
-        let map = &self.machine.memory.source_map;
+        let map = &self.source_map;
         let (day, hour) = slot_for_program_counter(map, pc)?;
         let instruction = map.source_for_slot(day, hour)?;
         let index = map
@@ -233,7 +237,7 @@ impl Session {
     }
 
     fn stack_trace(&self) -> Value {
-        let map = &self.machine.memory.source_map;
+        let map = &self.source_map;
         let frames: Vec<_> = std::iter::once(self.machine.instruction_pointer)
             .chain(self.machine.return_stack_frames().iter().rev().map(|frame| frame.call_site))
             .enumerate()
@@ -265,8 +269,6 @@ impl Session {
             .and_then(|value| value.checked_sub(1))
             .context("Invalid source reference")? as usize;
         let source = self
-            .machine
-            .memory
             .source_map
             .schedules
             .get(index)
@@ -306,7 +308,7 @@ impl Session {
             }
             let at_breakpoint = self.location(self.machine.instruction_pointer).is_some_and(
                 |(schedule, line, _)| {
-                    u32::try_from(schedule).ok() == Some(self.machine.memory.source_map.entry)
+                    u32::try_from(schedule).ok() == Some(self.source_map.entry)
                         && u64::try_from(line).is_ok_and(|line| self.breakpoints.contains(&line))
                 },
             );
@@ -344,7 +346,7 @@ impl Session {
     }
 
     fn data_labels(&self) -> Vec<Value> {
-        let map = &self.machine.memory.source_map;
+        let map = &self.source_map;
         let mut labels: Vec<_> = map
             .labels
             .iter()
@@ -377,7 +379,7 @@ impl Session {
         address: CalendarDay,
         type_index: nineto5_lang::CalendarTypeIndex,
     ) -> String {
-        let source_map = &self.machine.memory.source_map;
+        let source_map = &self.source_map;
         let kind = self.machine.get_type(type_index).ok();
         let is_text = kind.is_some_and(|kind| kind.is_char())
             || kind
@@ -449,7 +451,7 @@ impl Session {
         let expression = args["expression"].as_str().unwrap_or("").trim();
         let address_expression = expression.strip_prefix('&').map(str::trim);
         let path = address_expression.unwrap_or(expression);
-        let map = &self.machine.memory.source_map;
+        let map = &self.source_map;
         let parts: Vec<_> = path.split('.').collect();
         let (mut label, mut consumed) = (None, 0);
         for prefix_len in (1..=parts.len()).rev() {

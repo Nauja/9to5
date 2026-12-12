@@ -107,7 +107,7 @@ impl CalendarIndex {
             };
             let start_day = i64::from(metadata.source_day);
             let code_label = package.get_type(label.kind.into()).ok()
-                == Some(nineto5_lang::CalendarTypeDescriptor::Label);
+                == Some(&nineto5_lang::CalendarTypeDescriptor::Label);
             let span = if code_label {
                 1
             } else {
@@ -212,7 +212,7 @@ fn advance_source_workdays(mut day: i64, offset: i32) -> i64 {
 /// Resolve a compiled memory day to the date it represented in its source
 /// schedule. Data labels have no instruction source map, so use label metadata
 /// as a fallback for addresses within the label's storage span.
-fn source_day_for_address(package: &Package, source_map: &SourceMap, address: i32) -> i64 {
+fn source_day_for_address<M: Memory>(memory: &M, source_map: &SourceMap, address: i32) -> i64 {
     // Program-map addresses are logical days, while compiled_to_source_day is
     // keyed by physical RAM addresses. Prefer instruction metadata here so a
     // RAM address with the same numeric value cannot misdate an instruction.
@@ -228,10 +228,10 @@ fn source_day_for_address(package: &Package, source_map: &SourceMap, address: i3
         return i64::from(address);
     }
     if let Some((day, offset)) = source_map.label_indices().find_map(|index| {
-        let label = package.get_label(index).ok()?;
+        let label = memory.get_label(index).ok()?;
         let metadata = source_map.labels.get(&index)?;
         let offset = address.checked_sub(i32::from(label.day))?;
-        let span = label_span(package, &label);
+        let span = label_span(memory, &label);
         (offset >= 0 && offset < i32::from(span)).then_some((metadata.source_day, offset))
     }) {
         return advance_source_workdays(i64::from(day), offset);
@@ -248,16 +248,16 @@ fn source_day_for_address(package: &Package, source_map: &SourceMap, address: i3
 /// Resolve the source date for one executed instruction slot. Several source
 /// dates can share a compiled day, so cursor and traceback locations must use
 /// the specific slot's source metadata instead of the day's first instruction.
-fn source_day_for_slot(package: &Package, source_map: &SourceMap, slot: (u14, u8)) -> i64 {
+fn source_day_for_slot<M: Memory>(memory: &M, source_map: &SourceMap, slot: (u14, u8)) -> i64 {
     source_map
         .source_for_slot(slot.0, slot.1)
         .filter(|source| source.line_no != 0 || !source.raw.is_empty())
         .map(|source| i64::from(source.source_day))
-        .unwrap_or_else(|| source_day_for_address(package, source_map, i32::from(slot.0)))
+        .unwrap_or_else(|| source_day_for_address(memory, source_map, i32::from(slot.0)))
 }
 
-fn label_span(package: &Package, label: &nineto5_lang::Label) -> u14 {
-    package
+fn label_span<M: Memory>(memory: &M, label: &nineto5_lang::Label) -> u14 {
+    memory
         .get_type(label.kind)
         .map(|kind| kind.type_span())
         .unwrap_or(1)
@@ -425,10 +425,10 @@ impl Runtime {
         let Some(l) = &self.loaded else {
             return CalendarView::default();
         };
-        let package = l
+        let memory = l
             .machine
             .as_ref()
-            .map(|machine| &machine.memory)
+            .map(|machine| machine as &dyn Memory)
             .unwrap_or(&l.package);
         let mut view = CalendarView::default();
         for (&day, events) in l.calendar_index.code_events.range(from_day..=to_day) {
@@ -457,9 +457,9 @@ impl Runtime {
             let mut value_byte = 0;
             if let Some(addresses) = l.calendar_index.source_to_addresses.get(&day) {
                 for &address in addresses {
-                    let address_byte = usize::try_from(address)
+                    let address_byte = u14::try_from(address)
                         .ok()
-                        .and_then(|offset| package.ram.get(offset).copied())
+                        .and_then(|address| memory.read_ram_byte(address).ok())
                         .unwrap_or(0);
                     byte |= address_byte;
                     value_byte |= address_byte;
@@ -526,16 +526,16 @@ impl Runtime {
         };
         let cursor = crate::slot_for_program_counter(&l.package.source_map, m.instruction_pointer)
             .map(|slot| {
-                let cursor_day = source_day_for_slot(&m.memory, &l.package.source_map, slot);
+                let cursor_day = source_day_for_slot(m, &l.package.source_map, slot);
                 cursor_day * 24
                     + nineto5_core::working_hour_at(u32::from(slot.1)).unwrap_or(WORK_START) as i64
             });
         let data_day =
-            source_day_for_address(&m.memory, &l.package.source_map, i32::from(m.data_pointer));
+            source_day_for_address(m, &l.package.source_map, i32::from(m.data_pointer));
         let stack = crate::stack_trace(m, &l.package.source_map)
             .into_iter()
             .map(|(slot, instruction)| {
-                let source_day = source_day_for_slot(&m.memory, &l.package.source_map, slot);
+                let source_day = source_day_for_slot(m, &l.package.source_map, slot);
                 let location = crate::format_source_slot(source_day, slot.1);
                 let mut line = format!("  at {location}");
                 if let Some(instruction) = instruction {

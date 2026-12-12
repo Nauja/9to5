@@ -1,0 +1,4 @@
+max_steps: 1000
+stdout: "Hello, 9to5!\n"
+stderr: ""
+exit_code: 0

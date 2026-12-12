@@ -20,7 +20,7 @@ pub fn format_value_at(
 }
 
 fn get_kind(index: CalendarTypeIndex, memory: &dyn Memory) -> Option<CalendarTypeDescriptor> {
-    memory.get_type(index).ok()
+    memory.get_type(index).ok().copied()
 }
 
 fn read_bytes(day: u14, span: u14, memory: &dyn Memory) -> Result<Vec<u8>, MachineError> {

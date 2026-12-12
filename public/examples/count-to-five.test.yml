@@ -1,0 +1,4 @@
+max_steps: 10000
+stdout: "1\n2\n3\n4\n5\n"
+stderr: ""
+exit_code: 0

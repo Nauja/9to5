@@ -76,8 +76,9 @@ where
 ///
 /// The calendar image starts at `base_block` and uses the same word layout as
 /// [`crate::calendar::Calendar32k`]. Only the current 512-byte sector is
-/// cached; type descriptors, labels, and the start label are read from
-/// the card on demand. Writes update and write back the affected sector.
+/// cached; type descriptors are loaded at construction, while labels and the
+/// start label are read from the card on demand. Writes update and write back
+/// the affected sector.
 ///
 /// This is suitable for loading and inspecting calendars or for low-write
 /// workloads. Since runtime writes are synchronous SD block writes, it is not
@@ -92,6 +93,8 @@ pub struct SdMemory<
     device: RefCell<DEVICE>,
     cache: RefCell<BlockCache>,
     base_block: u32,
+    /// Type descriptors read from the image when this view is loaded.
+    pub types: [CalendarTypeDescriptor; TYPE_CAPACITY],
     /// Exclusive end of addressable memory.
     memory_end: usize,
     capacities: PhantomData<
@@ -114,7 +117,6 @@ impl<
 where
     DEVICE: SdBlockDevice,
 {
-    const TYPES_START: usize = 0;
     const LABELS_START: usize = 2 * TYPE_CAPACITY;
     const LABEL_KINDS_START: usize = Self::LABELS_START + LABEL_CAPACITY;
     const PROGRAM_START: usize = 2 * TYPE_CAPACITY + 2 * LABEL_CAPACITY;
@@ -122,16 +124,25 @@ where
     const METADATA_START: usize = Self::PROGRAM_END;
     const IMAGE_WORDS: usize = Self::METADATA_START + Calendar32k::METADATA_WORDS;
 
-    /// Create a view over a calendar image stored in consecutive SD blocks.
-    /// No card reads occur until a `Memory` method is called.
-    pub fn new(device: DEVICE, base_block: u32) -> Self {
-        Self {
+    /// Load the type table and create a view over a calendar image stored in
+    /// consecutive SD blocks.
+    pub fn new(device: DEVICE, base_block: u32) -> Result<Self, MemoryError> {
+        let memory = Self {
             device: RefCell::new(device),
             cache: RefCell::new(BlockCache::new()),
             base_block,
             memory_end: Self::IMAGE_WORDS,
+            types: [CalendarTypeDescriptor::Empty; TYPE_CAPACITY],
             capacities: PhantomData,
+        };
+        let mut memory = memory;
+        for index in 0..TYPE_CAPACITY {
+            let tag = memory.read_image_raw_word(2 * index)?;
+            let span = memory.read_image_raw_word(2 * index + 1)?;
+            memory.types[index] = CalendarTypeDescriptor::from_words(tag, span)
+                .ok_or(MemoryError::OutOfRange)?;
         }
+        Ok(memory)
     }
 
     /// Restrict addressable memory for a smaller calendar image.
@@ -145,7 +156,7 @@ where
         spi: SPI,
         delay: DELAYER,
         base_block: u32,
-    ) -> SdMemory<SdCard<SPI, DELAYER>, TYPE_CAPACITY, LABEL_CAPACITY, PROGRAM_CAPACITY, RAM_CAPACITY>
+    ) -> Result<SdMemory<SdCard<SPI, DELAYER>, TYPE_CAPACITY, LABEL_CAPACITY, PROGRAM_CAPACITY, RAM_CAPACITY>, MemoryError>
     where
         SPI: SpiDevice<u8>,
         DELAYER: DelayNs,
@@ -359,16 +370,8 @@ where
     fn get_type(
         &self,
         index: crate::CalendarTypeIndex,
-    ) -> Result<CalendarTypeDescriptor, MemoryError> {
-        let index = usize::from(index);
-        if index >= TYPE_CAPACITY {
-            return Err(MemoryError::OutOfRange);
-        }
-        CalendarTypeDescriptor::from_words(
-            self.read_image_raw_word(Self::TYPES_START + 2 * index)?,
-            self.read_image_raw_word(Self::TYPES_START + 2 * index + 1)?,
-        )
-        .ok_or(MemoryError::OutOfRange)
+    ) -> Result<&CalendarTypeDescriptor, MemoryError> {
+        self.types.get(usize::from(index)).ok_or(MemoryError::OutOfRange)
     }
 
     fn get_label(&self, index: u14) -> Result<Label, MemoryError> {
@@ -378,12 +381,12 @@ where
         }
         let day = self.read_image_word(Self::LABELS_START + index)?;
         let kind = self.read_image_word(Self::LABEL_KINDS_START + index)? as u8;
-        if self.get_type(kind.into()).ok() == Some(CalendarTypeDescriptor::Label)
+        if self.get_type(kind.into()).ok() == Some(&CalendarTypeDescriptor::Label)
             && usize::from(day) >= self.program_limit()
         {
             return Err(MemoryError::OutOfRange);
         }
-        if self.get_type(kind.into()).ok() != Some(CalendarTypeDescriptor::Label)
+        if self.get_type(kind.into()).ok() != Some(&CalendarTypeDescriptor::Label)
             && self.read_ram_byte(day)? != kind
         {
             return Err(MemoryError::OutOfRange);

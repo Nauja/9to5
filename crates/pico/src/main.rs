@@ -770,7 +770,7 @@ fn main() -> ! {
         gpio_service,
         PicoTimeService { timer, clock },
     );
-    let mut machine = Machine::<PicoCalendar>::new_empty(MachineOptions);
+    let mut calendar = PicoCalendar::new();
 
     #[cfg(feature = "embedded-calendar")]
     {
@@ -781,8 +781,8 @@ fn main() -> ! {
             { PicoCalendar::TYPES_CAPACITY },
             { PicoCalendar::LABELS_CAPACITY },
             { PicoCalendar::PROGRAM_WORD_CAPACITY },
-        >::new(EmbeddedCalendar(EMBEDDED_IMAGE), 0);
-        memory.copy_to_calendar(&mut machine.memory).unwrap();
+        >::new(EmbeddedCalendar(EMBEDDED_IMAGE), 0).unwrap();
+        memory.copy_to_calendar(&mut calendar).unwrap();
     }
     #[cfg(not(feature = "embedded-calendar"))]
     {
@@ -815,13 +815,14 @@ fn main() -> ! {
             { PicoCalendar::TYPES_CAPACITY },
             { PicoCalendar::LABELS_CAPACITY },
             { PicoCalendar::PROGRAM_WORD_CAPACITY },
-        >::new(calendar_file, 0);
+        >::new(calendar_file, 0).unwrap();
 
         // SdMemory is only used here as the startup image loader; runtime reads
         // and writes use the calendar owned by the Machine.
-        memory.copy_to_calendar(&mut machine.memory).unwrap();
+        memory.copy_to_calendar(&mut calendar).unwrap();
     }
 
+    let mut machine = Machine::from_bytecode_calendar(calendar, MachineOptions);
     machine.start();
 
     loop {

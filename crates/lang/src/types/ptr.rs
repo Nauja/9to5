@@ -158,7 +158,7 @@ impl CalendarValue for Ptr {
         let target_type = memory
             .get_type(element_type)
             .map_err(MachineError::Memory)?;
-        if target_type == CalendarTypeDescriptor::Empty {
+        if *target_type == CalendarTypeDescriptor::Empty {
             return Err(MachineError::Runtime);
         }
         let value = self.address;

@@ -228,7 +228,7 @@ impl<P: PrintService, R: ReadService, G: GpioService, T: TimeService> SyscallHan
                                 .ok()
                                 .and_then(|index| machine.get_type(index).ok())
                         })
-                    }) == Some(CalendarTypeDescriptor::Char))
+                    }) == Some(&CalendarTypeDescriptor::Char))
             }),
             Ok(Syscall::IsBool) => {
                 type_predicate(machine, Syscall::IsBool, |_, kind| Ok(kind.is_bool()))
@@ -269,11 +269,11 @@ impl<P: PrintService, R: ReadService, G: GpioService, T: TimeService> SyscallHan
                 let value_kind = machine
                     .get_type(value_type_index)
                     .map_err(|_| MachineError::Runtime)?;
-                if value_kind != CalendarTypeDescriptor::Type {
+                if *value_kind != CalendarTypeDescriptor::Type {
                     return Err(MachineError::ExpectedTypeOnStack {
                         syscall_id: Syscall::IsInstance.id(),
                         expected_type: CalendarTypeDescriptor::Type,
-                        actual_type: value_kind,
+                        actual_type: *value_kind,
                     });
                 }
                 let actual_index = machine
@@ -291,7 +291,7 @@ impl<P: PrintService, R: ReadService, G: GpioService, T: TimeService> SyscallHan
                             .and_then(|index| machine.get_type(index).ok())
                     }),
                 ) {
-                    (Some(actual), Some(requested)) => actual.is_same_type(machine, &requested),
+                    (Some(actual), Some(requested)) => actual.is_same_type(machine, requested),
                     _ => false,
                 };
                 machine.push_primitive::<crate::types::Bool>(is_same_type)?;
@@ -406,6 +406,7 @@ fn stack_type_argument<M: Memory>(
         Err(_) => {
             let actual_type = machine
                 .get_type(value_type)
+                .copied()
                 .unwrap_or(CalendarTypeDescriptor::Empty);
             Err(MachineError::ExpectedTypeOnStack {
                 syscall_id: syscall.id(),
@@ -422,7 +423,7 @@ fn type_predicate<M: Memory>(
     predicate: impl FnOnce(&mut Machine<M>, CalendarTypeDescriptor) -> Result<bool, MachineError>,
 ) -> Result<Option<SyscallFlow>, MachineError> {
     let type_index = stack_type_argument(machine, syscall)?;
-    let kind = machine
+    let kind = *machine
         .get_type(type_index)
         .map_err(|_| MachineError::Runtime)?;
     let result = predicate(machine, kind)?;
