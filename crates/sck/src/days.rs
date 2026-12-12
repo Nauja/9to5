@@ -1,4 +1,4 @@
-//! Resolve structural [`DayRef`]s into absolute day indices from 0001-01-01.
+//! Resolve structural [`DayRef`]s into day indices from the 1970-01-01 epoch.
 //!
 //! Day arithmetic for label-only headers lives here. Implicit headers also skip
 //! Saturday/Sunday. A leading label-only header starts at the schedule origin
@@ -12,7 +12,7 @@ use nineto5_core::weekday_of;
 /// Multi-byte / array spans may still cover weekend days; only the day an
 /// implicit header resolves to is snapped forward to Monday.
 fn skip_weekend(day: i32) -> i32 {
-    match weekday_of(day) {
+    match weekday_of(day as u32) {
         5 => day + 2, // Sat → Mon
         6 => day + 1, // Sun → Mon
         _ => day,
@@ -39,20 +39,24 @@ pub fn day_index(entry: &SourceScheduleEntry) -> Option<i32> {
 /// declarations without a calendar date.
 ///
 /// A label-only first header resolves to the schedule origin, day zero.
-pub fn resolve_body_days(body: &mut SourceScheduleBody) {
-    resolve_body_days_with_records(body, &[]);
+pub fn resolve_body_days(body: &mut SourceScheduleBody) -> anyhow::Result<()> {
+    resolve_body_days_with_records(body, &[])
 }
 
 pub fn resolve_body_days_with_records(
     body: &mut SourceScheduleBody,
     records: &[super::LinkedRecordType],
-) {
-    let source_days = source_days_with_records(body, records);
+) -> anyhow::Result<()> {
+    let source_days = source_days_with_records(body, records)?;
     for (entry, source_day) in body.entries.iter_mut().zip(source_days) {
         if !entry.is_data() {
-            entry.day = DayRef::Absolute(source_day as i32);
+            entry.day = DayRef::Absolute(
+                i32::try_from(source_day)
+                    .map_err(|_| anyhow::anyhow!("source date is out of range"))?,
+            );
         }
     }
+    Ok(())
 }
 
 /// Compute authored calendar dates for every header, including data/const
@@ -60,7 +64,7 @@ pub fn resolve_body_days_with_records(
 pub fn source_days_with_records(
     body: &SourceScheduleBody,
     records: &[super::LinkedRecordType],
-) -> Vec<u32> {
+) -> anyhow::Result<Vec<u32>> {
     let mut labels: Vec<(i32, String, u32)> = Vec::new();
     let mut last_header_day: Option<i32> = None;
     let mut last_content_day: Option<i32> = None;
@@ -98,7 +102,15 @@ pub fn source_days_with_records(
             },
         };
 
-        result.push(resolved.max(0) as u32);
+        result.push(
+            u32::try_from(resolved)
+                .map_err(|_| anyhow::anyhow!("source date precedes the 1970-01-01 epoch"))?,
+        );
+        // Data has an authored date for display, but its storage span belongs
+        // to RAM and must not move the next executable calendar header.
+        if entry.is_data() {
+            continue;
+        }
         let final_event_day = nineto5_ast::assign_slot_positions(&entry.slots)
             .ok()
             .and_then(|positions| positions.into_iter().map(|(offset, _)| offset).max())
@@ -131,22 +143,22 @@ pub fn source_days_with_records(
         last_header_had_label =
             entry.label.is_some() || labels.iter().any(|(d, _, _)| *d == resolved);
     }
-    result
+    Ok(result)
 }
 
-pub fn source_days(body: &SourceScheduleBody) -> Vec<u32> {
+pub fn source_days(body: &SourceScheduleBody) -> anyhow::Result<Vec<u32>> {
     source_days_with_records(body, &[])
 }
 
 /// Resolve day refs on `schedule.body`. Call before layout / link.
-pub fn resolve_schedule_days(schedule: &mut SourceSchedule) {
+pub fn resolve_schedule_days(schedule: &mut SourceSchedule) -> anyhow::Result<()> {
     resolve_body_days(&mut schedule.body)
 }
 
 pub fn resolve_schedule_days_with_records(
     schedule: &mut SourceSchedule,
     records: &[super::LinkedRecordType],
-) {
+) -> anyhow::Result<()> {
     resolve_body_days_with_records(&mut schedule.body, records)
 }
 
@@ -159,19 +171,19 @@ mod tests {
         let mut body = "Mon 13 Apr 1970:\n  09:00 halt\nNext:\n  11:00 halt\n"
             .parse::<SourceScheduleBody>()
             .unwrap();
-        resolve_body_days(&mut body);
+        resolve_body_days(&mut body).unwrap();
         let days: Vec<_> = body.entries.iter().map(|e| day_index(e).unwrap()).collect();
         assert_eq!(days[0] + 1, days[1]);
     }
 
     #[test]
     fn valued_labels_do_not_advance_executable_dates() {
-        for value in ["0", "0u14", "[0u7; 100]"] {
-            let source = format!("Mon 13 Apr 1970:\nRegister = {value}\nNext:\n  halt\n");
+        for declaration in ["u7 Register = 0", "u14 Register = 0", "u7[100] Register"] {
+            let source = format!("Mon 13 Apr 1970:\n{declaration}\nNext:\n  halt\n");
             let mut body = source.parse::<SourceScheduleBody>().unwrap();
             let start = body.first_day().unwrap();
 
-            resolve_body_days(&mut body);
+            resolve_body_days(&mut body).unwrap();
 
             assert!(body.entries[1].is_data());
             assert_eq!(day_index(&body.entries[2]), Some(start + 1));
@@ -184,11 +196,11 @@ mod tests {
         let mut body = "Fri 17 Apr 1970:\n  09:00 halt\nNext:\n  09:00 halt\n"
             .parse::<SourceScheduleBody>()
             .unwrap();
-        resolve_body_days(&mut body);
+        resolve_body_days(&mut body).unwrap();
         let fri = day_index(&body.entries[0]).unwrap();
         let next = day_index(&body.entries[1]).unwrap();
-        assert_eq!(weekday_of(fri), 4);
+        assert_eq!(weekday_of(fri as u32), 4);
         assert_eq!(next, fri + 3);
-        assert_eq!(weekday_of(next), 0);
+        assert_eq!(weekday_of(next as u32), 0);
     }
 }

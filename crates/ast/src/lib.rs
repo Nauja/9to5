@@ -13,7 +13,7 @@ mod types;
 #[cfg(feature = "wasm")]
 mod wasm;
 
-pub use nineto5_core::U14;
+pub use nineto5_core::u14;
 #[cfg(feature = "parser")]
 pub use parser::{
     parse_instruction, parse_schedule, parse_schedule_body, parse_schedule_header, parse_value,

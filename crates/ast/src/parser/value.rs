@@ -4,7 +4,7 @@ use nineto5_core::std::format;
 use nineto5_core::std::string::String;
 use nineto5_core::std::vec::Vec;
 use nineto5_core::working_hour_index;
-use nineto5_core::{F14, I14};
+use nineto5_core::{f14, i14};
 
 use chumsky::input::{Input, ValueInput};
 use chumsky::prelude::*;
@@ -198,8 +198,8 @@ where
 }
 
 /// Instruction `value`: char/bool/comma-time-list/numeric literal. Numeric
-/// immediates use the full 14-bit operand width: signs select I14, an unsigned
-/// token selects U14, and decimal fractions select F14.
+/// immediates use the full 14-bit operand width: signs select i14, an unsigned
+/// token selects u14, and decimal fractions select F14.
 pub(crate) fn byte_lit_parser<'src, I>() -> impl Parser<'src, I, ValueExpr, PErr<'src, I>> + Clone
 where
     I: ValueInput<'src, Token = u8, Span = SimpleSpan>,
@@ -228,7 +228,7 @@ where
                     Rich::custom(span, "signed immediate must fit in i14 (-8192..8191)")
                 })?;
             Ok(ValueExpr::SignedInt(
-                I14::try_from(value as i16).expect("range was checked above"),
+                i14::try_from(value as i16).expect("range was checked above"),
             ))
         });
     let unsigned = body.try_map(|(_radix, text), span| {
@@ -262,7 +262,7 @@ where
                 .ok()
                 .filter(|v| v.is_finite())
                 .ok_or_else(|| Rich::custom(span, "invalid floating-point literal"))?;
-            Ok(ValueExpr::Float(F14::from_f32(value)))
+            Ok(ValueExpr::Float(f14::from(value)))
         });
 
     let syscall = syscall_parser().map(ValueExpr::Syscall);

@@ -8,7 +8,7 @@ pub mod syscalls;
 pub mod tui;
 pub use nineto5_sck::value_format;
 
-use nineto5_core::{working_hour_at, U14, U14_MAX};
+use nineto5_core::{u14, working_hour_at, U14_MAX};
 use nineto5_lang::{Machine, Memory, Package, SourceMap, WORK_START};
 
 /// Read a day's event byte for CLI rendering.
@@ -17,13 +17,13 @@ pub fn byte_of_day(memory: &impl Memory, day: i32) -> u8 {
         return 0;
     }
     memory
-        .read_rom_word(day as U14)
+        .read_rom_word(day as u14)
         .map(|word| (word & 0x7f) as u8)
         .unwrap_or(0)
 }
 
 /// Find the source slot corresponding to an instruction pointer for CLI diagnostics.
-pub(crate) fn slot_for_program_counter(source_map: &SourceMap, pc: U14) -> Option<(U14, u8)> {
+pub(crate) fn slot_for_program_counter(source_map: &SourceMap, pc: u14) -> Option<(u14, u8)> {
     let day = source_map.compiled_day_for_instruction(pc)?;
     source_map
         .days
@@ -35,39 +35,35 @@ pub(crate) fn slot_for_program_counter(source_map: &SourceMap, pc: U14) -> Optio
 }
 
 /// Format a stack-trace location as `YYYY-MM-DD HH:00`.
-pub fn format_slot(day: U14, hour_index: u8) -> String {
+pub fn format_slot(day: u14, hour_index: u8) -> String {
     format!(
         "{} {:02}:00",
-        nineto5_lang::day_to_iso(i32::from(day)),
+        nineto5_lang::day_to_iso(u32::from(day)),
         working_hour_at(u32::from(hour_index)).unwrap_or(WORK_START)
     )
 }
 
-/// Format an authored source day without narrowing it to the compiled U14
+/// Format an authored source day without narrowing it to the compiled u14
 /// address space. Source calendars can use dates far beyond that range.
 pub fn format_source_slot(day: i64, hour_index: u8) -> String {
     format!(
         "{} {:02}:00",
-        nineto5_lang::day_to_iso(day.clamp(0, i64::from(i32::MAX)) as i32),
+        nineto5_lang::day_to_iso(day.clamp(0, i64::from(u32::MAX)) as u32),
         working_hour_at(u32::from(hour_index)).unwrap_or(WORK_START)
     )
 }
 
 /// Resolve the authored calendar day for a compiled instruction slot.
-pub fn source_day_for_slot(source_map: &SourceMap, slot: (U14, u8)) -> i64 {
+pub fn source_day_for_slot(source_map: &SourceMap, slot: (u14, u8)) -> i64 {
     source_map
         .source_for_slot(slot.0, slot.1)
         .map(|source| i64::from(source.source_day))
-        .or_else(|| {
-            source_map
-                .source_day_for_calendar_day(i32::from(slot.0))
-                .map(i64::from)
-        })
+        .or_else(|| source_map.source_day_for_day(slot.0).map(i64::from))
         .unwrap_or(i64::from(slot.0))
 }
 
 /// Format instruction pointers with source locations retained in a package.
-pub fn format_trace(instruction_pointers: &[U14], source_map: &SourceMap) -> String {
+pub fn format_trace(instruction_pointers: &[u14], source_map: &SourceMap) -> String {
     let mut output = String::from("Traceback (most recent call last):\n");
     for &pc in instruction_pointers {
         if let Some((day, hour)) = slot_for_program_counter(source_map, pc) {
@@ -93,7 +89,7 @@ pub fn format_trace(instruction_pointers: &[U14], source_map: &SourceMap) -> Str
 pub fn stack_trace(
     machine: &Machine<Package>,
     source_map: &SourceMap,
-) -> Vec<((U14, u8), Option<String>)> {
+) -> Vec<((u14, u8), Option<String>)> {
     let mut trace = machine
         .return_stack_frames()
         .iter()

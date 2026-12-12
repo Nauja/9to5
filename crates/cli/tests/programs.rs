@@ -37,7 +37,7 @@ fn runs_language_fixture(#[files("../../tests/**/*.9t5")] path: PathBuf) {
         let expected = match path.file_stem().and_then(|name| name.to_str()) {
             Some("on-code-label") => "on cannot target a label with instructions",
             Some("record-index-out-of-range") => "array index is out of range",
-            Some("stack-underflow") => "stack underflow",
+            Some("stack-underflow") => "needs another Any input, but the stack is empty",
             _ => panic!("missing expected diagnostic for {}", path.display()),
         };
         assert_eq!(output.status.code(), Some(1), "{diagnostic}");

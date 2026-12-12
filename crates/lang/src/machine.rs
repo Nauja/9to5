@@ -4,24 +4,24 @@ use crate::bytecode::{
 };
 use crate::bytecode::{Bytecode, ExtendedArgKind};
 use crate::memory::MemoryError;
-use crate::ImmediateValue;
-use crate::{CalendarValueType, Memory};
+use crate::return_stack::ReturnStack;
+use crate::stack::Stack;
+use crate::types::{
+    CalendarPrimitiveType, CalendarPrimitiveValue, CalendarType, CalendarValue,
+    DecodeCalendarValue, Numeric, NumericType, Primitive, PrimitiveType, Ptr, PtrType, TypeType,
+};
+use crate::{CalendarTypeDescriptor, CalendarTypeIndex, Memory};
 #[cfg(test)]
 use alloc::string::String;
-use alloc::{vec, vec::Vec};
-use nineto5_core::mask_for_width;
-use nineto5_core::{
-    cells_for_width, pack_u32_7, unpack_u32_7, CalendarDay, DataPointer, F14, I14, U14, U14_MAX, U7,
-};
+use nineto5_core::{decode_i14, f14, u14, u7, CalendarDay, DataPointer, U14_MAX};
 
 /// A resolved label or record path, always pointing at a whole day.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Resolved {
-    day: U14,
-    label_kind: Option<U14>,
+    day: u14,
+    label_kind: CalendarTypeDescriptor,
     reference: bool,
-    resolved_value: Option<u32>,
-    payload_starts_high: bool,
+    resolved_value: Option<Numeric>,
 }
 
 /// Compact instruction decoded by the runtime. Compiler path collections live
@@ -29,20 +29,20 @@ struct Resolved {
 #[derive(Debug, Clone, Copy)]
 struct RuntimeInstruction {
     bytecode: Bytecode,
-    operand: Option<U14>,
+    operand: Option<u14>,
 }
 
 impl RuntimeInstruction {
     fn label_base(self) -> Option<LabelBase> {
         if let Some(index) = self.bytecode.small_label_index() {
-            return Some(LabelBase::new(U14::from(index)));
+            return Some(LabelBase::new(u14::from(index)));
         }
         (self.bytecode.immediate_kind() == Some(ImmediateArgKind::Label)
             || self.bytecode.extended_kind() == Some(ExtendedArgKind::RecordField))
         .then(|| self.operand.map(LabelBase::from_fields))?
     }
 
-    fn immediate_value(self) -> Option<ImmediateValue> {
+    fn immediate_value(self) -> Option<Numeric> {
         use Bytecode::*;
         let small = match self.bytecode {
             BookChar(v) | BookNotChar(v) | BookFlipChar(v) | FreeChar(v) | MergeChar(v)
@@ -53,28 +53,32 @@ impl RuntimeInstruction {
             _ => None,
         };
         if let Some(value) = small {
-            return Some(ImmediateValue::Char(value));
+            return Some(Numeric::Char(crate::types::Char { value }));
         }
         let raw = self.operand?;
         match self.bytecode.immediate_kind()? {
-            ImmediateArgKind::U14 => Some(ImmediateValue::U14(raw)),
-            ImmediateArgKind::Type => Some(ImmediateValue::Type(raw)),
-            ImmediateArgKind::I14 => Some(ImmediateValue::I14(I14::from_bits(raw))),
-            ImmediateArgKind::F14 => Some(ImmediateValue::F14(F14::from_bits(raw))),
+            ImmediateArgKind::U14 => Some(Numeric::U14(crate::types::U14 { value: raw })),
+            ImmediateArgKind::Type => None,
+            ImmediateArgKind::I14 => Some(Numeric::I14(crate::types::I14 {
+                value: decode_i14(raw),
+            })),
+            ImmediateArgKind::F14 => Some(Numeric::F14(crate::types::F14 {
+                value: f14::from_bits(raw),
+            })),
             ImmediateArgKind::Label => None,
         }
     }
 }
 
-fn truncate_u32(value: u32, width: u8) -> u32 {
-    value & mask_for_width(width)
+fn mask_for_width(width: u8) -> u14 {
+    ((1u16 << width) - 1) as u14
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MachineStatus {
     Running,
     /// The machine reached a syscall and is waiting for its host to dispatch it.
-    DispatchRequired(U14),
+    DispatchRequired(u14),
     /// The machine returned from its root and is waiting for host task handling.
     TaskRootReturnRequired,
     Paused,
@@ -100,30 +104,31 @@ pub enum MachineError {
     StackOverflow,
     StackUnderflow,
     UnshelveAsTypeTooLargeForStack {
-        type_index: U14,
+        type_index: u14,
     },
     Syscall {
-        id: U14,
+        id: u14,
     },
     UnknownSyscall {
-        id: U14,
+        id: u14,
     },
     ExpectedTypeOnStack {
-        syscall_id: U14,
-        expected_type_index: U14,
-        actual_type_index: U14,
+        syscall_id: u14,
+        expected_type: CalendarTypeDescriptor,
+        actual_type: CalendarTypeDescriptor,
     },
     Memory(MemoryError),
     InvalidValueSize,
-    InvalidTypeIndex(U14),
+    InvalidTypeIndex(CalendarTypeIndex),
     UnknownLabelIndex {
-        index: U14,
+        index: u14,
     },
     UnknownArrayIndexLabel,
     RecordPathAddressOverflow,
     RecordPathArrayOffsetOverflow,
     RecordPathAddressOutsideMemory,
     InvalidControlTransferTarget,
+    InvalidDataPointerTarget,
     Runtime,
 }
 
@@ -150,17 +155,28 @@ pub enum CombineOp {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ExecutionContextState {
-    pub pc: U14,
+    pub pc: u14,
 }
 
-#[derive(Debug, Clone, Copy, Default)]
+#[derive(Debug, Clone, Copy)]
 pub struct ReturnFrame {
-    pub instruction_pointer: U14,
-    pub call_site: U14,
-    pub compare_value: Option<(i32, CalendarValueType)>,
+    pub instruction_pointer: u14,
+    pub call_site: u14,
+    pub compare_value: Numeric,
     pub data_pointer: DataPointer,
-    pub data_pointer_kind: Option<U14>,
-    pub data_pointer_payload_starts_high: bool,
+    pub data_pointer_type: CalendarTypeDescriptor,
+}
+
+impl Default for ReturnFrame {
+    fn default() -> Self {
+        Self {
+            instruction_pointer: 0,
+            call_site: 0,
+            compare_value: Numeric::U7(crate::types::U7 { value: 0 }),
+            data_pointer: 0,
+            data_pointer_type: CalendarTypeDescriptor::U7,
+        }
+    }
 }
 
 /// Maximum number of nested calls supported by the machine.
@@ -177,14 +193,13 @@ pub struct Machine<M: Memory> {
     /// even when decoding has nearly exhausted the allocator.
     /// Zero-based RAM byte address selected for data operations.
     pub data_pointer: DataPointer,
-    pub data_pointer_kind: Option<U14>,
-    data_pointer_payload_starts_high: bool,
-    pub compare_value: Option<(i32, CalendarValueType)>,
+    pub data_pointer_type: CalendarTypeDescriptor,
+    pub compare_value: Numeric,
     pending_task_root_return: bool,
-    pub instruction_pointer: U14,
-    next_instruction_pointer: U14,
-    /// Address of the first serialized value on the downward-growing stack.
-    /// `U14_MAX` is the empty-stack boundary.
+    pub instruction_pointer: u14,
+    next_instruction_pointer: u14,
+    /// Payload address of the top value on the downward-growing stack.
+    /// `stack_pointer_start()` is the empty-stack boundary.
     pub stack_pointer: CalendarDay,
     pub return_stack: [ReturnFrame; RETURN_STACK_CAPACITY],
     pub return_stack_len: usize,
@@ -195,7 +210,7 @@ pub struct MachineOptions;
 
 impl<M: Memory> Machine<M> {
     pub fn from_bytecode_calendar(memory: M, _options: MachineOptions) -> Self {
-        let pc = U14::from(memory.start_address());
+        let pc = u14::from(memory.start_address());
         let stack_pointer = memory.stack_pointer_start();
         Self {
             memory,
@@ -203,9 +218,8 @@ impl<M: Memory> Machine<M> {
             steps: 0,
             blocked: false,
             data_pointer: 0,
-            data_pointer_kind: None,
-            data_pointer_payload_starts_high: false,
-            compare_value: None,
+            data_pointer_type: CalendarTypeDescriptor::U7,
+            compare_value: Numeric::U7(crate::types::U7 { value: 0 }),
             pending_task_root_return: false,
             instruction_pointer: pc,
             next_instruction_pointer: pc,
@@ -227,9 +241,8 @@ impl<M: Memory> Machine<M> {
             steps: 0,
             blocked: false,
             data_pointer: 0,
-            data_pointer_kind: None,
-            data_pointer_payload_starts_high: false,
-            compare_value: None,
+            data_pointer_type: CalendarTypeDescriptor::U7,
+            compare_value: Numeric::U7(crate::types::U7 { value: 0 }),
             pending_task_root_return: false,
             instruction_pointer: 0,
             next_instruction_pointer: 0,
@@ -243,31 +256,21 @@ impl<M: Memory> Machine<M> {
         &self.return_stack[..self.return_stack_len]
     }
 
-    fn push_return_frame(&mut self, frame: ReturnFrame) -> Result<(), MachineError> {
-        if self.return_stack_len == RETURN_STACK_CAPACITY {
-            return Err(MachineError::StackOverflow);
-        }
-        self.return_stack[self.return_stack_len] = frame;
-        self.return_stack_len += 1;
-        Ok(())
-    }
-
     /// Restart execution from the entry address in the current memory image.
     /// Call this after loading an image into `memory` created with
     /// [`Self::new_empty`].
     pub fn start(&mut self) {
-        let pc = U14::from(self.memory.start_address());
+        let pc = u14::from(self.start_address());
         self.instruction_pointer = pc;
         self.next_instruction_pointer = pc;
         self.status = MachineStatus::Running;
         self.steps = 0;
         self.blocked = false;
         self.data_pointer = 0;
-        self.data_pointer_kind = None;
-        self.data_pointer_payload_starts_high = false;
-        self.compare_value = None;
+        self.data_pointer_type = CalendarTypeDescriptor::U7;
+        self.compare_value = Numeric::U7(crate::types::U7 { value: 0 });
         self.pending_task_root_return = false;
-        self.stack_pointer = self.memory.stack_pointer_start();
+        self.stack_pointer = self.stack_pointer_start();
         self.return_stack_len = 0;
     }
 }
@@ -295,22 +298,18 @@ impl<M: Memory> Machine<M> {
 
     /// Enter a label as a nested call, saving the current execution state for `return`.
     /// Hosts use this to run lifecycle callbacks without emitting a call instruction.
-    pub fn consult_label(&mut self, index: U14) -> Result<(), MachineError> {
-        let target = self
-            .memory
-            .get_label(index)
-            .map_err(|_| MachineError::Runtime)?;
-        if self.memory.get_type(U14::from(target.kind)).ok() != Some(CalendarValueType::Label) {
+    pub fn consult_label(&mut self, index: u14) -> Result<(), MachineError> {
+        let target = self.get_label(index).map_err(|_| MachineError::Runtime)?;
+        if self.get_type(target.kind).ok() != Some(CalendarTypeDescriptor::Label) {
             return Err(MachineError::Runtime);
         }
-        let target_pc = U14::from(target.day);
-        self.push_return_frame(ReturnFrame {
+        let target_pc = u14::from(target.day);
+        self.push_frame(ReturnFrame {
             instruction_pointer: self.next_instruction_pointer,
             call_site: self.instruction_pointer,
             compare_value: self.compare_value,
             data_pointer: self.data_pointer,
-            data_pointer_kind: self.data_pointer_kind,
-            data_pointer_payload_starts_high: self.data_pointer_payload_starts_high,
+            data_pointer_type: self.data_pointer_type,
         })?;
         self.commit_pc(target_pc);
         self.status = MachineStatus::Running;
@@ -319,22 +318,22 @@ impl<M: Memory> Machine<M> {
     }
 
     /// Syscall at the current instruction when it has a statically encoded ID.
-    pub fn next_static_syscall(&self) -> Option<U14> {
+    pub fn next_static_syscall(&self) -> Option<u14> {
         let mut cursor = usize::from(self.instruction_pointer);
-        let opcode_id = read_program_word(&self.memory, &mut cursor)?;
+        let opcode_id = read_program_word(self, &mut cursor)?;
         let opcode_argument = if Bytecode::opcode_has_argument(opcode_id) {
-            Some(read_program_word(&self.memory, &mut cursor)?)
+            Some(read_program_word(self, &mut cursor)?)
         } else {
             None
         };
         let bytecode = Bytecode::from_opcode_words(opcode_id, opcode_argument)?;
         let operand = if bytecode.has_operand() {
-            Some(read_program_word(&self.memory, &mut cursor)?)
+            Some(read_program_word(self, &mut cursor)?)
         } else {
             None
         };
         match bytecode {
-            Bytecode::DispatchSyscall(id) => Some(U14::from(id)),
+            Bytecode::DispatchSyscall(id) => Some(u14::from(id)),
             Bytecode::DispatchImmediate(ImmediateArgKind::U14) => operand,
             _ => None,
         }
@@ -344,7 +343,7 @@ impl<M: Memory> Machine<M> {
     /// The host owns and invokes the handler, then passes its result here.
     pub fn complete_pending_syscall(
         &mut self,
-        id: U14,
+        id: u14,
         result: Result<Option<SyscallFlow>, MachineError>,
     ) -> Result<(), MachineError> {
         if self.status != MachineStatus::DispatchRequired(id)
@@ -398,11 +397,10 @@ impl<M: Memory> Machine<M> {
             }
             Ok(())
         } else {
-            if let Some(frame) = self.pop_return_frame() {
+            if let Some(frame) = self.pop_frame() {
                 self.compare_value = frame.compare_value;
                 self.data_pointer = frame.data_pointer;
-                self.data_pointer_kind = frame.data_pointer_kind;
-                self.data_pointer_payload_starts_high = frame.data_pointer_payload_starts_high;
+                self.data_pointer_type = frame.data_pointer_type;
                 self.commit_pc(frame.instruction_pointer);
                 self.status = MachineStatus::Running;
                 Ok(())
@@ -422,543 +420,152 @@ impl<M: Memory> Machine<M> {
         self.blocked = false;
     }
     pub fn int_width(&self) -> u8 {
-        self.data_kind().width_bits().unwrap_or(7)
+        self.data_type().width_bits().unwrap_or(7)
     }
     fn commit(&mut self) {
         self.instruction_pointer = self.next_instruction_pointer;
     }
-    fn commit_pc(&mut self, pc: U14) {
+    fn commit_pc(&mut self, pc: u14) {
         self.instruction_pointer = pc;
         self.next_instruction_pointer = pc;
     }
     fn set_next_instruction_pointer(&mut self, cursor: usize) -> Result<(), MachineError> {
         self.next_instruction_pointer =
-            U14::try_from(cursor).map_err(|_| MachineError::InstructionAddressOverflow)?;
+            u14::try_from(cursor).map_err(|_| MachineError::InstructionAddressOverflow)?;
         Ok(())
     }
     fn halt(&mut self) {
         self.status = MachineStatus::Halted;
     }
-    fn fail_at(&mut self, _instruction_pointer: U14, error: MachineError) {
+    fn fail_at(&mut self, _instruction_pointer: u14, error: MachineError) {
         self.status = MachineStatus::Error(error);
     }
     fn is_running(&self) -> bool {
         self.status == MachineStatus::Running
     }
-    fn data_type_index(&self) -> U14 {
-        self.data_pointer_kind.unwrap_or_else(|| {
-            CalendarValueType::index_of_type_with(CalendarValueType::U7, &mut |index| {
-                self.memory.get_type(index).ok()
-            })
-            .unwrap_or(nineto5_core::U7_MAX.into())
-        })
+    pub(crate) fn data_type_index(&self) -> CalendarTypeIndex {
+        let kind = self.data_type();
+        self.get_type_index(&kind).unwrap_or(nineto5_core::U7_MAX)
     }
-    fn data_kind(&self) -> CalendarValueType {
-        self.memory
-            .get_type(self.data_type_index())
-            .unwrap_or(CalendarValueType::U7)
+    fn data_type(&self) -> CalendarTypeDescriptor {
+        self.data_pointer_type
     }
     fn aim_data_pointer(&mut self, target: &Resolved) -> Result<(), MachineError> {
-        if target
-            .label_kind
-            .and_then(|kind| self.memory.get_type(kind).ok())
-            == Some(CalendarValueType::Label)
-        {
-            return Err(MachineError::Runtime);
+        if target.label_kind == CalendarTypeDescriptor::Label {
+            return Err(MachineError::InvalidDataPointerTarget);
         }
         self.data_pointer = target.day;
-        self.data_pointer_kind = target.label_kind;
-        self.data_pointer_payload_starts_high = target.payload_starts_high;
+        self.data_pointer_type = target.label_kind;
         Ok(())
     }
     fn resolve_target(&self, base: LabelBase) -> Result<Resolved, MachineError> {
         let index = base.index();
         let label = self
-            .memory
             .get_label(index)
             .map_err(|_| MachineError::UnknownLabelIndex { index })?;
-        let is_code_label =
-            self.memory.get_type(label.kind.into()).ok() == Some(CalendarValueType::Label);
-        let address = if is_code_label {
+        let label_kind = self
+            .get_type(label.kind)
+            .map_err(|_| MachineError::Runtime)?;
+        let address = if label_kind == CalendarTypeDescriptor::Label {
             label.day
         } else {
             label.day.checked_add(1).ok_or(MachineError::Runtime)?
         };
         Ok(Resolved {
             day: address,
-            label_kind: Some(U14::from(label.kind)),
+            label_kind,
             reference: false,
             resolved_value: None,
-            payload_starts_high: false,
         })
     }
 
-    fn read_kind_u32(&self, day: i32, kind: CalendarValueType) -> Result<u32, MachineError> {
-        self.read_kind_u32_at(
-            day,
-            kind,
-            self.data_pointer_payload_starts_high && day == i32::from(self.data_pointer),
-        )
-    }
-
-    fn read_kind_u32_at(
-        &self,
-        day: i32,
-        kind: CalendarValueType,
-        first_payload_high: bool,
-    ) -> Result<u32, MachineError> {
-        let width = kind.width_bits().ok_or_else(|| MachineError::Runtime)?;
-        let count = width_byte_count(width);
-        let mut cells = [0u8; 4];
-        let start = U14::try_from(day).map_err(|_| MachineError::Runtime)?;
-        let _ = first_payload_high;
-        self.memory
-            .read_ram_bytes(start, &mut cells[..count])
-            .map_err(|_| MachineError::Runtime)?;
-        Ok(unpack_u32_7(&cells[..count]) & mask_for_width(width))
-    }
-
-    pub(crate) fn type_span(&self, type_index: U14) -> Result<usize, MachineError> {
-        self.memory
-            .get_type_span(type_index)
-            .map(|span| usize::from(span.max(1)))
+    pub(crate) fn type_span(&self, type_index: CalendarTypeIndex) -> Result<usize, MachineError> {
+        self.get_type(type_index)
+            .map(|kind| usize::from(kind.value_span().max(1)))
             .map_err(|_| MachineError::Runtime)
     }
 
-    fn calendar_type(&self, index: U14) -> Option<CalendarValueType> {
-        CalendarValueType::from_table(index, &mut |index| self.memory.get_type(index).ok())
-    }
-
-    fn memory_type_span(&self, type_index: U14) -> Result<usize, MemoryOperationError> {
-        self.memory
-            .get_type_span(type_index)
-            .map(|span| usize::from(span.max(1)))
-            .map_err(|_| MemoryOperationError::InvalidValueSize)
-    }
-
-    fn read_typed_payload(
-        &self,
-        start: CalendarDay,
-        payload: &mut [U7],
-        first_payload_high: bool,
-    ) -> Result<(), MemoryOperationError> {
-        let _ = first_payload_high;
-        self.memory
-            .read_ram_bytes(start, payload)
-            .map_err(Into::into)
-    }
-
-    fn write_typed_payload(
-        &mut self,
-        start: CalendarDay,
-        payload: &[U7],
-        first_payload_high: bool,
-    ) -> Result<(), MemoryOperationError> {
-        let _ = first_payload_high;
-        self.memory
-            .write_ram_bytes(start, payload)
-            .map_err(Into::into)
-    }
-
-    fn clear_days(&mut self, start: CalendarDay, count: usize) -> Result<(), MemoryOperationError> {
-        if !valid_day_range(start, count) {
-            return Err(MemoryError::OutOfRange.into());
-        }
-        self.memory.clear_ram_range(start, count)?;
-        Ok(())
-    }
-
-    fn clear_data_value(
-        &mut self,
-        start: CalendarDay,
-        count: usize,
-        payload_starts_high: bool,
-    ) -> Result<(), MemoryOperationError> {
-        let _ = payload_starts_high;
-        self.clear_days(start, count)
-    }
-
-    fn set_bits(&mut self, day: CalendarDay, mask: U7) -> Result<(), MemoryOperationError> {
-        let value = self.memory.read_ram_byte(day)? | (mask & 0x7f);
-        self.memory.write_ram_byte(day, value)?;
-        Ok(())
-    }
-
-    fn clear_bits(&mut self, start: CalendarDay, masks: &[U7]) -> Result<(), MemoryOperationError> {
-        if !valid_day_range(start, masks.len()) {
-            return Err(MemoryError::OutOfRange.into());
-        }
-        self.memory.clear_ram_bits(start, masks)?;
-        Ok(())
-    }
-
-    fn serialize_value(
-        &mut self,
-        source: CalendarDay,
-        destination: CalendarDay,
-        type_index: U14,
-        source_payload_high: bool,
-    ) -> Result<(), MemoryOperationError> {
-        self.calendar_type(type_index)
-            .ok_or(MemoryOperationError::InvalidTypeIndex(type_index))?;
-        let payload_len = self.memory_type_span(type_index)?;
-        if !valid_day_range(source, payload_len) || !valid_day_range(destination, payload_len + 1) {
-            return Err(MemoryError::OutOfRange.into());
-        }
-        if payload_len == 0 {
-            return Err(MemoryOperationError::InvalidValueSize);
-        }
-        let _ = source_payload_high;
-        let payload_destination = destination.checked_add(1).ok_or(MemoryError::OutOfRange)?;
-        self.memory
-            .copy_ram_range(source, payload_destination, payload_len)?;
-        self.memory
-            .write_ram_byte(destination, (type_index & 0x7f) as U7)?;
-        Ok(())
-    }
-
-    fn read_serialized_value(
-        &self,
-        source: CalendarDay,
-    ) -> Result<(U14, Vec<U7>, usize), MemoryOperationError> {
-        let (type_index, payload_len) = self.serialized_value_layout(source)?;
-        let mut payload = vec![0; payload_len];
-        let payload_start = source.checked_add(1).ok_or(MemoryError::OutOfRange)?;
-        self.read_typed_payload(payload_start, &mut payload, false)?;
-        Ok((type_index, payload, payload_len + 1))
-    }
-
-    fn serialized_value_layout(
-        &self,
-        source: CalendarDay,
-    ) -> Result<(U14, usize), MemoryOperationError> {
-        let type_index = U14::from(self.memory.read_ram_byte(source)?);
-        self.calendar_type(type_index)
-            .ok_or(MemoryOperationError::InvalidTypeIndex(type_index))?;
-        let payload_len = self.memory_type_span(type_index)?;
-        let encoded_len = payload_len
-            .checked_add(1)
-            .ok_or(MemoryOperationError::InvalidValueSize)?;
-        if !valid_day_range(source, encoded_len) {
-            return Err(MemoryError::OutOfRange.into());
-        }
-        Ok((type_index, payload_len))
-    }
-
-    /// Return the RAM header address and type index of each operand, top first.
-    pub fn operand_stack_entries(&self) -> Result<Vec<(CalendarDay, U14)>, MachineError> {
-        let end = self.memory.stack_pointer_start();
-        let mut address = self.stack_pointer;
-        if address > end {
-            return Err(MachineError::StackOverflow);
-        }
-        let mut entries = Vec::new();
-        while address < end {
-            let (kind, payload_len) = self
-                .serialized_value_layout(address)
-                .map_err(memory_operation_error)?;
-            let next = usize::from(address) + payload_len + 1;
-            if next > usize::from(end) {
-                return Err(MachineError::StackOverflow);
-            }
-            entries.push((address, kind));
-            address = next as CalendarDay;
-        }
-        Ok(entries)
-    }
-
-    fn deserialize_value(
-        &mut self,
-        destination: CalendarDay,
-        destination_type: U14,
-        source: CalendarDay,
-        source_type_override: Option<U14>,
-        destination_payload_high: bool,
-    ) -> Result<usize, MemoryOperationError> {
-        let source_type = match source_type_override {
-            Some(source_type) => source_type,
-            None => self.memory.read_ram_byte(source)? as U14,
-        };
-        let source_kind = self
-            .calendar_type(source_type)
-            .ok_or(MemoryOperationError::InvalidTypeIndex(source_type))?;
-        let destination_kind = self
-            .calendar_type(destination_type)
-            .ok_or(MemoryOperationError::InvalidTypeIndex(destination_type))?;
-        let source_len = self.memory_type_span(source_type)?;
-        if !valid_day_range(source, source_len) {
-            return Err(MemoryError::OutOfRange.into());
-        }
-        if !source_kind.is_composite() && !destination_kind.is_composite() {
-            if let (Some(source_width), Some(destination_width)) =
-                (source_kind.width_bits(), destination_kind.width_bits())
-            {
-                let source_count = width_byte_count(source_width);
-                let destination_count = width_byte_count(destination_width);
-                if source_count <= 4
-                    && destination_count <= 4
-                    && source_len == source_count
-                    && self.memory_type_span(destination_type)? == destination_count
-                {
-                    let mut source_payload = [0; 4];
-                    self.read_typed_payload(
-                        source.checked_add(1).ok_or(MemoryError::OutOfRange)?,
-                        &mut source_payload[..source_count],
-                        false,
-                    )?;
-                    let raw = decode_scalar(&source_payload[..source_count], source_kind)?;
-                    let converted = source_kind
-                        .cast_to(destination_kind, raw)
-                        .ok_or(MemoryOperationError::InvalidValueSize)?;
-                    let destination_payload = pack_u32_7(converted);
-                    if !valid_day_range(destination, destination_count) {
-                        return Err(MemoryError::OutOfRange.into());
-                    }
-                    check_day_range(destination, destination_count)?;
-                    self.write_typed_payload(
-                        destination,
-                        &destination_payload[..destination_count],
-                        destination_payload_high,
-                    )?;
-                    return Ok(source_len + 1);
-                }
-            }
-        }
-        if is_aggregate_type(destination_kind) {
-            if !aggregate_types_compatible(destination_type, source_type) {
-                return Err(MemoryOperationError::InvalidValueSize);
-            }
-            let destination_len = self.memory_type_span(destination_type)?;
-            if source_len != destination_len {
-                return Err(MemoryOperationError::InvalidValueSize);
-            }
-            check_day_range(destination, destination_len)?;
-            self.copy_days(
-                source.checked_add(1).ok_or(MemoryError::OutOfRange)?,
-                destination,
-                destination_len,
-            )?;
-            return Ok(source_len + 1);
+    fn read_operand(&self, source: &Resolved) -> Result<Primitive, MachineError> {
+        let value = if let Some(value) = source.resolved_value {
+            Primitive::from(value)
+        } else if source.reference {
+            Primitive::from(Numeric::from(source.day))
         } else {
-            if is_aggregate_type(source_kind) {
-                return Err(MemoryOperationError::InvalidValueSize);
-            }
-            let width = source_kind
-                .width_bits()
-                .ok_or(MemoryOperationError::InvalidValueSize)?;
-            let source_count = width_byte_count(width);
-            if source_count > 5 || source_len < source_count {
-                return Err(MemoryOperationError::InvalidValueSize);
-            }
-            let mut source_payload = [0; 5];
-            self.read_typed_payload(
-                source.checked_add(1).ok_or(MemoryError::OutOfRange)?,
-                &mut source_payload[..source_count],
-                false,
-            )?;
-            let raw = decode_scalar(&source_payload[..source_count], source_kind)?;
-            let converted = source_kind
-                .cast_to(destination_kind, raw)
-                .ok_or(MemoryOperationError::InvalidValueSize)?;
-            let mut payload = [0; 2];
-            let payload_len = encode_scalar(converted, destination_kind, &mut payload)?;
-            check_day_range(destination, payload_len)?;
-            self.write_typed_payload(destination, &payload[..payload_len], false)?;
-        }
-        Ok(source_len + 1)
-    }
-
-    fn serialize_payload(
-        &mut self,
-        destination: CalendarDay,
-        type_index: U14,
-        payload: &[U7],
-    ) -> Result<(), MemoryOperationError> {
-        self.calendar_type(type_index)
-            .ok_or(MemoryOperationError::InvalidTypeIndex(type_index))?;
-        if payload.len() != self.memory_type_span(type_index)? {
-            return Err(MemoryOperationError::InvalidValueSize);
-        }
-        if !valid_day_range(destination, payload.len() + 1) {
-            return Err(MemoryError::OutOfRange.into());
-        }
-        check_day_range(destination, payload.len() + 1)?;
-        let Some((&first, rest)) = payload.split_first() else {
-            return Err(MemoryOperationError::InvalidValueSize);
+            PrimitiveType::try_from(source.label_kind)?.decode_value_from(self, source.day)?
         };
-        let _ = (first, rest);
-        self.memory
-            .write_ram_byte(destination, (type_index & 0x7f) as U7)?;
-        self.memory.write_ram_bytes(
-            destination.checked_add(1).ok_or(MemoryError::OutOfRange)?,
-            payload,
-        )?;
-        Ok(())
+        self.cast_to_data_type(value)
     }
-
-    fn copy_days(
-        &mut self,
-        source: CalendarDay,
-        destination: CalendarDay,
-        count: usize,
-    ) -> Result<(), MemoryOperationError> {
-        if !valid_day_range(source, count) || !valid_day_range(destination, count) {
-            return Err(MemoryError::OutOfRange.into());
-        }
-        check_day_range(destination, count)?;
-        self.memory.copy_ram_range(source, destination, count)?;
-        Ok(())
+    fn read_data_primitive(&self) -> Result<Primitive, MachineError> {
+        PrimitiveType::try_from(self.data_type())?.decode_value_from(self, self.data_pointer)
     }
-
-    fn same_calendar_type(&self, left: U14, right: U14) -> bool {
-        let mut left_index = left;
-        let mut right_index = right;
-
-        loop {
-            if left_index == right_index {
-                return true;
-            }
-            let left_type = CalendarValueType::from_table(left_index, &mut |index| {
-                self.memory.get_type(index).ok()
-            });
-            let right_type = CalendarValueType::from_table(right_index, &mut |index| {
-                self.memory.get_type(index).ok()
-            });
-            let (Some(left_type), Some(right_type)) = (left_type, right_type) else {
-                return false;
-            };
-
-            if let (Some(left_inner), Some(right_inner)) =
-                (left_type.array_element(), right_type.array_element())
-            {
-                left_index = U14::from(left_inner);
-                right_index = U14::from(right_inner);
-            } else if let (Some(left_inner), Some(right_inner)) =
-                (left_type.pointer_target(), right_type.pointer_target())
-            {
-                left_index = U14::from(left_inner);
-                right_index = U14::from(right_inner);
-            } else if left_type != right_type {
-                return false;
-            } else {
-                return true;
-            }
+    fn cast_to_data_type(&self, value: Primitive) -> Result<Primitive, MachineError> {
+        self.cast_primitive_to_type(value, self.data_type())
+    }
+    fn cast_primitive_to_type(
+        &self,
+        value: Primitive,
+        destination: CalendarTypeDescriptor,
+    ) -> Result<Primitive, MachineError> {
+        let value = Numeric::from(value).cast_to_numeric(&destination)?;
+        if destination.is_pointer() || destination.is_type() {
+            PrimitiveType::try_from(destination)?.from_raw(u14::from(value))
+        } else {
+            Ok(Primitive::from(value))
         }
     }
-
-    fn write_kind_u32(
-        &mut self,
-        day: i32,
-        kind: CalendarValueType,
-        value: u32,
-    ) -> Result<(), MachineError> {
-        self.write_kind_u32_at(
-            day,
-            kind,
-            value,
-            self.data_pointer_payload_starts_high && day == i32::from(self.data_pointer),
-        )
+    fn read_dispatch_id(&self, source: &Resolved) -> Result<u14, MachineError> {
+        Ok(u14::from(self.read_operand(source)?) & U14_MAX)
     }
 
-    fn write_kind_u32_at(
-        &mut self,
-        day: i32,
-        kind: CalendarValueType,
-        value: u32,
-        first_payload_high: bool,
-    ) -> Result<(), MachineError> {
-        let width = kind.width_bits().ok_or_else(|| MachineError::Runtime)?;
-        let count = width_byte_count(width);
-        let bytes = pack_u32_7(value & mask_for_width(width));
-        let start = U14::try_from(day)
-            .ok()
-            .filter(|&day| day <= U14_MAX)
-            .ok_or_else(|| MachineError::Runtime)?;
-        let _ = first_payload_high;
-        self.memory
-            .write_ram_bytes(start, &bytes[..count])
-            .map_err(memory_error)
-    }
-
-    fn read_width_u32(&self, day: i32) -> Result<u32, MachineError> {
-        self.read_kind_u32_at(day, self.data_kind(), self.data_pointer_payload_starts_high)
-    }
-    fn write_width_u32(&mut self, day: i32, value: u32) -> Result<(), MachineError> {
-        self.write_kind_u32_at(
-            day,
-            self.data_kind(),
-            value,
-            self.data_pointer_payload_starts_high,
-        )
-    }
-    fn read_operand_u32(&self, source: &Resolved) -> Result<u32, MachineError> {
-        if let Some(value) = source.resolved_value {
-            return cast_type(CalendarValueType::U14, self.data_kind(), value);
-        }
-        if source.reference {
-            return cast_type(
-                CalendarValueType::U14,
-                self.data_kind(),
-                u32::from(source.day),
-            );
-        }
-        let kind = self
-            .memory
-            .get_type(source.label_kind.unwrap_or_else(|| self.data_type_index()))
-            .unwrap_or_else(|_| self.data_kind());
-        let raw = self.read_kind_u32_at(i32::from(source.day), kind, source.payload_starts_high)?;
-        cast_type(kind, self.data_kind(), raw)
-    }
-    fn read_dispatch_id(&self, source: &Resolved) -> Result<U14, MachineError> {
-        let raw = self.read_operand_u32(source)?;
-        U14::try_from(raw & U14_MAX as u32).map_err(|_| MachineError::Runtime)
-    }
-
-    fn store_book_result_u32(&mut self, value: u32) -> Result<(), MachineError> {
-        let kind = self.data_kind();
+    fn store_book_result(&mut self, value: u14) -> Result<(), MachineError> {
+        let kind = self.data_type();
         let start = self.data_pointer;
         let span = self.type_span(self.data_type_index())?;
-        self.clear_data_value(start, span, self.data_pointer_payload_starts_high)
-            .map_err(memory_operation_error)?;
-        self.write_kind_u32(i32::from(start), kind, value)
+        self.clear_ram_range(start, span)
+            .map_err(MachineError::Memory)?;
+        let value = PrimitiveType::try_from(kind)?.from_raw(value)?;
+        self.write_value(start, &value)
     }
 
-    fn book_not_u32(&mut self, value: u32) -> Result<(), MachineError> {
-        let width = self.int_width();
-        self.store_book_result_u32(u32::from(value & mask_for_width(width) == 0))
+    fn book_not(&mut self, value: Primitive) -> Result<(), MachineError> {
+        self.store_book_result(u14::from(!value))
     }
-    fn book_flip_u32(&mut self, value: u32) -> Result<(), MachineError> {
+    fn book_flip(&mut self, value: Primitive) -> Result<(), MachineError> {
         let width = self.int_width();
-        self.store_book_result_u32(!value & mask_for_width(width))
+        self.store_book_result(!u14::from(value) & mask_for_width(width))
     }
-    fn arith_book_u32(&mut self, value: u32, add: bool) -> Result<(), MachineError> {
-        let day = i32::from(self.data_pointer);
-        let width = self.int_width();
-        let old = self.read_width_u32(day)?;
-        let mask = mask_for_width(width);
+    fn arith_book(&mut self, value: Primitive, add: bool) -> Result<(), MachineError> {
+        let value = self.cast_to_data_type(value)?;
+        let current = self.read_data_primitive()?;
         let result = if add {
-            old.wrapping_add(value)
+            current + value
         } else {
-            old.wrapping_sub(value)
-        } & mask;
-        self.write_width_u32(day, result)
+            current - value
+        };
+        self.write_value(self.data_pointer, &result)
     }
     fn arith_book_from_addr(&mut self, address: LabelBase, add: bool) -> Result<(), MachineError> {
         let source = self.resolve_target(address)?;
-        let value = self.read_operand_u32(&source)?;
-        self.arith_book_u32(value, add)
+        let value = self.read_operand(&source)?;
+        self.arith_book(value, add)
     }
     fn inc_from_addr(&mut self, address: LabelBase) -> Result<(), MachineError> {
         let target = self.resolve_target(address)?;
-        let day = i32::from(target.day);
-        let value = self.read_width_u32(day)?.wrapping_add(1) & mask_for_width(self.int_width());
-        self.write_width_u32(day, value)
+        let current =
+            PrimitiveType::try_from(target.label_kind)?.decode_value_from(self, target.day)?;
+        let kind = *current.calendar_type().descriptor();
+        let one = self.cast_primitive_to_type(Primitive::from(Numeric::from(1u16)), kind)?;
+        let result = current + one;
+        self.write_value(target.day, &result)
     }
     fn dec_from_addr(&mut self, address: LabelBase) -> Result<(), MachineError> {
         let target = self.resolve_target(address)?;
-        let day = i32::from(target.day);
-        let value = self.read_width_u32(day)?.wrapping_sub(1) & mask_for_width(self.int_width());
-        self.write_width_u32(day, value)
+        let current =
+            PrimitiveType::try_from(target.label_kind)?.decode_value_from(self, target.day)?;
+        let kind = *current.calendar_type().descriptor();
+        let one = self.cast_primitive_to_type(Primitive::from(Numeric::from(1u16)), kind)?;
+        let result = current - one;
+        self.write_value(target.day, &result)
     }
 
     fn transfer(&mut self, address: LabelBase, _move: bool) -> Result<(), MachineError> {
@@ -966,262 +573,88 @@ impl<M: Memory> Machine<M> {
         self.transfer_targets(source, false)
     }
     fn transfer_targets(&mut self, source: Resolved, _move: bool) -> Result<(), MachineError> {
-        let destination = i32::from(self.data_pointer);
-        let destination_kind = self.data_kind();
+        let destination_kind = self.data_type();
         if source.reference {
-            let value = u32::from(source.day);
-            let span = self.type_span(self.data_type_index())?;
-            self.clear_data_value(
-                self.data_pointer,
-                span,
-                self.data_pointer_payload_starts_high,
-            )
-            .map_err(memory_operation_error)?;
-            return self.write_kind_u32(
-                destination,
+            let value = self.cast_primitive_to_type(
+                Primitive::from(Numeric::from(source.day)),
                 destination_kind,
-                cast_type(CalendarValueType::U14, destination_kind, value)?,
-            );
+            )?;
+            let span = self.type_span(self.data_type_index())?;
+            self.clear_ram_range(self.data_pointer, span)
+                .map_err(MachineError::Memory)?;
+            return self.write_value(self.data_pointer, &value);
         }
-        let source_type = source.label_kind.unwrap_or_else(|| self.data_type_index());
-        let source_declared = self
-            .memory
-            .get_type(source_type)
-            .map_err(|_| MachineError::Runtime)?;
-        let is_aggregate = CalendarValueType::is_composite;
-        if is_aggregate(source_declared) && is_aggregate(destination_kind) {
-            if source_type != self.data_type_index() {
+        let source_declared = source.label_kind;
+        if source_declared.is_composite() && destination_kind.is_composite() {
+            if source_declared != destination_kind {
                 return Err(MachineError::Runtime);
             }
             let span = self.type_span(self.data_type_index())?;
             return self
-                .copy_days(source.day, self.data_pointer, span)
-                .map_err(memory_operation_error);
+                .copy_ram_range(source.day, self.data_pointer, span)
+                .map_err(MachineError::Memory);
         }
         if source_declared.is_record() || destination_kind.is_record() {
             return Err(MachineError::Runtime);
         }
 
-        let raw = self.read_kind_u32_at(
-            i32::from(source.day),
-            source_declared,
-            source.payload_starts_high,
-        )?;
-        let value = cast_type(source_declared, destination_kind, raw)?;
+        let value =
+            PrimitiveType::try_from(source.label_kind)?.decode_value_from(self, source.day)?;
+        let value = self.cast_primitive_to_type(value, destination_kind)?;
         let span = self.type_span(self.data_type_index())?;
-        self.clear_data_value(
-            self.data_pointer,
-            span,
-            self.data_pointer_payload_starts_high,
-        )
-        .map_err(memory_operation_error)?;
-        self.write_kind_u32(destination, destination_kind, value)
+        self.clear_ram_range(self.data_pointer, span)
+            .map_err(MachineError::Memory)?;
+        self.write_value(self.data_pointer, &value)
     }
     fn combine(&mut self, op: CombineOp, address: LabelBase) -> Result<(), MachineError> {
         let source = self.resolve_target(address)?;
         self.combine_targets(op, source)
     }
     fn combine_targets(&mut self, op: CombineOp, source: Resolved) -> Result<(), MachineError> {
-        let width = self.int_width();
-        let destination = i32::from(self.data_pointer);
-        let left = self.read_width_u32(destination)?;
-        let right = self.read_operand_u32(&source)?;
+        let left = self.read_data_primitive()?;
+        let right = self.read_operand(&source)?;
         let value = match op {
             CombineOp::Union => left | right,
             CombineOp::Xor => left ^ right,
             CombineOp::Intersect => left & right,
-        } & mask_for_width(width);
-        self.write_width_u32(destination, value)
+        };
+        self.write_value(self.data_pointer, &value)
     }
     fn swap(&mut self, address: LabelBase) -> Result<(), MachineError> {
         let source = self.resolve_target(address)?;
         self.swap_targets(source)
     }
     fn swap_targets(&mut self, a: Resolved) -> Result<(), MachineError> {
-        let kind_a = self
-            .memory
-            .get_type(a.label_kind.unwrap_or_else(|| self.data_type_index()))
-            .unwrap_or_else(|_| self.data_kind());
-        let kind_b = self.data_kind();
-        let a_day = i32::from(a.day);
-        let b_day = i32::from(self.data_pointer);
-        let va = self.read_kind_u32_at(a_day, kind_a, a.payload_starts_high)?;
-        let vb = self.read_kind_u32(b_day, kind_b)?;
-        self.write_kind_u32_at(
-            a_day,
-            kind_a,
-            cast_type(kind_b, kind_a, vb)?,
-            a.payload_starts_high,
-        )?;
-        self.write_kind_u32(b_day, kind_b, cast_type(kind_a, kind_b, va)?)
+        let kind_a = a.label_kind;
+        let kind_b = self.data_type();
+        let va = PrimitiveType::try_from(kind_a)?.decode_value_from(self, a.day)?;
+        let vb = self.read_data_primitive()?;
+        let value_a = self.cast_primitive_to_type(vb, kind_a)?;
+        let value_b = self.cast_primitive_to_type(va, kind_b)?;
+        self.write_value(a.day, &value_a)?;
+        self.write_value(self.data_pointer, &value_b)
     }
-    fn shift_events_hours(&mut self, shift: i32, roll: bool) -> Result<(), MachineError> {
-        let day = i32::from(self.data_pointer);
+    fn shift_events_hours(&mut self, shift: Primitive, roll: bool) -> Result<(), MachineError> {
         let width = self.int_width();
+        let shift = signed_by_width(u14::from(shift), width);
         let bits = usize::from(width);
-        let mask = mask_for_width(width);
-        let value = self.read_width_u32(day)? & mask;
+        let value = self.read_data_primitive()?;
         let count = (shift.unsigned_abs() as usize).min(bits);
         let result = if count == 0 {
             value
         } else if shift >= 0 {
             if roll && bits != 0 {
-                ((value << count) | (value >> (bits - count))) & mask
+                (value << count) | (value >> (bits - count))
             } else {
-                value.wrapping_shl(count as u32) & mask
+                value << count
             }
         } else if roll && bits != 0 {
-            ((value >> count) | (value << (bits - count))) & mask
+            (value >> count) | (value << (bits - count))
         } else {
             value >> count
         };
-        self.write_width_u32(day, result)
+        self.write_value(self.data_pointer, &result)
     }
-    fn shelve_range_typed(
-        &mut self,
-        day: i32,
-        type_index: U14,
-        source_payload_high: bool,
-    ) -> Result<(), MachineError> {
-        let span = self.type_span(type_index)?;
-        let source = U14::try_from(day).map_err(|_| MachineError::Runtime)?;
-        let encoded_len = span + 1;
-        let destination = self.reserve_stack_range(encoded_len)?;
-        self.serialize_value(source, destination, type_index, source_payload_high)
-            .map_err(memory_operation_error)?;
-        self.stack_pointer = destination;
-        Ok(())
-    }
-    fn unshelve_range_typed(
-        &mut self,
-        day: i32,
-        destination_type: U14,
-        source_type_override: Option<U14>,
-        destination_payload_high: bool,
-    ) -> Result<(), MachineError> {
-        if self.stack_is_empty() {
-            return Err(MachineError::StackUnderflow);
-        }
-        let start = usize::try_from(day).map_err(|_| MachineError::Runtime)?;
-        let source = self.stack_pointer;
-        if let Some(source_type) = source_type_override {
-            self.check_unshelve_as_span(source, source_type)?;
-        }
-        let encoded_len = self
-            .deserialize_value(
-                U14::try_from(start).map_err(|_| MachineError::Runtime)?,
-                destination_type,
-                source,
-                source_type_override,
-                destination_payload_high,
-            )
-            .map_err(memory_operation_error)?;
-        self.clear_stack_top_word()?;
-        self.advance_stack_pointer(encoded_len)
-    }
-    fn check_unshelve_as_span(
-        &self,
-        source: CalendarDay,
-        source_type: U14,
-    ) -> Result<(), MachineError> {
-        let span = self.type_span(source_type)? + 1;
-        let top = usize::from(source);
-        let stack_end = usize::from(self.memory.stack_pointer_start());
-        let available = stack_end.saturating_sub(top);
-        if span > available {
-            return Err(MachineError::UnshelveAsTypeTooLargeForStack {
-                type_index: source_type,
-            });
-        }
-        Ok(())
-    }
-    fn push_stack_integer(
-        &mut self,
-        value: u32,
-        kind: CalendarValueType,
-    ) -> Result<(), MachineError> {
-        let width = kind.width_bits().ok_or_else(|| MachineError::Runtime)?;
-        let count = width_byte_count(width);
-        let packed = pack_u32_7(value & mask_for_width(width));
-        self.push_stack_payload(kind, &packed[..count])
-    }
-    #[cfg(test)]
-    fn push_stack_width(&mut self, value: u32, width: u8) -> Result<(), MachineError> {
-        self.push_stack_integer(value, integer_label_kind(width, false))
-    }
-    fn push_stack_payload(
-        &mut self,
-        kind: CalendarValueType,
-        bytes: &[U7],
-    ) -> Result<(), MachineError> {
-        let type_index = CalendarValueType::index_of_type_with(kind, &mut |index| {
-            self.memory.get_type(index).ok()
-        })
-        .ok_or_else(|| MachineError::Runtime)?;
-        self.push_stack_payload_index(type_index, bytes)
-    }
-
-    fn push_stack_payload_index(
-        &mut self,
-        type_index: U14,
-        bytes: &[U7],
-    ) -> Result<(), MachineError> {
-        let destination = self.reserve_stack_range(bytes.len() + 1)?;
-        self.serialize_payload(destination, type_index, bytes)
-            .map_err(memory_operation_error)?;
-        self.stack_pointer = destination;
-        Ok(())
-    }
-
-    fn reserve_stack_range(&self, encoded_len: usize) -> Result<U14, MachineError> {
-        let top = usize::from(self.stack_pointer);
-        if encoded_len == 0 || encoded_len > top {
-            return Err(MachineError::StackOverflow);
-        }
-        let new_top = top - encoded_len;
-        let destination = U14::try_from(new_top).map_err(|_| MachineError::StackOverflow)?;
-        Ok(destination)
-    }
-
-    fn advance_stack_pointer(&mut self, encoded_len: usize) -> Result<(), MachineError> {
-        let next = usize::from(self.stack_pointer)
-            .checked_add(encoded_len)
-            .filter(|address| *address <= usize::from(self.memory.stack_pointer_start()))
-            .ok_or(MachineError::StackOverflow)?;
-        self.stack_pointer = next as U14;
-        Ok(())
-    }
-
-    fn clear_stack_top_word(&mut self) -> Result<(), MachineError> {
-        self.memory
-            .write_ram_byte(self.stack_pointer, 0)
-            .map_err(memory_error)
-    }
-
-    pub(crate) fn stack_is_empty(&self) -> bool {
-        self.stack_pointer == self.memory.stack_pointer_start()
-    }
-
-    pub(crate) fn discard_stack_record(&mut self) -> Result<U14, MachineError> {
-        if self.stack_is_empty() {
-            return Err(MachineError::StackUnderflow);
-        }
-        let (type_index, payload_len) = self
-            .serialized_value_layout(self.stack_pointer)
-            .map_err(memory_operation_error)?;
-        let encoded_len = payload_len + 1;
-        self.clear_stack_top_word()?;
-        self.advance_stack_pointer(encoded_len)?;
-        Ok(type_index)
-    }
-    fn pop_return_frame(&mut self) -> Option<ReturnFrame> {
-        if self.return_stack_len == 0 {
-            return None;
-        }
-        self.return_stack_len -= 1;
-        Some(self.return_stack[self.return_stack_len])
-    }
-
     fn record_path_target(
         &self,
         base: LabelBase,
@@ -1230,11 +663,9 @@ impl<M: Memory> Machine<M> {
         const MAX_RECORD_PATH_ITEMS: usize = 256;
         let index = base.index();
         let label = self
-            .memory
             .get_label(index)
             .map_err(|_| MachineError::UnknownLabelIndex { index })?;
-        let is_code_label =
-            self.memory.get_type(label.kind.into()).ok() == Some(CalendarValueType::Label);
+        let is_code_label = self.get_type(label.kind).ok() == Some(CalendarTypeDescriptor::Label);
         let mut address = i32::from(label.day)
             .checked_add(i32::from(!is_code_label))
             .ok_or(MachineError::RecordPathAddressOverflow)?;
@@ -1242,38 +673,34 @@ impl<M: Memory> Machine<M> {
         let mut resolved_value = None;
         let final_type = 'path: {
             for _ in 0..MAX_RECORD_PATH_ITEMS {
-                let word = read_program_word(&self.memory, cursor).ok_or(MachineError::Runtime)?;
+                let word = read_program_word(self, cursor).ok_or(MachineError::Runtime)?;
                 let step = decode_record_path_step(word).ok_or(MachineError::Runtime)?;
                 match step {
                     RecordPathStep::Offset => {
                         let offset =
-                            read_program_word(&self.memory, cursor).ok_or(MachineError::Runtime)?;
+                            read_program_word(self, cursor).ok_or(MachineError::Runtime)?;
                         address = address
                             .checked_add(i32::from(offset))
                             .ok_or(MachineError::RecordPathAddressOverflow)?;
                     }
                     RecordPathStep::IndexLabel => {
                         let label_index =
-                            read_program_word(&self.memory, cursor).ok_or(MachineError::Runtime)?;
+                            read_program_word(self, cursor).ok_or(MachineError::Runtime)?;
                         let stride =
-                            read_program_word(&self.memory, cursor).ok_or(MachineError::Runtime)?;
-                        let limit =
-                            read_program_word(&self.memory, cursor).ok_or(MachineError::Runtime)?;
+                            read_program_word(self, cursor).ok_or(MachineError::Runtime)?;
+                        let limit = read_program_word(self, cursor).ok_or(MachineError::Runtime)?;
                         let target = self
-                            .memory
                             .get_label(label_index)
                             .map_err(|_| MachineError::UnknownArrayIndexLabel)?;
-                        let index_kind =
-                            CalendarValueType::from_table(U14::from(target.kind), &mut |i| {
-                                self.memory.get_type(i).ok()
-                            })
-                            .ok_or(MachineError::Runtime)?;
+                        let index_kind = self
+                            .get_type(target.kind)
+                            .map_err(|_| MachineError::Runtime)?;
                         if !matches!(
                             index_kind,
-                            CalendarValueType::U7
-                                | CalendarValueType::I7
-                                | CalendarValueType::U14
-                                | CalendarValueType::I14
+                            CalendarTypeDescriptor::U7
+                                | CalendarTypeDescriptor::I7
+                                | CalendarTypeDescriptor::U14
+                                | CalendarTypeDescriptor::I14
                         ) {
                             return Err(MachineError::Runtime);
                         }
@@ -1283,7 +710,7 @@ impl<M: Memory> Machine<M> {
                         let index_payload =
                             target.day.checked_add(1).ok_or(MachineError::Runtime)?;
                         let raw =
-                            self.read_kind_u32_at(i32::from(index_payload), index_kind, false)?;
+                            u14::from(Primitive::from(self.read_numeric_with_type(index_payload)?));
                         let value = if index_kind.is_signed() {
                             signed_by_width(raw, width)
                         } else {
@@ -1300,46 +727,46 @@ impl<M: Memory> Machine<M> {
                             .ok_or(MachineError::RecordPathAddressOverflow)?;
                     }
                     RecordPathStep::Dereference => {
-                        address = self.read_kind_u32_at(
-                            address,
-                            CalendarValueType::U14,
-                            address == i32::from(label.day),
-                        )? as i32;
+                        let pointer_address =
+                            u14::try_from(address).map_err(|_| MachineError::Runtime)?;
+                        // Pointer fields contain only the address payload. Their
+                        // surrounding record layout does not store a type-index
+                        // cell before each field.
+                        address = i32::from(
+                            self.read_ram_word(pointer_address)
+                                .map_err(MachineError::Memory)?,
+                        );
                     }
                     RecordPathStep::Reference => referenced = true,
                     RecordPathStep::Length => {
                         let length =
-                            read_program_word(&self.memory, cursor).ok_or(MachineError::Runtime)?;
-                        resolved_value = Some(u32::from(length));
-                        break 'path CalendarValueType::index_of_type_with(
-                            CalendarValueType::U14,
-                            &mut |index| self.memory.get_type(index).ok(),
-                        )
-                        .ok_or(MachineError::Runtime)?;
+                            read_program_word(self, cursor).ok_or(MachineError::Runtime)?;
+                        resolved_value = Some(Numeric::from(length));
+                        break 'path self.get_type_index(&CalendarTypeDescriptor::U14)?;
                     }
                     RecordPathStep::Stop => {
-                        break 'path read_program_word(&self.memory, cursor)
-                            .ok_or(MachineError::Runtime)?;
+                        break 'path CalendarTypeIndex::try_from(
+                            read_program_word(self, cursor).ok_or(MachineError::Runtime)?,
+                        )
+                        .map_err(|_| MachineError::Runtime)?;
                     }
                 }
             }
             return Err(MachineError::Runtime);
         };
         let address =
-            U14::try_from(address).map_err(|_| MachineError::RecordPathAddressOutsideMemory)?;
-        let kind = CalendarValueType::from_table(final_type, &mut |index| {
-            self.memory.get_type(index).ok()
-        })
-        .ok_or_else(|| MachineError::Runtime)?;
+            u14::try_from(address).map_err(|_| MachineError::RecordPathAddressOutsideMemory)?;
+        let kind = self
+            .get_type(final_type)
+            .map_err(|_| MachineError::Runtime)?;
         if referenced && !kind.is_pointer() {
             return Err(MachineError::Runtime);
         }
         Ok(Resolved {
             day: address,
-            label_kind: Some(final_type),
+            label_kind: kind,
             reference: referenced,
             resolved_value,
-            payload_starts_high: false,
         })
     }
 
@@ -1348,7 +775,7 @@ impl<M: Memory> Machine<M> {
         target: Resolved,
         branch: BranchCond,
         consult: bool,
-        here: U14,
+        here: u14,
     ) -> Result<(), MachineError> {
         let taken = match branch {
             BranchCond::Always => true,
@@ -1359,31 +786,22 @@ impl<M: Memory> Machine<M> {
             return Ok(());
         }
         let day = target.day;
-        if target
-            .label_kind
-            .and_then(|kind| self.memory.get_type(kind).ok())
-            != Some(CalendarValueType::Label)
-        {
+        if target.label_kind != CalendarTypeDescriptor::Label {
             return Err(MachineError::InvalidControlTransferTarget);
         }
-        let target_pc = U14::from(day);
+        let target_pc = u14::from(day);
         if consult {
-            self.push_return_frame(ReturnFrame {
+            self.push_frame(ReturnFrame {
                 instruction_pointer: self.next_instruction_pointer,
                 call_site: here,
                 compare_value: self.compare_value,
                 data_pointer: self.data_pointer,
-                data_pointer_kind: self.data_pointer_kind,
-                data_pointer_payload_starts_high: self.data_pointer_payload_starts_high,
+                data_pointer_type: self.data_pointer_type,
             })?;
         }
         self.commit_pc(target_pc);
         Ok(())
     }
-}
-
-fn width_byte_count(width: u8) -> usize {
-    usize::from(cells_for_width(width))
 }
 
 impl core::fmt::Display for MachineError {
@@ -1394,8 +812,8 @@ impl core::fmt::Display for MachineError {
 
 impl core::error::Error for MachineError {}
 
-fn read_program_word<M: Memory>(memory: &M, cursor: &mut usize) -> Option<U14> {
-    let index = U14::try_from(*cursor).ok()?;
+fn read_program_word<M: Memory>(memory: &M, cursor: &mut usize) -> Option<u14> {
+    let index = u14::try_from(*cursor).ok()?;
     if index > U14_MAX {
         return None;
     }
@@ -1415,347 +833,379 @@ fn read_branch_expression<M: Memory>(memory: &M, cursor: &mut usize) -> Option<B
     decode_branch_expression(&words[..operand_words + 1]).map(|(expression, _)| expression)
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum MemoryOperationError {
-    Memory(MemoryError),
-    InvalidValueSize,
-    InvalidTypeIndex(U14),
-}
-
-impl From<MemoryError> for MemoryOperationError {
-    fn from(error: MemoryError) -> Self {
-        Self::Memory(error)
-    }
-}
-
-fn memory_error(error: MemoryError) -> MachineError {
-    MachineError::Memory(error)
-}
-
-fn memory_operation_error(error: MemoryOperationError) -> MachineError {
-    let error = match error {
-        MemoryOperationError::Memory(error) => MachineError::Memory(error),
-        MemoryOperationError::InvalidValueSize => MachineError::InvalidValueSize,
-        MemoryOperationError::InvalidTypeIndex(index) => MachineError::InvalidTypeIndex(index),
-    };
-    error
-}
-
-fn valid_day_range(start: CalendarDay, count: usize) -> bool {
-    usize::from(start)
-        .checked_add(count)
-        .is_some_and(|end| end <= usize::from(U14_MAX) + 1)
-}
-
-fn check_day_range(start: CalendarDay, count: usize) -> Result<(), MemoryOperationError> {
-    valid_day_range(start, count)
-        .then_some(())
-        .ok_or(MemoryError::OutOfRange.into())
-}
-
-fn is_aggregate_type(kind: CalendarValueType) -> bool {
-    kind.is_composite()
-}
-
-fn aggregate_types_compatible(destination: U14, source: U14) -> bool {
-    destination == source
-}
-
-fn decode_scalar(payload: &[U7], kind: CalendarValueType) -> Result<u32, MemoryOperationError> {
-    let width = kind
-        .width_bits()
-        .ok_or(MemoryOperationError::InvalidValueSize)?;
-    let required = usize::from(width.div_ceil(7));
-    if payload.len() < required {
-        return Err(MemoryOperationError::InvalidValueSize);
-    }
-    let raw = payload
-        .iter()
-        .take(required)
-        .enumerate()
-        .fold(0u32, |value, (index, byte)| {
-            value | (u32::from(*byte & 0x7f) << (index * 7))
-        });
-    Ok(raw & ((1u32 << width) - 1))
-}
-
-fn encode_scalar(
-    value: u32,
-    kind: CalendarValueType,
-    output: &mut [U7],
-) -> Result<usize, MemoryOperationError> {
-    match kind.width_bits() {
-        Some(7) if !output.is_empty() => {
-            output[0] = (value & 0x7f) as U7;
-            Ok(1)
-        }
-        Some(14) => {
-            if output.len() < 2 {
-                return Err(MemoryOperationError::InvalidValueSize);
-            }
-            let digits = pack_u32_7(value & 0x3fff);
-            output[..2].copy_from_slice(&digits[..2]);
-            Ok(2)
-        }
-        _ => Err(MemoryOperationError::InvalidValueSize),
-    }
-}
-
 impl<M: Memory> Machine<M> {
-    /// Read the scalar currently selected by the data pointer.
-    pub fn read_data_value(&self) -> Result<(CalendarValueType, u32), MachineError> {
-        let kind = self.data_kind();
-        Ok((kind, self.read_kind_u32(i32::from(self.data_pointer), kind)?))
-    }
-
-    /// Write raw scalar bits using the type selected by the data pointer.
-    pub fn write_data_value(&mut self, value: u32) -> Result<(), MachineError> {
-        self.write_kind_u32(i32::from(self.data_pointer), self.data_kind(), value)
-    }
-
-    pub(crate) fn data_pointer_type_index(&self) -> U14 {
-        self.data_type_index()
-    }
-
-    /// Pop a scalar integer and cast it to the requested 7- or 14-bit width.
-    pub fn pop_integer_width(&mut self, width: u8) -> Result<u32, MachineError> {
-        let (kind, value) = self.pop_scalar_calendar_type()?;
-        if kind == CalendarValueType::F14 {
+    pub(crate) fn stack_value_type_index(&self) -> Result<CalendarTypeIndex, MachineError> {
+        if self.is_empty() {
             return Err(MachineError::Runtime);
         }
-        let target = match width {
-            7 => CalendarValueType::U7,
-            14 => CalendarValueType::U14,
-            _ => return Err(MachineError::Runtime),
-        };
-        kind.cast_to(target, value)
-            .ok_or_else(|| MachineError::Runtime)
-    }
-
-    /// Pop a scalar operand and return its type and raw bits.
-    pub fn pop_scalar_calendar_type(
-        &mut self,
-    ) -> Result<(CalendarValueType, u32), MachineError> {
-        if self.stack_is_empty() {
-            return Err(MachineError::Runtime);
-        }
-        let source = self.stack_pointer;
-        let type_index = U14::from(
-            self.memory
-                .read_ram_byte(source)
-                .map_err(|_| MachineError::Runtime)?,
-        );
-        let kind = self
-            .calendar_type(type_index)
-            .ok_or_else(|| MachineError::Runtime)?;
-        let span = self.type_span(type_index)?;
-        let Some(width) = kind.width_bits() else {
-            // Preserve the prior behavior for an aggregate stack value: it is
-            // consumed before reporting that a scalar was required.
-            self.discard_stack_record()?;
-            return Err(MachineError::Runtime);
-        };
-        let count = width_byte_count(width);
-        if kind.is_composite() || span != count || count > 4 {
-            self.discard_stack_record()?;
-            return Err(MachineError::Runtime);
-        }
-        let mut bytes = [0; 4];
-        self.memory
-            .read_ram_bytes(
-                source.checked_add(1).ok_or(MachineError::Runtime)?,
-                &mut bytes[..count],
-            )
+        let header = self
+            .stack_pointer
+            .checked_sub(1)
+            .ok_or(MachineError::StackUnderflow)?;
+        let type_index = self.read_ram_byte(header).map_err(MachineError::Memory)?;
+        self.get_type(type_index)
             .map_err(|_| MachineError::Runtime)?;
-        self.clear_stack_top_word()?;
-        self.advance_stack_pointer(span + 1)?;
-        Ok((kind, unpack_u32_7(&bytes[..count])))
+        Ok(type_index)
     }
 
-    /// Push a scalar operand with the given type and raw bits.
-    pub fn push_scalar_value(
-        &mut self,
-        value: u32,
-        kind: CalendarValueType,
-    ) -> Result<(), MachineError> {
-        if kind.is_composite() {
-            return Err(MachineError::Runtime);
-        }
-        let index = CalendarValueType::index_of_type_with(kind, &mut |index| {
-            self.memory.get_type(index).ok()
-        })
-        .ok_or_else(|| MachineError::Runtime)?;
-        let width = kind.width_bits().ok_or_else(|| MachineError::Runtime)?;
-        let count = width_byte_count(width);
-        let packed = pack_u32_7(value & mask_for_width(width));
-        self.push_stack_payload_index(index, &packed[..count])
-            .map_err(|_| MachineError::Runtime)
-    }
-
-    pub(crate) fn stack_value_type_index(&self) -> Result<U14, MachineError> {
-        if self.stack_is_empty() {
-            return Err(MachineError::Runtime);
-        }
-        self.serialized_value_layout(self.stack_pointer)
-            .map(|(type_index, _)| type_index)
-            .map_err(|_| MachineError::Runtime)
-    }
-
-    pub(crate) fn stack_value_into(
-        &self,
-        payload: &mut [U7],
-    ) -> Result<(U14, usize), MachineError> {
-        if self.stack_is_empty() {
-            return Err(MachineError::Runtime);
-        }
-        let (type_index, value_payload, _) = self
-            .read_serialized_value(self.stack_pointer)
-            .map_err(|_| MachineError::Runtime)?;
-        let payload_len = value_payload.len();
-        if payload.len() < payload_len {
-            return Err(MachineError::Runtime);
-        }
-        payload[..payload_len].copy_from_slice(&value_payload);
-        Ok((type_index, payload_len))
-    }
-
-    /// Read the top stack value as an integer without consuming it.
-    ///
-    /// This is used by hosts that need to perform an asynchronous syscall
-    /// before asking the machine to consume its arguments and complete it.
-    pub fn peek_stack_integer_width(&self, width: u8) -> Result<u32, MachineError> {
-        if self.stack_is_empty() {
-            return Err(MachineError::Runtime);
-        }
-        let source = self.stack_pointer;
-        let type_index = U14::from(
-            self.memory
-                .read_ram_byte(source)
-                .map_err(|_| MachineError::Runtime)?,
-        );
-        let kind = self
-            .calendar_type(type_index)
-            .ok_or_else(|| MachineError::Runtime)?;
-        let span = self.type_span(type_index)?;
-        let Some(source_width) = kind.width_bits() else {
-            return Err(MachineError::Runtime);
-        };
-        let count = width_byte_count(source_width);
-        if kind.is_composite() || span != count || count > 4 {
-            return Err(MachineError::Runtime);
-        }
-        let mut bytes = [0; 4];
-        self.memory
-            .read_ram_bytes(
-                source.checked_add(1).ok_or(MachineError::Runtime)?,
-                &mut bytes[..count],
-            )
-            .map_err(|_| MachineError::Runtime)?;
-        let value = unpack_u32_7(&bytes[..count]) & mask_for_width(source_width);
-        let target = match width {
-            7 => CalendarValueType::U7,
-            14 => CalendarValueType::U14,
-            _ => return Err(MachineError::Runtime),
-        };
-        kind.cast_to(target, value).ok_or(MachineError::Runtime)
-    }
-
-    pub(crate) fn stack_value_address(&self) -> U14 {
-        self.stack_pointer
-    }
-
-    pub(crate) fn syscall_memory(&self) -> &dyn Memory {
-        &self.memory
-    }
-
-    pub(crate) fn syscall_type_span(&self, index: U14) -> Result<U14, MachineError> {
-        self.memory
-            .get_type_span(index)
-            .map_err(|_| MachineError::Runtime)
-    }
-
-    pub(crate) fn same_type(&self, left: U14, right: U14) -> bool {
-        self.same_calendar_type(left, right)
-    }
-
-    pub(crate) fn get_type(&self, index: U14) -> Result<CalendarValueType, MemoryError> {
-        self.memory.get_type(index)
-    }
     pub(crate) fn set_status(&mut self, status: MachineStatus) {
         self.status = status;
     }
 }
 
-fn integer_label_kind(width: u8, signed: bool) -> CalendarValueType {
-    match (width, signed) {
-        (7, false) => CalendarValueType::U7,
-        (7, true) => CalendarValueType::I7,
-        (14, false) => CalendarValueType::U14,
-        (14, true) => CalendarValueType::I14,
-        _ => CalendarValueType::U7,
+impl<M: Memory> Memory for Machine<M> {
+    fn start_address(&self) -> u14 {
+        self.memory.start_address()
+    }
+
+    fn stack_pointer_start(&self) -> u14 {
+        self.memory.stack_pointer_start()
+    }
+
+    fn get_type(
+        &self,
+        index: crate::CalendarTypeIndex,
+    ) -> Result<CalendarTypeDescriptor, crate::MemoryError> {
+        self.memory.get_type(index)
+    }
+
+    fn get_label(&self, index: u14) -> Result<crate::calendar::Label, crate::MemoryError> {
+        self.memory.get_label(index)
+    }
+
+    fn read_rom_word(&self, index: u14) -> Result<u14, crate::MemoryError> {
+        self.memory.read_rom_word(index)
+    }
+
+    fn read_ram_byte(&self, address: u14) -> Result<u7, crate::MemoryError> {
+        self.memory.read_ram_byte(address)
+    }
+
+    fn write_ram_byte(&mut self, address: u14, value: u7) -> Result<(), crate::MemoryError> {
+        self.memory.write_ram_byte(address, value)
+    }
+
+    fn read_ram_bytes(&self, start: u14, output: &mut [u7]) -> Result<(), crate::MemoryError> {
+        self.memory.read_ram_bytes(start, output)
+    }
+
+    fn write_ram_bytes(&mut self, start: u14, values: &[u7]) -> Result<(), crate::MemoryError> {
+        self.memory.write_ram_bytes(start, values)
     }
 }
 
-fn integer_label_type_index<M: Memory>(machine: &Machine<M>, width: u8, signed: bool) -> U14 {
-    let kind = integer_label_kind(width, signed);
-    CalendarValueType::index_of_type_with(kind, &mut |index| machine.memory.get_type(index).ok())
-        .unwrap_or(nineto5_core::U7_MAX.into())
+impl<M: Memory> crate::stack::Stack for Machine<M> {
+    fn is_empty(&self) -> bool {
+        self.stack_pointer == self.stack_pointer_start()
+    }
+
+    fn position(&self) -> u14 {
+        self.stack_pointer
+    }
+
+    fn reserve(&self, encoded_len: u14) -> Result<u14, MachineError> {
+        let top = usize::from(self.stack_pointer);
+        let encoded_len = usize::from(encoded_len);
+        let previous_header_gap = usize::from(!self.is_empty());
+        let required = encoded_len
+            .checked_add(previous_header_gap)
+            .ok_or(MachineError::StackOverflow)?;
+        if encoded_len == 0 || required > top {
+            return Err(MachineError::StackOverflow);
+        }
+        let new_top = top - required;
+        let destination = u14::try_from(new_top).map_err(|_| MachineError::StackOverflow)?;
+        Ok(destination)
+    }
+
+    fn advance(&mut self, encoded_len: u14) -> Result<(), MachineError> {
+        let next = usize::from(self.stack_pointer)
+            .checked_add(usize::from(encoded_len))
+            .ok_or(MachineError::StackOverflow)?;
+        let end = usize::from(self.stack_pointer_start());
+        let next = if next == end + 1 {
+            end
+        } else if next <= end {
+            next
+        } else {
+            return Err(MachineError::StackOverflow);
+        };
+        self.stack_pointer = next as u14;
+        Ok(())
+    }
+
+    fn push_bytes<C: CalendarType + ?Sized>(
+        &mut self,
+        address: u14,
+        calendar_type: &C,
+    ) -> Result<(), MachineError> {
+        let value_span = usize::from(calendar_type.value_span());
+        if value_span == 0 {
+            return Err(MachineError::InvalidValueSize);
+        }
+        let type_index = self.get_type_index(calendar_type.descriptor())?;
+        let encoded_len = calendar_type.value_span() + 1;
+        let destination = self.reserve(encoded_len)?;
+        let payload_destination = destination.checked_add(1).ok_or(MachineError::Runtime)?;
+        self.write_ram_byte(destination, type_index)
+            .map_err(MachineError::Memory)?;
+        self.copy_ram_range(address, payload_destination, value_span)
+            .map_err(MachineError::Memory)?;
+        self.stack_pointer = payload_destination;
+        Ok(())
+    }
+
+    fn pop_bytes_into(
+        &mut self,
+        destination: u14,
+        destination_type: CalendarTypeIndex,
+        source_type_override: Option<CalendarTypeIndex>,
+    ) -> Result<(), MachineError> {
+        if self.is_empty() {
+            return Err(MachineError::StackUnderflow);
+        }
+        let source = self.stack_pointer;
+        let source_header = source.checked_sub(1).ok_or(MachineError::StackUnderflow)?;
+        if let Some(source_type) = source_type_override {
+            let top = usize::from(source);
+            let stack_end = usize::from(self.stack_pointer_start());
+            let available = stack_end.saturating_sub(top);
+            if usize::from(
+                self.get_type(source_type)
+                    .map_err(MachineError::Memory)?
+                    .value_span(),
+            ) > available
+            {
+                return Err(MachineError::UnshelveAsTypeTooLargeForStack {
+                    type_index: u14::from(source_type),
+                });
+            }
+        }
+        let encoded_len = (|| -> Result<usize, MachineError> {
+            let source_type = match source_type_override {
+                Some(source_type) => source_type,
+                None => self
+                    .read_ram_byte(source_header)
+                    .map_err(MachineError::Memory)?,
+            };
+            let source_kind = self
+                .get_type(source_type)
+                .map_err(|_| MachineError::InvalidTypeIndex(source_type))?;
+            let destination_kind = self
+                .get_type(destination_type)
+                .map_err(|_| MachineError::InvalidTypeIndex(destination_type))?;
+            let source_len = self.type_span(source_type)?;
+            if source_kind.is_composite() || destination_kind.is_composite() {
+                if source_type != destination_type || !destination_kind.is_composite() {
+                    return Err(MachineError::InvalidValueSize);
+                }
+                let destination_len = self.type_span(destination_type)?;
+                if source_len != destination_len {
+                    return Err(MachineError::InvalidValueSize);
+                }
+                self.copy_ram_range(source, destination, destination_len)
+                    .map_err(MachineError::Memory)?;
+                return Ok(source_len + 1);
+            }
+            if source_kind == destination_kind {
+                self.copy_ram_range(source, destination, source_len)
+                    .map_err(MachineError::Memory)?;
+                return Ok(source_len + 1);
+            }
+            let source_payload = source;
+            let primitive_type =
+                <PrimitiveType as TryFrom<CalendarTypeDescriptor>>::try_from(source_kind)
+                    .map_err(|_| MachineError::InvalidValueSize)?;
+            let primitive = primitive_type
+                .decode_value_from(self, source_payload)
+                .map_err(|error| match error {
+                    MachineError::Memory(error) => MachineError::Memory(error),
+                    MachineError::InvalidTypeIndex(index) => MachineError::InvalidTypeIndex(index),
+                    MachineError::InvalidValueSize => MachineError::InvalidValueSize,
+                    _ => MachineError::Runtime,
+                })?;
+            let converted = self
+                .cast_primitive_to_type(primitive, destination_kind)
+                .map_err(|_| MachineError::InvalidValueSize)?;
+            converted
+                .encode_value_to(self, destination)
+                .map_err(|error| match error {
+                    MachineError::Memory(error) => MachineError::Memory(error),
+                    MachineError::InvalidTypeIndex(index) => MachineError::InvalidTypeIndex(index),
+                    MachineError::InvalidValueSize => MachineError::InvalidValueSize,
+                    _ => MachineError::Runtime,
+                })?;
+            Ok(source_len + 1)
+        })()?;
+        self.advance(u14::try_from(encoded_len).map_err(|_| MachineError::StackOverflow)?)
+    }
+
+    fn pop_bytes(&mut self, address: u14) -> Result<CalendarTypeDescriptor, MachineError> {
+        if self.is_empty() {
+            return Err(MachineError::StackUnderflow);
+        }
+
+        let type_index = self.stack_value_type_index()?;
+        let descriptor = self.get_type(type_index).map_err(MachineError::Memory)?;
+        let value_span = usize::from(descriptor.value_span());
+        if value_span == 0 {
+            return Err(MachineError::InvalidValueSize);
+        }
+
+        self.copy_ram_range(self.stack_pointer, address, value_span)
+            .map_err(MachineError::Memory)?;
+        self.advance(descriptor.type_span())?;
+        Ok(descriptor)
+    }
+
+    fn pop_discard(&mut self) -> Result<CalendarTypeDescriptor, MachineError> {
+        let descriptor = self.peek_type()?.ok_or(MachineError::StackUnderflow)?;
+        self.advance(descriptor.type_span())?;
+        Ok(descriptor)
+    }
+
+    fn push_primitive<V: CalendarPrimitiveValue>(
+        &mut self,
+        value: impl Into<V::Scalar>,
+    ) -> Result<(), MachineError> {
+        let value: V::Scalar = value.into();
+        let span = <V::Type as CalendarPrimitiveType<V::Scalar>>::TYPE_SPAN;
+        if span == 0 {
+            return Err(MachineError::InvalidValueSize);
+        }
+        let destination = self.reserve(span)?;
+        let payload = destination.checked_add(1).ok_or(MachineError::Runtime)?;
+        self.write_primitive_with_type::<V>(payload, value)?;
+        self.stack_pointer = payload;
+        Ok(())
+    }
+
+    fn peek_type(&self) -> Result<Option<CalendarTypeDescriptor>, MachineError> {
+        if self.is_empty() {
+            return Ok(None);
+        }
+        let type_index = self.read_type(self.stack_pointer)?;
+        let descriptor = self
+            .get_type(type_index)
+            .map_err(|_| MachineError::InvalidTypeIndex(type_index))?;
+        Ok(Some(descriptor))
+    }
+
+    fn push_value<V: CalendarValue>(&mut self, value: &V) -> Result<(), MachineError> {
+        let kind = *value.calendar_type().descriptor();
+        let span = kind.type_span();
+        if span == 0 {
+            return Err(MachineError::InvalidValueSize);
+        }
+        let destination = self.reserve(span)?;
+        let payload = destination.checked_add(1).ok_or(MachineError::Runtime)?;
+        self.write_value_with_type(payload, value)?;
+        self.stack_pointer = payload;
+        Ok(())
+    }
+
+    fn pop_value<T: crate::types::DecodeCalendarValue>(
+        &mut self,
+    ) -> Result<T::Value, MachineError> {
+        let value = self.peek_value::<T>()?;
+        let span = value.calendar_type().type_span();
+        self.advance(span)?;
+        Ok(value)
+    }
+
+    fn peek_value<T: crate::types::DecodeCalendarValue>(
+        &mut self,
+    ) -> Result<T::Value, MachineError> {
+        if self.is_empty() {
+            return Err(MachineError::StackUnderflow);
+        }
+        self.read_value_with_type::<T>(self.stack_pointer)
+    }
+
+    fn pop_primitive<V: CalendarPrimitiveValue>(&mut self) -> Result<V::Scalar, MachineError> {
+        let value = self.peek_primitive::<V>()?;
+        self.advance(<V::Type as CalendarPrimitiveType<V::Scalar>>::TYPE_SPAN)?;
+        Ok(value)
+    }
+
+    fn peek_primitive<V: CalendarPrimitiveValue>(&mut self) -> Result<V::Scalar, MachineError> {
+        if self.is_empty() {
+            return Err(MachineError::StackUnderflow);
+        }
+        self.read_value_with_type::<V::Type>(self.stack_pointer)
+            .map(Into::into)
+    }
+
+    fn pop_numeric(&mut self) -> Result<crate::Numeric, MachineError> {
+        self.pop_value::<crate::types::NumericType>()
+    }
+
+    fn peek_numeric(&mut self) -> Result<crate::Numeric, MachineError> {
+        self.peek_value::<crate::types::NumericType>()
+    }
 }
 
-fn cast_type(
-    source: CalendarValueType,
-    destination: CalendarValueType,
-    value: u32,
-) -> Result<u32, MachineError> {
-    source
-        .cast_to(destination, value)
-        .ok_or_else(|| MachineError::Runtime)
+impl<M: Memory> ReturnStack for Machine<M> {
+    fn frames(&self) -> &[ReturnFrame] {
+        &self.return_stack[..self.return_stack_len]
+    }
+
+    fn size(&self) -> usize {
+        self.return_stack_len
+    }
+
+    fn push_frame(&mut self, frame: ReturnFrame) -> Result<(), MachineError> {
+        if self.return_stack_len == RETURN_STACK_CAPACITY {
+            return Err(MachineError::StackOverflow);
+        }
+        self.return_stack[self.return_stack_len] = frame;
+        self.return_stack_len += 1;
+        Ok(())
+    }
+
+    fn pop_frame(&mut self) -> Option<ReturnFrame> {
+        if self.return_stack_len == 0 {
+            return None;
+        }
+        self.return_stack_len -= 1;
+        Some(self.return_stack[self.return_stack_len])
+    }
 }
 
 impl<M: Memory> Machine<M> {
-    fn recur_u32(&mut self, value: u32) -> Result<(), MachineError> {
-        let day = i32::from(self.data_pointer);
-        let width = self.int_width();
-        let old = self.read_width_u32(day)?;
-        let factor = truncate_u32(value, width);
-        let mask = truncate_u32(u32::MAX, width);
-        let product = u64::from(old) * u64::from(factor);
-        self.write_width_u32(day, product as u32 & mask)?;
-        Ok(())
+    fn recur(&mut self, value: Primitive) -> Result<(), MachineError> {
+        let value = self.cast_to_data_type(value)?;
+        let current = self.read_data_primitive()?;
+        let product = current * value;
+        self.write_value(self.data_pointer, &product)
     }
     fn recur_from_addr(&mut self, address: LabelBase) -> Result<(), MachineError> {
         let source = self.resolve_target(address)?;
-        let factor = self.read_operand_u32(&source)?;
-        self.recur_u32(factor)
+        let factor = self.read_operand(&source)?;
+        self.recur(factor)
     }
-    fn settle_u32(&mut self) -> Result<(), MachineError> {
-        let value = self.read_width_u32(i32::from(self.data_pointer))?;
+    fn settle(&mut self) -> Result<(), MachineError> {
+        let value = u14::from(self.read_data_primitive()?);
         let width = self.int_width();
         let signed = signed_by_width(value, width);
-        let result = signed.unsigned_abs() & truncate_u32(u32::MAX, width);
-        self.store_book_result_u32(result)
+        let result = (signed.unsigned_abs() as u14) & mask_for_width(width);
+        self.store_book_result(result)
     }
     fn settle_from_addr(&mut self, address: LabelBase) -> Result<(), MachineError> {
         let source = self.resolve_target(address)?;
-        let value = self.read_operand_u32(&source)?;
+        let value = u14::from(self.read_operand(&source)?);
         let width = self.int_width();
-        let result = signed_by_width(value, width).unsigned_abs() & truncate_u32(u32::MAX, width);
-        self.store_book_result_u32(result)
+        let result = (signed_by_width(value, width).unsigned_abs() as u14) & mask_for_width(width);
+        self.store_book_result(result)
     }
     fn compare_from_addr(&mut self, address: LabelBase) -> Result<(), MachineError> {
         let src = self.resolve_target(address)?;
-        let type_index = src.label_kind.unwrap_or_else(|| self.data_type_index());
-        let kind = self
-            .memory
-            .get_type(type_index)
-            .map_err(|_| MachineError::Runtime)?;
-        let raw = self.read_kind_u32_at(i32::from(src.day), kind, src.payload_starts_high)?;
-        let value = if kind.is_signed() {
-            signed_by_width(raw, kind.width_bits().expect("scalar type"))
-        } else {
-            raw as i32
-        };
-        self.compare_value = Some((value, kind));
+        let kind = src.label_kind;
+        if !kind.is_numeric() {
+            return Err(MachineError::Runtime);
+        }
+        let value = NumericType::try_from(kind)?.decode_value_from(self, src.day)?;
+        self.compare_value = value;
         Ok(())
     }
 
@@ -1764,42 +1214,27 @@ impl<M: Memory> Machine<M> {
         if condition == Always {
             return Ok(true);
         }
-        let kind = self.data_kind();
-        let raw = self.read_kind_u32(i32::from(self.data_pointer), kind)?;
-        let lhs = if kind == CalendarValueType::F14 {
-            crate::syscall::f14_to_f64(raw)
-        } else if kind.is_signed() {
-            f64::from(signed_by_width(
-                raw,
-                kind.width_bits().expect("scalar type"),
-            ))
-        } else {
-            f64::from(raw & mask_for_width(kind.width_bits().expect("scalar type")))
-        };
+        // The data pointer addresses the value payload directly. In arrays,
+        // elements do not carry their own type-index byte, so decode using
+        // the type already selected by `on` instead of reading a serialized
+        // value header from the preceding byte.
+        let lhs =
+            NumericType::try_from(self.data_type())?.decode_value_from(self, self.data_pointer)?;
         match condition {
-            CompareTrue => return Ok(lhs != 0.0),
-            CompareFalse => return Ok(lhs == 0.0),
+            CompareTrue => return Ok(u14::from(Primitive::from(lhs)) != 0),
+            CompareFalse => return Ok(u14::from(Primitive::from(lhs)) == 0),
             CompareExpr => {
                 return Err(MachineError::Runtime);
             }
             _ => {}
         }
-        let (rhs, rhs_kind, relation) = match condition {
+        let (rhs, relation) = match condition {
             CompareEq | CompareNe | CompareLt | CompareGt | CompareLe | CompareGe => {
-                let (value, compare_type) =
-                    self.compare_value.ok_or_else(|| MachineError::Runtime)?;
-                (value, compare_type, condition)
+                (self.compare_value, condition)
             }
             CompareTrue | CompareFalse => unreachable!(),
             CompareExpr => unreachable!("expression conditions use the program operand"),
             Always => unreachable!(),
-        };
-        let rhs = if rhs_kind == CalendarValueType::F14 {
-            crate::syscall::f14_to_f64(rhs as u32)
-        } else if rhs_kind.is_signed() {
-            f64::from(rhs)
-        } else {
-            f64::from((rhs as u32) & mask_for_width(rhs_kind.width_bits().expect("scalar type")))
         };
         Ok(match relation {
             CompareEq => lhs == rhs,
@@ -1871,18 +1306,10 @@ impl<M: Memory> Machine<M> {
                 (BranchCondition::CompareGe, None, Some(base), true)
             }
         };
-        let lhs_kind = self.data_kind();
-        let lhs_raw = self.read_kind_u32(i32::from(self.data_pointer), lhs_kind)?;
-        let (rhs_kind, rhs_raw) = if let Some(immediate) = immediate {
-            match immediate {
-                ImmediateValue::U7(value) => (CalendarValueType::U7, u32::from(value)),
-                ImmediateValue::I7(value) => (CalendarValueType::I7, value.get() as i32 as u32),
-                ImmediateValue::U14(value) => (CalendarValueType::U14, value as u32),
-                ImmediateValue::Type(value) => (CalendarValueType::Type, value as u32),
-                ImmediateValue::I14(value) => (CalendarValueType::I14, value.get() as i32 as u32),
-                ImmediateValue::F14(value) => (CalendarValueType::F14, value.bits() as u32),
-                ImmediateValue::Char(value) => (CalendarValueType::Char, u32::from(value)),
-            }
+        let lhs =
+            NumericType::try_from(self.data_type())?.decode_value_from(self, self.data_pointer)?;
+        let rhs = if let Some(immediate) = immediate {
+            immediate
         } else {
             let base = label.expect("label expression has a label operand");
             let target = if record_field {
@@ -1890,44 +1317,18 @@ impl<M: Memory> Machine<M> {
             } else {
                 self.resolve_target(base)?
             };
-            let kind = if target.resolved_value.is_some() || target.reference {
-                CalendarValueType::U14
-            } else {
-                self.memory
-                    .get_type(target.label_kind.unwrap_or_else(|| self.data_type_index()))
-                    .unwrap_or_else(|_| self.data_kind())
-            };
-            let raw = if target.reference {
-                u32::from(target.day)
+            if target.reference {
+                Numeric::from(target.day)
             } else if let Some(value) = target.resolved_value {
                 value
             } else {
-                self.read_operand_u32(&target)?
-            };
-            (kind, raw)
+                Numeric::from(self.read_operand(&target)?)
+            }
         };
         // An expression branch is also a comparison instruction: save its
         // resolved, typed RHS even when the condition is false. A following
         // handoff/consult without an expression then reuses this comparison.
-        let compare_value = if rhs_kind.is_signed() {
-            signed_by_width(rhs_raw, rhs_kind.width_bits().expect("scalar type"))
-        } else {
-            rhs_raw as i32
-        };
-        self.compare_value = Some((compare_value, rhs_kind));
-
-        let as_f64 = |kind: CalendarValueType, raw: u32| match kind {
-            CalendarValueType::F14 => crate::syscall::f14_to_f64(raw),
-            signed if signed.is_signed() => f64::from(signed_by_width(
-                raw,
-                signed.width_bits().expect("scalar type"),
-            )),
-            unsigned => {
-                f64::from(raw & mask_for_width(unsigned.width_bits().expect("scalar type")))
-            }
-        };
-        let lhs = as_f64(lhs_kind, lhs_raw);
-        let rhs = as_f64(rhs_kind, rhs_raw);
+        self.compare_value = rhs;
         Ok(match relation {
             BranchCondition::CompareEq => lhs == rhs,
             BranchCondition::CompareNe => lhs != rhs,
@@ -1939,68 +1340,70 @@ impl<M: Memory> Machine<M> {
         })
     }
 
-    fn free_mask_u32(&mut self, mask: u32) -> Result<(), MachineError> {
-        let width = self.int_width();
-        let digits = pack_u32_7(truncate_u32(mask, width));
-        let byte_count = usize::from(cells_for_width(width));
-        self.clear_bits(self.data_pointer, &digits[..byte_count])
-            .map_err(memory_operation_error)
+    fn free_mask(&mut self, mask: Primitive) -> Result<(), MachineError> {
+        let kind = self.data_type();
+        let width = kind.width_bits().ok_or(MachineError::Runtime)?;
+        let mask = u14::from(mask) & mask_for_width(width);
+        let digits = [mask as u7 & 0x7f, (mask >> 7) as u7 & 0x7f];
+        let byte_count = usize::from(kind.value_span());
+        if byte_count == 0 || byte_count > digits.len() {
+            return Err(MachineError::InvalidValueSize);
+        }
+        self.clear_ram_bits(self.data_pointer, &digits[..byte_count])
+            .map_err(MachineError::Memory)
     }
     fn free_from_addr(&mut self, address: LabelBase) -> Result<(), MachineError> {
         let src = self.resolve_target(address)?;
-        if let Some(type_index) = src.label_kind {
-            let span = self.type_span(type_index)?;
-            self.clear_days(src.day, span)
-                .map_err(memory_operation_error)?;
-            return Ok(());
-        }
-        let value = self.read_width_u32(i32::from(src.day))?;
-        self.free_mask_u32(value)
+        let type_index = self
+            .get_type_index(&src.label_kind)
+            .map_err(|_| MachineError::Runtime)?;
+        let span = self.type_span(type_index)?;
+        self.clear_ram_range(src.day, span)
+            .map_err(MachineError::Memory)
     }
 
     fn shelve_from_addr(&mut self, address: LabelBase) -> Result<(), MachineError> {
         let target = self.resolve_target(address)?;
-        let day = i32::from(target.day);
-        let type_index = target
-            .label_kind
-            .unwrap_or_else(|| integer_label_type_index(self, self.int_width(), false));
+        let kind = target.label_kind;
         if target.reference {
-            let kind = self
-                .memory
-                .get_type(type_index)
-                .unwrap_or(CalendarValueType::U14);
-            return self.push_stack_integer(day as u32, kind);
+            let value = Ptr::new(
+                <PtrType as TryFrom<CalendarTypeDescriptor>>::try_from(kind)?,
+                target.day,
+            );
+            return self.push_value(&value);
         }
-        self.shelve_range_typed(day, type_index, target.payload_starts_high)
+        self.push_bytes(target.day, &kind)
     }
     fn unshelve_from_addr(&mut self, address: LabelBase) -> Result<(), MachineError> {
         let target = self.resolve_target(address)?;
-        let day = i32::from(target.day);
-        let destination_type = target
-            .label_kind
-            .unwrap_or_else(|| integer_label_type_index(self, self.int_width(), false));
-        self.unshelve_range_typed(day, destination_type, None, target.payload_starts_high)
+        let destination_kind = target.label_kind;
+        let destination_type = self
+            .get_type_index(&destination_kind)
+            .map_err(|_| MachineError::Runtime)?;
+        if self.peek_type()?.as_ref() == Some(&destination_kind) {
+            self.pop_bytes(target.day)?;
+            return Ok(());
+        }
+        self.pop_bytes_into(target.day, destination_type, None)
     }
-    fn unshelve_as_type_index(&mut self, source_type: U14) -> Result<(), MachineError> {
-        let day = i32::from(self.data_pointer);
+
+    fn unshelve_as_type_index(&mut self, source_type: u14) -> Result<(), MachineError> {
         let destination_type = self.data_type_index();
-        self.unshelve_range_typed(
-            day,
-            destination_type,
-            Some(source_type),
-            self.data_pointer_payload_starts_high,
-        )
+        let source_type = CalendarTypeIndex::try_from(source_type).map_err(|_| {
+            MachineError::UnshelveAsTypeTooLargeForStack {
+                type_index: source_type,
+            }
+        })?;
+        self.pop_bytes_into(self.data_pointer, destination_type, Some(source_type))
     }
     fn unshelve_as_type_value(&mut self, source: &Resolved) -> Result<(), MachineError> {
-        let type_kind = source.label_kind.ok_or(MachineError::Runtime)?;
-        if self.memory.get_type(type_kind).ok() != Some(CalendarValueType::Type) {
+        let type_kind = source.label_kind;
+        if type_kind != CalendarTypeDescriptor::Type {
             return Err(MachineError::Runtime);
         }
-        let source_type = self.read_kind_u32_at(
-            i32::from(source.day),
-            CalendarValueType::Type,
-            source.payload_starts_high,
-        )? as U14;
+        let source_type = TypeType::try_from(type_kind)?
+            .decode_value_from(self, source.day)?
+            .value;
         self.unshelve_as_type_index(source_type)
     }
     fn shift_events_from_addr(
@@ -2009,25 +1412,22 @@ impl<M: Memory> Machine<M> {
         roll: bool,
     ) -> Result<(), MachineError> {
         let target = self.resolve_target(address)?;
-        let value = self.read_width_u32(i32::from(target.day))?;
-        let count = signed_by_width(value, self.int_width());
-        self.shift_events_hours(count, roll)
+        let value = self.read_operand(&target)?;
+        self.shift_events_hours(value, roll)
     }
 
     fn execute_record_field(
         &mut self,
         slot: RuntimeInstruction,
-        here: U14,
+        here: u14,
         cursor: &mut usize,
     ) -> Result<(), MachineError> {
         let opcode = slot.bytecode;
         let base = slot.label_base().expect("record opcode has base operand");
         let source = self.record_path_target(base, cursor)?;
-        let day = i32::from(source.day);
 
         if opcode.has_branch_expression() {
-            let expression =
-                read_branch_expression(&self.memory, cursor).ok_or(MachineError::Runtime)?;
+            let expression = read_branch_expression(self, cursor).ok_or(MachineError::Runtime)?;
             let branch_record_target = if expression.has_record_field() {
                 let base = expression
                     .record_field_base()
@@ -2061,48 +1461,45 @@ impl<M: Memory> Machine<M> {
             B::OnExtended(ExtendedArgKind::RecordField) => self.aim_data_pointer(&source)?,
             B::IncExtended(ExtendedArgKind::RecordField)
             | B::DecExtended(ExtendedArgKind::RecordField) => {
-                let width = self.int_width();
-                let old = self.read_width_u32(day)?;
+                let old = PrimitiveType::try_from(source.label_kind)?
+                    .decode_value_from(self, source.day)?;
+                let one = self.cast_primitive_to_type(
+                    Primitive::from(Numeric::from(1u16)),
+                    *old.calendar_type().descriptor(),
+                )?;
                 let next = if matches!(opcode, B::IncExtended(ExtendedArgKind::RecordField)) {
-                    old.wrapping_add(1)
+                    old + one
                 } else {
-                    old.wrapping_sub(1)
-                } & truncate_u32(u32::MAX, width);
-                self.write_width_u32(day, next)?;
+                    old - one
+                };
+                self.write_value(source.day, &next)?;
             }
             B::BookExtended(ExtendedArgKind::RecordField) => {
                 if source.resolved_value.is_some() {
-                    self.store_book_result_u32(self.read_operand_u32(&source)?)?;
+                    self.store_book_result(u14::from(self.read_operand(&source)?))?;
                 } else if source.reference {
-                    let kind = self.data_kind();
-                    let start = i32::from(self.data_pointer);
+                    let kind = self.data_type();
                     let span = self.type_span(self.data_type_index())?;
-                    self.clear_data_value(
-                        self.data_pointer,
-                        span,
-                        self.data_pointer_payload_starts_high,
-                    )
-                    .map_err(memory_operation_error)?;
-                    self.write_kind_u32(
-                        start,
-                        kind,
-                        cast_type(CalendarValueType::U14, kind, u32::from(source.day))?,
-                    )?;
+                    self.clear_ram_range(self.data_pointer, span)
+                        .map_err(MachineError::Memory)?;
+                    let value = self
+                        .cast_primitive_to_type(Primitive::from(Numeric::from(source.day)), kind)?;
+                    self.write_value(self.data_pointer, &value)?;
                 } else {
                     self.transfer_targets(source, false)?;
                 }
             }
             B::BookNotExtended(ExtendedArgKind::RecordField)
             | B::BookFlipExtended(ExtendedArgKind::RecordField) => {
-                let value = self.read_operand_u32(&source)?;
+                let value = self.read_operand(&source)?;
                 if matches!(opcode, B::BookNotExtended(ExtendedArgKind::RecordField)) {
-                    self.book_not_u32(value)?;
+                    self.book_not(value)?;
                 } else {
-                    self.book_flip_u32(value)?;
+                    self.book_flip(value)?;
                 }
             }
             B::FreeExtended(ExtendedArgKind::RecordField) => {
-                self.free_mask_u32(self.read_operand_u32(&source)?)?
+                self.free_mask(self.read_operand(&source)?)?
             }
             B::MergeExtended(ExtendedArgKind::RecordField)
             | B::MergeOnlyOrExtended(ExtendedArgKind::RecordField)
@@ -2116,76 +1513,56 @@ impl<M: Memory> Machine<M> {
             }
             B::SwapExtended(ExtendedArgKind::RecordField) => self.swap_targets(source)?,
             B::OverbookExtended(ExtendedArgKind::RecordField)
-            | B::UnderbookExtended(ExtendedArgKind::RecordField) => self.arith_book_u32(
-                self.read_operand_u32(&source)?,
+            | B::UnderbookExtended(ExtendedArgKind::RecordField) => self.arith_book(
+                self.read_operand(&source)?,
                 matches!(opcode, B::OverbookExtended(ExtendedArgKind::RecordField)),
             )?,
             B::RecurExtended(ExtendedArgKind::RecordField) => {
-                self.recur_u32(self.read_operand_u32(&source)?)?
+                self.recur(self.read_operand(&source)?)?
             }
             B::SettleExtended(ExtendedArgKind::RecordField) => {
-                let value = self.read_operand_u32(&source)?;
-                let result = signed_by_width(value, self.int_width()).unsigned_abs()
-                    & truncate_u32(u32::MAX, self.int_width());
-                self.store_book_result_u32(result)?;
+                let value = u14::from(self.read_operand(&source)?);
+                let result = (signed_by_width(value, self.int_width()).unsigned_abs() as u14)
+                    & mask_for_width(self.int_width());
+                self.store_book_result(result)?;
             }
             B::ShiftExtended(ExtendedArgKind::RecordField)
             | B::ShiftRollExtended(ExtendedArgKind::RecordField) => {
-                let value = self.read_operand_u32(&source)?;
                 self.shift_events_hours(
-                    signed_by_width(value, self.int_width()),
+                    self.read_operand(&source)?,
                     matches!(opcode, B::ShiftRollExtended(ExtendedArgKind::RecordField)),
                 )?;
             }
             B::CompareExtended(ExtendedArgKind::RecordField) => {
-                let kind = if source.resolved_value.is_some() || source.reference {
-                    CalendarValueType::U14
-                } else {
-                    self.memory
-                        .get_type(source.label_kind.unwrap_or_else(|| self.data_type_index()))
-                        .unwrap_or_else(|_| self.data_kind())
-                };
-                let raw = if source.reference {
-                    u32::from(source.day)
+                self.compare_value = if source.reference {
+                    Numeric::from(source.day)
                 } else if let Some(value) = source.resolved_value {
                     value
                 } else {
-                    self.read_operand_u32(&source)?
+                    Numeric::from(self.read_operand(&source)?)
                 };
-                let value = if kind.is_signed() {
-                    signed_by_width(raw, kind.width_bits().unwrap_or(14))
-                } else {
-                    raw as i32
-                };
-                self.compare_value = Some((value, kind));
             }
             B::ShelveExtended(ExtendedArgKind::RecordField) => {
                 if source.resolved_value.is_some() {
-                    self.push_stack_integer(
-                        source.resolved_value.expect("checked above"),
-                        CalendarValueType::U14,
-                    )?;
+                    self.push_value(&source.resolved_value.expect("checked above"))?;
                     self.commit();
                     return Ok(());
                 }
-                let type_index = source
-                    .label_kind
-                    .unwrap_or_else(|| integer_label_type_index(self, self.int_width(), false));
+                let kind = source.label_kind;
                 if source.reference {
-                    let kind = self
-                        .memory
-                        .get_type(type_index)
-                        .unwrap_or(CalendarValueType::U14);
-                    self.push_stack_integer(u32::from(source.day), kind)?;
+                    let value = <PrimitiveType as TryFrom<CalendarTypeDescriptor>>::try_from(kind)?
+                        .from_raw(source.day)?;
+                    self.push_value(&value)?;
                 } else {
-                    self.shelve_range_typed(day, type_index, source.payload_starts_high)?;
+                    self.push_bytes(source.day, &kind)?;
                 }
             }
             B::UnshelveExtended(ExtendedArgKind::RecordField) => {
-                let type_index = source
-                    .label_kind
-                    .unwrap_or_else(|| integer_label_type_index(self, self.int_width(), false));
-                self.unshelve_range_typed(day, type_index, None, source.payload_starts_high)?;
+                let kind = source.label_kind;
+                let type_index = self
+                    .get_type_index(&kind)
+                    .map_err(|_| MachineError::Runtime)?;
+                self.pop_bytes_into(source.day, type_index, None)?;
             }
             B::UnshelveAsExtended(ExtendedArgKind::RecordField) => {
                 self.unshelve_as_type_value(&source)?;
@@ -2203,7 +1580,7 @@ impl<M: Memory> Machine<M> {
         Ok(())
     }
 
-    fn dispatch_syscall(&mut self, id: U14) -> Result<(), MachineError> {
+    fn dispatch_syscall(&mut self, id: u14) -> Result<(), MachineError> {
         self.status = MachineStatus::DispatchRequired(id);
         Ok(())
     }
@@ -2211,7 +1588,7 @@ impl<M: Memory> Machine<M> {
     fn execute_inner(
         &mut self,
         slot: RuntimeInstruction,
-        here: U14,
+        here: u14,
         cursor: &mut usize,
     ) -> Result<(), MachineError> {
         use Bytecode as B;
@@ -2223,8 +1600,7 @@ impl<M: Memory> Machine<M> {
         }
 
         if opcode.has_branch_expression() {
-            let expression =
-                read_branch_expression(&self.memory, cursor).ok_or(MachineError::Runtime)?;
+            let expression = read_branch_expression(self, cursor).ok_or(MachineError::Runtime)?;
             let branch_record_target = if expression.has_record_field() {
                 let base = expression
                     .record_field_base()
@@ -2305,14 +1681,14 @@ impl<M: Memory> Machine<M> {
                 | B::BookNotLabel(_)
                 | B::BookFlipLabel(_) => {
                     let target = self.resolve_target(base)?;
-                    let v = self.read_operand_u32(&target)?;
+                    let v = self.read_operand(&target)?;
                     if matches!(
                         opcode,
                         B::BookNotImmediate(ImmediateArgKind::Label) | B::BookNotLabel(_)
                     ) {
-                        self.book_not_u32(v)?
+                        self.book_not(v)?
                     } else {
-                        self.book_flip_u32(v)?
+                        self.book_flip(v)?
                     }
                 }
                 B::FreeImmediate(ImmediateArgKind::Label) | B::FreeLabel(_) => {
@@ -2381,13 +1757,11 @@ impl<M: Memory> Machine<M> {
                             return Ok(());
                         }
                         let frame = self
-                            .pop_return_frame()
+                            .pop_frame()
                             .ok_or_else(|| MachineError::StackUnderflow)?;
                         self.compare_value = frame.compare_value;
                         self.data_pointer = frame.data_pointer;
-                        self.data_pointer_kind = frame.data_pointer_kind;
-                        self.data_pointer_payload_starts_high =
-                            frame.data_pointer_payload_starts_high;
+                        self.data_pointer_type = frame.data_pointer_type;
                         self.commit_pc(frame.instruction_pointer);
                     }
                 } else {
@@ -2396,73 +1770,60 @@ impl<M: Memory> Machine<M> {
             }
             B::BookData => {
                 let d = self.data_pointer;
-                self.set_bits(d, 1).map_err(memory_operation_error)?;
+                self.or_ram_byte(d, 1).map_err(MachineError::Memory)?;
                 self.commit();
             }
             B::BookNotData | B::BookFlipData => {
-                let v = self.read_width_u32(i32::from(self.data_pointer))?;
+                let v = self.read_data_primitive()?;
                 if matches!(opcode, B::BookNotData) {
-                    self.book_not_u32(v)?
+                    self.book_not(v)?
                 } else {
-                    self.book_flip_u32(v)?
+                    self.book_flip(v)?
                 };
                 self.commit();
             }
             B::Settle => {
-                self.settle_u32()?;
+                self.settle()?;
                 self.commit();
             }
             B::ShelveData => {
-                let day = i32::from(self.data_pointer);
-                let k = self
-                    .data_pointer_kind
-                    .unwrap_or_else(|| integer_label_type_index(self, self.int_width(), false));
-                self.shelve_range_typed(day, k, self.data_pointer_payload_starts_high)?;
+                let kind = self.data_pointer_type;
+                self.push_bytes(self.data_pointer, &kind)?;
                 self.commit();
             }
             B::UnshelveData(discard) => {
                 if discard {
-                    self.discard_stack_record()?;
+                    self.pop_discard()?;
                 } else {
-                    let day = i32::from(self.data_pointer);
                     let k = self.data_type_index();
-                    self.unshelve_range_typed(day, k, None, self.data_pointer_payload_starts_high)?;
+                    self.pop_bytes_into(self.data_pointer, k, None)?;
                 }
                 self.commit();
             }
             B::UnshelveAsData => {
-                let day = i32::from(self.data_pointer);
                 let kind = self.data_type_index();
-                self.unshelve_range_typed(
-                    day,
-                    kind,
-                    Some(kind),
-                    self.data_pointer_payload_starts_high,
-                )?;
+                self.pop_bytes_into(self.data_pointer, kind, Some(kind))?;
                 self.commit();
             }
-            B::DispatchSyscall(id) => return self.dispatch_syscall(id as U14),
+            B::DispatchSyscall(id) => return self.dispatch_syscall(id as u14),
             B::DispatchImmediate(ImmediateArgKind::U14) => {
                 return self.dispatch_syscall(operand.expect("extended syscall id"));
             }
             _ => {
                 let value = slot.immediate_value();
-                let raw = value.map(ImmediateValue::as_u32).unwrap_or(0);
+                let is_type_immediate = opcode.immediate_kind() == Some(ImmediateArgKind::Type);
+                let raw = value
+                    .map(|value| u14::from(Primitive::from(value)))
+                    .or_else(|| if is_type_immediate { operand } else { None })
+                    .unwrap_or(0);
                 let value_type = value
-                    .map(|v| match v {
-                        ImmediateValue::U7(_) => CalendarValueType::U7,
-                        ImmediateValue::I7(_) => CalendarValueType::I7,
-                        ImmediateValue::U14(_) => CalendarValueType::U14,
-                        ImmediateValue::Type(_) => CalendarValueType::Type,
-                        ImmediateValue::I14(_) => CalendarValueType::I14,
-                        ImmediateValue::F14(_) => CalendarValueType::F14,
-                        ImmediateValue::Char(_) => CalendarValueType::Char,
-                    })
-                    .unwrap_or(CalendarValueType::U7);
+                    .map(|value| *value.calendar_type().descriptor())
+                    .or_else(|| is_type_immediate.then_some(CalendarTypeDescriptor::Type))
+                    .unwrap_or(CalendarTypeDescriptor::U7);
                 match opcode {
                     B::UnshelveImmediate(ImmediateArgKind::Type)
                     | B::UnshelveAsImmediate(ImmediateArgKind::Type) => {
-                        self.unshelve_as_type_index(raw as U14)?;
+                        self.unshelve_as_type_index(raw as u14)?;
                     }
                     B::BookChar(_)
                     | B::BookImmediate(
@@ -2471,36 +1832,37 @@ impl<M: Memory> Machine<M> {
                         | ImmediateArgKind::I14
                         | ImmediateArgKind::F14,
                     ) => {
-                        let dest = self.data_kind();
-                        let start = i32::from(self.data_pointer);
+                        let dest = self.data_type();
                         let span = self.type_span(self.data_type_index())?;
-                        self.clear_data_value(
-                            self.data_pointer,
-                            span,
-                            self.data_pointer_payload_starts_high,
-                        )
-                        .map_err(memory_operation_error)?;
-                        self.write_kind_u32(start, dest, cast_type(value_type, dest, raw)?)?;
+                        self.clear_ram_range(self.data_pointer, span)
+                            .map_err(MachineError::Memory)?;
+                        let source_value = if let Some(value) = value {
+                            Primitive::from(value)
+                        } else {
+                            PrimitiveType::try_from(value_type)?.from_raw(raw)?
+                        };
+                        let value = self.cast_primitive_to_type(source_value, dest)?;
+                        self.write_value(self.data_pointer, &value)?;
                     }
                     B::BookNotChar(_)
                     | B::BookNotImmediate(
                         ImmediateArgKind::U14 | ImmediateArgKind::I14 | ImmediateArgKind::F14,
-                    ) => self.book_not_u32(raw)?,
+                    ) => self.book_not(Primitive::from(value.ok_or(MachineError::Runtime)?))?,
                     B::BookFlipChar(_)
                     | B::BookFlipImmediate(
                         ImmediateArgKind::U14 | ImmediateArgKind::I14 | ImmediateArgKind::F14,
-                    ) => self.book_flip_u32(raw)?,
+                    ) => self.book_flip(Primitive::from(value.ok_or(MachineError::Runtime)?))?,
                     B::FreeChar(v) => {
-                        let bits = if v as U14 == crate::U14_MAX {
-                            truncate_u32(u32::MAX, self.int_width())
+                        let mask = if v as u14 == crate::U14_MAX {
+                            Primitive::from(Numeric::from(mask_for_width(self.int_width())))
                         } else {
-                            u32::from(v)
+                            Primitive::from(Numeric::from(v))
                         };
-                        self.free_mask_u32(bits)?;
+                        self.free_mask(mask)?;
                     }
                     B::FreeImmediate(
                         ImmediateArgKind::U14 | ImmediateArgKind::I14 | ImmediateArgKind::F14,
-                    ) => self.free_mask_u32(raw)?,
+                    ) => self.free_mask(Primitive::from(value.ok_or(MachineError::Runtime)?))?,
                     B::MergeChar(_)
                     | B::MergeImmediate(
                         ImmediateArgKind::U14 | ImmediateArgKind::I14 | ImmediateArgKind::F14,
@@ -2513,33 +1875,37 @@ impl<M: Memory> Machine<M> {
                     | B::MergeOnlyAndImmediate(
                         ImmediateArgKind::U14 | ImmediateArgKind::I14 | ImmediateArgKind::F14,
                     ) => {
+                        let rhs = self.cast_to_data_type(Primitive::from(
+                            value.ok_or(MachineError::Runtime)?,
+                        ))?;
+                        let lhs = self.read_data_primitive()?;
                         let m = match opcode {
                             B::MergeChar(_) | B::MergeImmediate(_) => MergeMode::Or,
                             B::MergeOnlyOrChar(_) | B::MergeOnlyOrImmediate(_) => MergeMode::Xor,
                             _ => MergeMode::And,
                         };
-                        let d = i32::from(self.data_pointer);
-                        let lhs = self.read_width_u32(d)?;
-                        let rhs = truncate_u32(raw, self.int_width());
-                        let r = match m {
+                        let result = match m {
                             MergeMode::Or => lhs | rhs,
                             MergeMode::Xor => lhs ^ rhs,
                             MergeMode::And => lhs & rhs,
                         };
-                        self.write_width_u32(d, r)?;
+                        self.write_value(self.data_pointer, &result)?;
                     }
                     B::OverbookChar(_)
                     | B::OverbookImmediate(
                         ImmediateArgKind::U14 | ImmediateArgKind::I14 | ImmediateArgKind::F14,
-                    ) => self.arith_book_u32(raw, true)?,
+                    ) => {
+                        self.arith_book(Primitive::from(value.ok_or(MachineError::Runtime)?), true)?
+                    }
                     B::UnderbookChar(_)
                     | B::UnderbookImmediate(
                         ImmediateArgKind::U14 | ImmediateArgKind::I14 | ImmediateArgKind::F14,
-                    ) => self.arith_book_u32(raw, false)?,
+                    ) => self
+                        .arith_book(Primitive::from(value.ok_or(MachineError::Runtime)?), false)?,
                     B::RecurChar(_)
                     | B::RecurImmediate(
                         ImmediateArgKind::U14 | ImmediateArgKind::I14 | ImmediateArgKind::F14,
-                    ) => self.recur_u32(raw)?,
+                    ) => self.recur(Primitive::from(value.ok_or(MachineError::Runtime)?))?,
                     B::ShiftChar(_)
                     | B::ShiftImmediate(
                         ImmediateArgKind::U14 | ImmediateArgKind::I14 | ImmediateArgKind::F14,
@@ -2548,7 +1914,9 @@ impl<M: Memory> Machine<M> {
                     | B::ShiftRollImmediate(
                         ImmediateArgKind::U14 | ImmediateArgKind::I14 | ImmediateArgKind::F14,
                     ) => self.shift_events_hours(
-                        signed_by_width(raw, self.int_width()),
+                        self.cast_to_data_type(Primitive::from(
+                            value.ok_or(MachineError::Runtime)?,
+                        ))?,
                         matches!(opcode, B::ShiftRollChar(_) | B::ShiftRollImmediate(_)),
                     )?,
                     B::CompareChar(_)
@@ -2558,7 +1926,12 @@ impl<M: Memory> Machine<M> {
                         | ImmediateArgKind::I14
                         | ImmediateArgKind::F14,
                     ) => {
-                        self.compare_value = Some((raw as i32, value_type));
+                        self.compare_value = match value {
+                            Some(value) => value,
+                            None => Numeric::from(
+                                PrimitiveType::try_from(value_type)?.from_raw(raw as u14)?,
+                            ),
+                        };
                     }
                     B::ShelveChar(_)
                     | B::ShelveImmediate(
@@ -2566,7 +1939,15 @@ impl<M: Memory> Machine<M> {
                         | ImmediateArgKind::Type
                         | ImmediateArgKind::I14
                         | ImmediateArgKind::F14,
-                    ) => self.push_stack_integer(raw, value_type)?,
+                    ) => {
+                        if let Some(value) = value {
+                            self.push_value(&value)?;
+                        } else if value_type == CalendarTypeDescriptor::Type {
+                            self.push_value(&crate::types::Type { value: raw as u14 })?;
+                        } else {
+                            return Err(MachineError::Runtime);
+                        }
+                    }
                     _ => {
                         return Err(MachineError::Runtime);
                     }
@@ -2586,12 +1967,12 @@ fn step_machine<M: Memory>(machine: &mut Machine<M>) {
     }
     let pc = machine.instruction_pointer;
     let mut cursor = usize::from(pc);
-    let Some(opcode_id) = read_program_word(&machine.memory, &mut cursor) else {
+    let Some(opcode_id) = read_program_word(machine, &mut cursor) else {
         machine.status = MachineStatus::Error(MachineError::InstructionMemoryEnded);
         return;
     };
     let opcode_argument = if Bytecode::opcode_has_argument(opcode_id) {
-        let Some(argument) = read_program_word(&machine.memory, &mut cursor) else {
+        let Some(argument) = read_program_word(machine, &mut cursor) else {
             machine.status = MachineStatus::Error(MachineError::InstructionMemoryEnded);
             return;
         };
@@ -2604,7 +1985,7 @@ fn step_machine<M: Memory>(machine: &mut Machine<M>) {
         return;
     };
     let operand = if bytecode.has_operand() {
-        let Some(operand) = read_program_word(&machine.memory, &mut cursor) else {
+        let Some(operand) = read_program_word(machine, &mut cursor) else {
             machine.status = MachineStatus::Error(MachineError::InstructionMemoryEnded);
             return;
         };
@@ -2623,18 +2004,14 @@ fn step_machine<M: Memory>(machine: &mut Machine<M>) {
     }
 }
 
-fn signed_by_width(value: u32, width: u8) -> i32 {
-    let bits = width;
-    if bits >= 32 {
-        return value as i32;
-    }
-    let mask = (1u32 << bits) - 1;
+fn signed_by_width(value: u14, width: u8) -> i32 {
+    let mask = mask_for_width(width);
     let value = value & mask;
-    let sign = 1u32 << (bits - 1);
+    let sign = 1u16 << (width - 1);
     if value & sign == 0 {
-        value as i32
+        i32::from(value)
     } else {
-        (value as i32) - (1i32 << bits)
+        i32::from(decode_i14(value | (U14_MAX & !mask)))
     }
 }
 
@@ -2646,15 +2023,17 @@ mod calendar_clear_tests {
     #[test]
     fn unshelve_as_uses_the_requested_stack_span() {
         let mut machine = Machine::from_bytecode_calendar(Calendar32k::new(), MachineOptions);
-        machine.push_stack_width(0x1234, 14).unwrap();
+        machine
+            .push_primitive::<crate::types::U14>(0x1234 as u14)
+            .unwrap();
         let top = machine.stack_pointer;
-        machine.unshelve_range_typed(0, 3, Some(3), false).unwrap();
+        machine.pop_bytes_into(0, 3, Some(3)).unwrap();
         assert_eq!(machine.stack_pointer, top + 2);
 
         let mut machine = Machine::from_bytecode_calendar(Calendar32k::new(), MachineOptions);
-        machine.push_stack_width(5, 7).unwrap();
+        machine.push_primitive::<crate::types::U7>(5 as u7).unwrap();
         assert_eq!(
-            machine.unshelve_range_typed(0, 5, Some(5), false),
+            machine.pop_bytes_into(0, 5, Some(5)),
             Err(MachineError::UnshelveAsTypeTooLargeForStack { type_index: 5 })
         );
         assert_eq!(
@@ -2670,19 +2049,18 @@ mod calendar_clear_tests {
         );
 
         let mut machine = Machine::from_bytecode_calendar(Calendar32k::new(), MachineOptions);
-        machine.push_stack_width(5, 7).unwrap();
-        machine.push_stack_width(0x1234, 14).unwrap();
-        machine.unshelve_range_typed(0, 5, Some(5), false).unwrap();
-        assert_eq!(
-            (machine.memory.read_rom_word(machine.stack_pointer).unwrap() & 0x7f) as U7,
-            3
-        );
+        machine.push_primitive::<crate::types::U7>(5 as u7).unwrap();
+        machine
+            .push_primitive::<crate::types::U14>(0x1234 as u14)
+            .unwrap();
+        machine.pop_bytes_into(0, 5, Some(5)).unwrap();
+        assert_eq!(machine.read_ram_byte(machine.stack_pointer - 1).unwrap(), 3);
     }
 
     #[test]
     fn datatype_shelves_the_data_pointer_type() {
         let mut machine = Machine::from_bytecode_calendar(Calendar32k::new(), MachineOptions);
-        machine.data_pointer_kind = Some(5);
+        machine.data_pointer_type = CalendarTypeDescriptor::U14;
         let handler = crate::SyscallHandlerBuilder::default()
             .print_service(crate::NullPrintService)
             .read_service(crate::NullReadService)
@@ -2698,8 +2076,10 @@ mod calendar_clear_tests {
             Some(SyscallFlow::Advance)
         );
         assert_eq!(
-            machine.pop_scalar_calendar_type().unwrap(),
-            (CalendarValueType::Type, 5)
+            crate::Stack::pop_value::<crate::types::TypeType>(&mut machine)
+                .unwrap()
+                .value,
+            5
         );
     }
 
@@ -2739,12 +2119,12 @@ mod calendar_clear_tests {
                 Some(SyscallFlow::Advance)
             );
             assert_eq!(
-                machine.pop_scalar_calendar_type().unwrap(),
-                (CalendarValueType::U14, low)
+                crate::Stack::pop_primitive::<crate::types::U14>(&mut machine).unwrap(),
+                low as u14
             );
             assert_eq!(
-                machine.pop_scalar_calendar_type().unwrap(),
-                (CalendarValueType::U14, high)
+                crate::Stack::pop_primitive::<crate::types::U14>(&mut machine).unwrap(),
+                high as u14
             );
         }
         let mut machine = Machine::from_bytecode_calendar(Calendar32k::new(), MachineOptions);
@@ -2762,8 +2142,14 @@ mod calendar_clear_tests {
     }
 
     #[test]
-    fn time_unshelves_bcd_in_second_minute_hour_order() {
-        let mut machine = Machine::from_bytecode_calendar(Calendar32k::new(), MachineOptions);
+    fn time_pushes_bcd_time_record_with_second_minute_hour_fields() {
+        let mut calendar = Calendar32k::new();
+        let bcd_time_index = 9;
+        let [descriptor, value_span] =
+            CalendarTypeDescriptor::Record(crate::CalendarRecordType::Bcd, 3).into();
+        calendar.as_u14_words_mut()[2 * bcd_time_index] = descriptor;
+        calendar.as_u14_words_mut()[2 * bcd_time_index + 1] = value_span;
+        let mut machine = Machine::from_bytecode_calendar(calendar, MachineOptions);
         let handler = crate::SyscallHandlerBuilder::default()
             .print_service(crate::NullPrintService)
             .read_service(crate::NullReadService)
@@ -2777,12 +2163,8 @@ mod calendar_clear_tests {
                 .unwrap(),
             Some(SyscallFlow::Advance)
         );
-        for expected in [0x59, 0x45, 0x23] {
-            assert_eq!(
-                machine.pop_scalar_calendar_type().unwrap(),
-                (CalendarValueType::U7, expected)
-            );
-        }
+        let bcd = machine.peek_value::<crate::types::BcdType>().unwrap();
+        assert_eq!([bcd.second, bcd.minute, bcd.hour], [0x59, 0x45, 0x23]);
         let unavailable = crate::SyscallHandlerBuilder::default()
             .print_service(crate::NullPrintService)
             .read_service(crate::NullReadService)
@@ -2797,19 +2179,18 @@ mod calendar_clear_tests {
     }
 
     fn set_byte(calendar: &mut Calendar32k, address: usize, value: u8) {
-        let word = &mut calendar.as_u14_words_mut()[address];
-        *word = (*word & !nineto5_core::U14::from(0x7fu16)) | nineto5_core::U14::from(value & 0x7f);
+        calendar.ram_bytes_mut()[address] = nineto5_core::u7::from(value & 0x7f);
     }
 
-    fn get_byte(calendar: &Calendar32k, address: usize) -> u8 {
-        (calendar.as_u14_words()[address] & nineto5_core::U14::from(0x7fu16)) as u8
+    fn get_byte(memory: &impl Memory, address: usize) -> u8 {
+        memory.read_ram_byte(address as u14).unwrap()
     }
 
     #[test]
     fn whole_day_clear_matches_slotwise_clear() {
         // Include busy no-ops, authored instructions/source metadata, and
         // dormant code on a zero-byte day, which must remain untouched.
-        let first = Calendar32k::PROGRAM_START + 10;
+        let first = 10;
         for bits in 0..=127 {
             let mut original = Calendar32k::new();
             set_byte(&mut original, first, bits);
@@ -2820,7 +2201,7 @@ mod calendar_clear_tests {
                 set_byte(&mut expected, day, 0);
             }
             let mut machine = Machine::from_bytecode_calendar(original, MachineOptions);
-            machine.clear_days(first as u16, 2).unwrap();
+            machine.clear_ram_range(first as u14, 2).unwrap();
             let original = machine.memory;
             for day in first..first + 3 {
                 assert_eq!(get_byte(&original, day), get_byte(&expected, day));
@@ -2830,13 +2211,13 @@ mod calendar_clear_tests {
     }
 
     #[test]
-    fn clear_days_clears_the_full_span() {
+    fn clear_ram_range_clears_the_full_span() {
         let mut calendar = Calendar32k::new();
-        let first = Calendar32k::PROGRAM_START + 10;
+        let first = 10;
         set_byte(&mut calendar, first, 127);
         set_byte(&mut calendar, first + 1, 127);
         let mut machine = Machine::from_bytecode_calendar(calendar, MachineOptions);
-        machine.clear_days(first as u16, 2).unwrap();
+        machine.clear_ram_range(first as u14, 2).unwrap();
         assert_eq!(get_byte(&machine.memory, first), 0);
         assert_eq!(get_byte(&machine.memory, first + 1), 0);
     }

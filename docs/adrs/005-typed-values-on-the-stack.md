@@ -13,13 +13,18 @@
 
 `unshelve as <type>` explicitly overrides the stack tag when determining the serialized source type and payload span. It checks that the requested span fits in the remaining stack, but cannot detect whether it cuts through a value. The instruction is therefore dangerous and supports deliberately reinterpreted stack data; conversion to the current data-pointer type still applies. A type value supplied by an immediate expression or address must have type `type`.
 
-When a stack value is consumed, the machine clears its type-index byte before advancing the byte-addressed stack pointer.
+The stack pointer addresses the first payload byte of the top value. Its type
+index is stored one byte before that address. When a value is consumed, the
+pointer advances by the value's payload span plus its type-index byte; removing
+the last value returns it to the empty-stack boundary.
 
 Each bracket represents one seven-bit byte. The stack grows toward lower byte
-addresses, with the type index followed by the payload:
+addresses. The pointer marks the payload, with the type index immediately
+before it:
 
 ```text
-stack top → [ type index ][ payload byte 0 ][ payload byte 1 ] …
+            [ type index ][ payload byte 0 ][ payload byte 1 ] …
+                           ↑ stack pointer
 ```
 
 Multi-byte values are stored as a continuous byte sequence. The type table

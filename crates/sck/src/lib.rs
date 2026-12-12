@@ -48,7 +48,7 @@ use nineto5_ast::{
     SourceScheduleHeader, ValueExpr,
 };
 #[cfg(feature = "parser")]
-use nineto5_core::{cells_for_width, encode_f14, pack_u32_7, weekday_of, U14, U14_MAX, U7};
+use nineto5_core::{cells_for_width, encode_f14, pack_u32_7, u14, u7, weekday_of, U14_MAX};
 #[cfg(feature = "parser")]
 use nineto5_lang::{day_to_iso, ScheduleHeaderValue};
 #[cfg(feature = "parser")]
@@ -77,7 +77,7 @@ pub struct SyscallMapping {
 #[cfg(feature = "parser")]
 #[derive(Debug, Clone)]
 pub struct SyscallDefinition {
-    pub id: U14,
+    pub id: u14,
     pub inputs: Vec<TypeExpr>,
     pub outputs: Vec<TypeExpr>,
 }
@@ -112,7 +112,8 @@ fn builtin_syscall_signature(syscall: nineto5_lang::Syscall) -> SyscallSignature
     const I14: &[TypeExpr] = &[TypeExpr::I14];
     const F14: &[TypeExpr] = &[TypeExpr::F14];
     const CHAR: &[TypeExpr] = &[TypeExpr::Char];
-    const TIME: &[TypeExpr] = &[TypeExpr::U7, TypeExpr::U7, TypeExpr::U7];
+    // Built-in host record ID 128 is the Bcd type registered by Compiler.
+    const TIME: &[TypeExpr] = &[TypeExpr::Record(128)];
     const MILLIS: &[TypeExpr] = &[TypeExpr::U14, TypeExpr::U14];
     const NUMERIC: &[TypeExpr] = &[
         TypeExpr::U7,
@@ -180,7 +181,7 @@ impl SyscallMapping {
     }
 
     /// Add a syscall without a declared typed stack contract.
-    pub fn insert(&mut self, name: String, id: U14) -> Option<SyscallDefinition> {
+    pub fn insert(&mut self, name: String, id: u14) -> Option<SyscallDefinition> {
         self.entries.insert(
             name,
             SyscallDefinition {
@@ -195,7 +196,7 @@ impl SyscallMapping {
     pub fn insert_typed(
         &mut self,
         name: String,
-        id: U14,
+        id: u14,
         inputs: impl Into<Vec<TypeExpr>>,
         outputs: impl Into<Vec<TypeExpr>>,
     ) -> Option<SyscallDefinition> {
@@ -232,7 +233,7 @@ impl SyscallMapping {
 pub struct LinkedRecordField {
     pub name: String,
     pub kind: TypeExpr,
-    pub offset: U14,
+    pub offset: u14,
 }
 
 #[cfg(feature = "parser")]
@@ -242,7 +243,9 @@ pub struct LinkedRecordType {
     pub name: String,
     pub schedule: String,
     pub fields: Vec<LinkedRecordField>,
-    pub span: U14,
+    pub span: u14,
+    /// Stable host ABI tag for a host-provided record type.
+    pub host_tag: Option<u8>,
 }
 
 /// Compiler-local calendar location; runtime code addresses day and hour
@@ -250,7 +253,7 @@ pub struct LinkedRecordType {
 #[cfg(feature = "parser")]
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
 pub(crate) struct SlotAddress {
-    pub day: U14,
+    pub day: u14,
     pub hour: u8,
 }
 
@@ -258,7 +261,7 @@ pub(crate) struct SlotAddress {
 impl SlotAddress {
     pub(crate) fn at_index(day: i32, hour: u8) -> Self {
         Self {
-            day: day as U14,
+            day: day as u14,
             hour,
         }
     }
@@ -284,13 +287,13 @@ fn source_schedule_version(header: &SourceScheduleHeader) -> Option<String> {
 #[cfg(feature = "parser")]
 fn source_schedule_calendar_type(
     header: &SourceScheduleHeader,
-) -> Option<nineto5_lang::CalendarType> {
+) -> Option<nineto5_lang::MemoryType> {
     header
         .extra
         .get("memory")
         .or_else(|| header.extra.get("calendar"))
         .and_then(serde_json::Value::as_str)
-        .and_then(nineto5_lang::CalendarType::parse)
+        .and_then(nineto5_lang::MemoryType::parse)
 }
 
 /// Find the source position for the next authored instruction by matching its
@@ -300,7 +303,7 @@ fn source_location_for_instruction(
     source: &str,
     next_line: &mut usize,
     raw: &str,
-) -> Option<(u32, u32, u32)> {
+) -> Option<(usize, usize, usize)> {
     for (line_index, source_line) in source.lines().enumerate().skip(*next_line) {
         let line = source_line.trim();
         if line.is_empty() || line.starts_with('#') {
@@ -322,11 +325,7 @@ fn source_location_for_instruction(
             *next_line = line_index + 1;
             let byte_column = source_line.find(raw)?;
             let column = source_line[..byte_column].chars().count() + 1;
-            return Some((
-                u32::try_from(line_index + 1).ok()?,
-                u32::try_from(column).ok()?,
-                u32::try_from(raw.chars().count()).ok()?,
-            ));
+            return Some((line_index + 1, column, raw.chars().count()));
         }
     }
     None
@@ -360,7 +359,7 @@ pub use days::{
 pub use lower::{
     lower_address, lower_instruction_with, lower_instruction_with_record_fields, lower_unlinked,
 };
-pub use nineto5_lang::{Calendar32k, CalendarType, Label, Package, SourceMapLabel};
+pub use nineto5_lang::{Calendar32k, Label, MemoryType, Package, SourceMapLabel};
 #[cfg(feature = "parser")]
 pub use nineto5_lang::{Schedule, ScheduleHeader};
 #[cfg(feature = "packer")]
@@ -530,14 +529,15 @@ pub fn load_calendar(calendar: Schedule) -> Package {
 pub fn load_calendar_named(entry_key: &str, calendar: Schedule) -> Package {
     let mut compiler = Compiler::new();
     compiler.profile_selection = Some(calendar.header.calendar_type);
-    compiler.calendar_type = nineto5_lang::CalendarType::Vec;
+    compiler.calendar_type = nineto5_lang::MemoryType::Vec;
     let mut entry_schedule = calendar;
     if entry_schedule.span == 0 {
         let base = compiler.layout_cursor.max(0);
         entry_schedule.start =
-            U14::try_from(base).expect("new schedule start is within the 14-bit calendar range");
-        entry_schedule.span = (U14_MAX as i32 - base).max(0) as u32;
-        compiler.layout_cursor = base + entry_schedule.span as i32;
+            u14::try_from(base).expect("new schedule start is within the 14-bit calendar range");
+        entry_schedule.span = u14::try_from((U14_MAX as i32 - base).max(0))
+            .expect("schedule span is within the 14-bit calendar range");
+        compiler.layout_cursor = base + i32::from(entry_schedule.span);
     }
     let entry = compiler.insert_schedule(entry_key, entry_schedule);
     compiler.entry = entry;
@@ -1040,6 +1040,120 @@ pub fn compile_packer_with_setup(
 
 #[cfg(feature = "parser")]
 impl Compiler {
+    /// Register a host-defined record type for schedules compiled by this
+    /// session. Host tags 12..=127 are stable ABI identities; tag 11 remains
+    /// reserved for source-defined generic records. Field types may refer to
+    /// previously registered host records using their returned record ID.
+    pub fn register_host_record_type(
+        &mut self,
+        name: impl Into<String>,
+        tag: u8,
+        fields: Vec<(String, TypeExpr)>,
+    ) -> Result<u16> {
+        let name = name.into();
+        ensure!(!name.is_empty(), "host record name cannot be empty");
+        ensure!(
+            (12..=127).contains(&tag),
+            "host record tags must be in the range 12..=127"
+        );
+        ensure!(
+            !self.record_names.contains_key(&name),
+            "duplicate record type {name:?}"
+        );
+        ensure!(
+            !self
+                .record_types
+                .iter()
+                .any(|record| record.host_tag == Some(tag)),
+            "duplicate host record tag {tag}"
+        );
+        ensure!(
+            fields.len() <= 128,
+            "host record {name} has more than 128 fields"
+        );
+
+        let type_id = 128 + u16::from(tag - 12);
+        let mut linked_fields = Vec::with_capacity(fields.len());
+        let mut offset = 0u16;
+        let mut names = BTreeSet::new();
+        for (field_name, kind) in fields {
+            ensure!(
+                names.insert(field_name.clone()),
+                "duplicate field {field_name} in host record {name}"
+            );
+            let span = label_storage_span(kind, &self.record_types).with_context(|| {
+                format!("invalid type for host record field {name}.{field_name}")
+            })?;
+            ensure!(
+                span > 0,
+                "host record field {name}.{field_name} has zero span"
+            );
+            linked_fields.push(LinkedRecordField {
+                name: field_name,
+                kind,
+                offset,
+            });
+            offset = offset
+                .checked_add(span)
+                .context("host record span exceeds u14")?;
+        }
+        ensure!(
+            offset > 0,
+            "host record {name} must have at least one field"
+        );
+
+        self.record_types
+            .resize_with(type_id as usize + 1, || LinkedRecordType {
+                name: String::new(),
+                schedule: String::new(),
+                fields: Vec::new(),
+                span: 0,
+                host_tag: None,
+            });
+        self.record_types[type_id as usize] = LinkedRecordType {
+            name: name.clone(),
+            schedule: String::new(),
+            fields: linked_fields,
+            span: offset,
+            host_tag: Some(tag),
+        };
+        self.record_names.insert(name, type_id);
+        Ok(type_id)
+    }
+
+    fn reserve_source_record(&mut self, name: &str, schedule: &str) -> Result<u16> {
+        ensure!(
+            !self
+                .record_names
+                .get(name)
+                .and_then(|id| self.record_types.get(usize::from(*id)))
+                .is_some_and(|record| record.host_tag.is_some()),
+            "record type {name:?} is reserved by the host"
+        );
+        let type_id = self.source_record_count;
+        ensure!(type_id < 128, "record type table exceeds 128 entries");
+        self.source_record_count += 1;
+        if self.record_types.len() <= type_id as usize {
+            self.record_types
+                .resize_with(type_id as usize + 1, || LinkedRecordType {
+                    name: String::new(),
+                    schedule: String::new(),
+                    fields: Vec::new(),
+                    span: 0,
+                    host_tag: None,
+                });
+        }
+        self.record_types[type_id as usize] = LinkedRecordType {
+            name: name.to_owned(),
+            schedule: schedule.to_owned(),
+            fields: Vec::new(),
+            span: 0,
+            host_tag: None,
+        };
+        self.record_names.insert(name.to_owned(), type_id);
+        Ok(type_id)
+    }
+
     /// Read the entry schedule header without consuming the source packer.
     pub fn entry_schedule_header(&mut self) -> Result<nineto5_ast::SourceScheduleHeader> {
         let mut header = self
@@ -1099,15 +1213,7 @@ impl Compiler {
                 "duplicate record type {:?}",
                 record.name
             );
-            let type_id = self.record_types.len() as u16;
-            ensure!(type_id < 128, "record type table exceeds 128 entries");
-            self.record_names.insert(record.name.clone(), type_id);
-            self.record_types.push(LinkedRecordType {
-                name: record.name.clone(),
-                schedule: key.clone(),
-                fields: Vec::new(),
-                span: 0,
-            });
+            let type_id = self.reserve_source_record(&record.name, &key)?;
             pending.push((type_id, record.clone()));
         }
         while !pending.is_empty() {
@@ -1186,6 +1292,7 @@ impl Compiler {
                     schedule: key.clone(),
                     fields,
                     span: offset,
+                    host_tag: None,
                 };
             }
             ensure!(
@@ -1195,7 +1302,7 @@ impl Compiler {
             pending = deferred;
         }
 
-        let authored_days = source_days_with_records(&schedule.body, &self.record_types);
+        let authored_days = source_days_with_records(&schedule.body, &self.record_types)?;
 
         let mut shell = Schedule::new();
         shell.header.name =
@@ -1261,7 +1368,7 @@ impl Compiler {
 
         let original_schedule_for_values = schedule.clone();
         schedule.body.entries.retain(|entry| !is_value_label(entry));
-        resolve_schedule_days_with_records(&mut schedule, &self.record_types);
+        resolve_schedule_days_with_records(&mut schedule, &self.record_types)?;
         self.layout_schedule(
             &key,
             &schedule,
@@ -1340,7 +1447,7 @@ impl Compiler {
                 );
                 self.set_data_byte(
                     day,
-                    U7::try_from(type_index).context("label type index exceeds seven bits")?,
+                    u7::try_from(type_index).context("label type index exceeds seven bits")?,
                     source_day,
                 );
                 for (offset, byte) in bytes.into_iter().enumerate() {
@@ -1394,12 +1501,12 @@ impl Compiler {
                 .as_str()
                 .context("entry schedule header `memory` must be a string")?;
             Some(
-                nineto5_lang::CalendarType::parse(name)
+                nineto5_lang::MemoryType::parse(name)
                     .with_context(|| format!("unsupported calendar type {name:?}"))?,
             )
         } else if let Some(Some(profile)) = self.profile_selection {
             Some(profile)
-        } else if self.calendar_type != nineto5_lang::CalendarType::default() {
+        } else if self.calendar_type != nineto5_lang::MemoryType::default() {
             Some(self.calendar_type)
         } else {
             None
@@ -1407,7 +1514,7 @@ impl Compiler {
         self.profile_selection = Some(requested_profile);
         // Compile in an unbounded Vec layout first. A concrete profile is
         // selected only after the complete ROM and RAM requirements are known.
-        self.calendar_type = nineto5_lang::CalendarType::Vec;
+        self.calendar_type = nineto5_lang::MemoryType::Vec;
         let entry_key = loaded.schedule.header.name.clone();
         validate_schedule_name(&entry_key)?;
         // Load the complete graph before assigning user label indices or
@@ -1443,15 +1550,7 @@ impl Compiler {
                     "duplicate record type {:?}",
                     record.name
                 );
-                let type_id = self.record_types.len() as u16;
-                ensure!(type_id < 128, "record type table exceeds 128 entries");
-                self.record_names.insert(record.name.clone(), type_id);
-                self.record_types.push(LinkedRecordType {
-                    name: record.name.clone(),
-                    schedule: schedule.header.name.clone(),
-                    fields: Vec::new(),
-                    span: 0,
-                });
+                let type_id = self.reserve_source_record(&record.name, &schedule.header.name)?;
                 record_declarations.push((type_id, record.clone()));
             }
         }
@@ -1534,6 +1633,7 @@ impl Compiler {
                     schedule: schedule_name,
                     fields,
                     span: offset,
+                    host_tag: None,
                 };
             }
             ensure!(
@@ -1545,12 +1645,12 @@ impl Compiler {
         let authored_days: HashMap<String, Vec<u32>> = sources
             .iter()
             .map(|(schedule, _)| {
-                (
+                Ok((
                     schedule.header.name.clone(),
-                    source_days_with_records(&schedule.body, &self.record_types),
-                )
+                    source_days_with_records(&schedule.body, &self.record_types)?,
+                ))
             })
-            .collect();
+            .collect::<Result<_>>()?;
         for (schedule, _) in &sources {
             if let Some(index) = self.schedule_index(&schedule.header.name) {
                 self.schedules[index as usize].source_start_day = authored_days
@@ -1616,7 +1716,7 @@ impl Compiler {
             let key = schedule.header.name.clone();
             let original_schedule = schedule.clone();
             schedule.body.entries.retain(|entry| !is_value_label(entry));
-            resolve_schedule_days_with_records(&mut schedule, &self.record_types);
+            resolve_schedule_days_with_records(&mut schedule, &self.record_types)?;
             let include_source_map = self.include_source_map;
             let include_source = self.include_source;
             self.layout_schedule(&key, &schedule, &source, include_source_map, include_source)?;
@@ -1691,7 +1791,7 @@ impl Compiler {
             .collect();
         cal.header.author = schedule.header.author.clone();
         cal.header.blurb = optional_blurb(&schedule.header.blurb);
-        cal.source_start_day = source_days_with_records(&schedule.body, &compiler.record_types)
+        cal.source_start_day = source_days_with_records(&schedule.body, &compiler.record_types)?
             .into_iter()
             .min()
             .unwrap_or(0);
@@ -1705,11 +1805,12 @@ impl Compiler {
             end <= U14_MAX as i32,
             "schedule {key:?} exceeds the calendar address range (top day is reserved for the stack)"
         );
-        let span = (end - base).max(0) as u32;
+        let span = u14::try_from((end - base).max(0))
+            .context("schedule span exceeds the 14-bit calendar range")?;
 
         {
             let cal = &mut compiler.schedules[index as usize];
-            cal.start = U14::try_from(base)
+            cal.start = u14::try_from(base)
                 .context("schedule start exceeds the 14-bit calendar address range")?;
             cal.span = span;
         }
@@ -1735,12 +1836,12 @@ fn label_kind(value: Option<&HeaderValue>) -> TypeExpr {
         HeaderValue::Expression(value) => value_expr_kind(value).unwrap_or(TypeExpr::Label),
         HeaderValue::String(_) => {
             let len = header_value_bytes(value, true, &[])
-                .map(|bytes| bytes.len().max(1).min(U14_MAX as usize) as U14)
+                .map(|bytes| bytes.len().max(1).min(U14_MAX as usize) as u14)
                 .unwrap_or(1);
             TypeExpr::ArrayChar(len)
         }
         HeaderValue::Array { value: elem, len } => {
-            let len = (*len).min(U14_MAX as u32) as U14;
+            let len = (*len).min(U14_MAX as u32) as u14;
             match elem.as_ref() {
                 HeaderValue::Bool(_) => TypeExpr::ArrayBool(len),
                 HeaderValue::Char(_) => TypeExpr::ArrayChar(len),
@@ -1753,7 +1854,7 @@ fn label_kind(value: Option<&HeaderValue>) -> TypeExpr {
             }
         }
         HeaderValue::ArrayValues(values) => {
-            let len = values.len().min(U14_MAX as usize) as U14;
+            let len = values.len().min(U14_MAX as usize) as u14;
             match values.first() {
                 Some(HeaderValue::Bool(_)) => TypeExpr::ArrayBool(len),
                 Some(HeaderValue::Char(_)) => TypeExpr::ArrayChar(len),
@@ -1790,7 +1891,7 @@ fn value_expr_kind(value: &ValueExpr) -> Option<TypeExpr> {
 #[cfg(feature = "parser")]
 fn record_path_override_kind(name: &str, record_names: &HashMap<String, u16>) -> Option<TypeExpr> {
     record_field_kind(name, record_names).or_else(|| {
-        let suffix = name.strip_prefix("U14")?;
+        let suffix = name.strip_prefix("u14")?;
         if !suffix.is_empty() && !suffix.starts_with('[') && !suffix.starts_with('*') {
             return None;
         }
@@ -1807,7 +1908,7 @@ fn record_field_kind(name: &str, record_names: &HashMap<String, u16>) -> Option<
         let count = if count.is_empty() {
             0
         } else {
-            let count = count.parse::<U14>().ok()?;
+            let count = count.parse::<u14>().ok()?;
             if count == 0 {
                 return None;
             }
@@ -1877,7 +1978,7 @@ impl Compiler {
                 .record_names
                 .get(name)
                 .copied()
-                .map(|id| TypeExpr::ArrayRecord(id, (*len).min(U14_MAX as u32) as U14))
+                .map(|id| TypeExpr::ArrayRecord(id, (*len).min(U14_MAX as u32) as u14))
                 .unwrap_or(TypeExpr::Label),
             Some(HeaderValue::Expression(value)) => {
                 value_expr_kind(value).unwrap_or(TypeExpr::Label)
@@ -1919,7 +2020,7 @@ impl Compiler {
 }
 
 #[cfg(feature = "parser")]
-fn with_array_count(kind: TypeExpr, count: U14) -> Option<TypeExpr> {
+fn with_array_count(kind: TypeExpr, count: u14) -> Option<TypeExpr> {
     use TypeExpr as T;
     if kind.is_pointer() {
         return with_array_count(kind.pointer_target()?, count)?.pointer_kind();
@@ -1937,7 +2038,7 @@ fn with_array_count(kind: TypeExpr, count: U14) -> Option<TypeExpr> {
 }
 
 #[cfg(feature = "parser")]
-fn infer_array_size(value: Option<&HeaderValue>, records: &[LinkedRecordType]) -> Result<U14> {
+fn infer_array_size(value: Option<&HeaderValue>, records: &[LinkedRecordType]) -> Result<u14> {
     let count = match value {
         Some(value @ HeaderValue::String(_)) => header_value_bytes(value, true, records)?.len(),
         Some(HeaderValue::Array { len, .. }) | Some(HeaderValue::ArrayRecord { len, .. }) => {
@@ -1948,13 +2049,13 @@ fn infer_array_size(value: Option<&HeaderValue>, records: &[LinkedRecordType]) -
     };
     ensure!(
         count <= usize::from(U14_MAX),
-        "inferred array size exceeds the U14 limit"
+        "inferred array size exceeds the u14 limit"
     );
-    Ok(count as U14)
+    Ok(count as u14)
 }
 
 #[cfg(feature = "parser")]
-fn label_storage_span(kind: TypeExpr, records: &[LinkedRecordType]) -> Result<U14> {
+fn label_storage_span(kind: TypeExpr, records: &[LinkedRecordType]) -> Result<u14> {
     Ok(match kind {
         TypeExpr::Record(type_id) => {
             records
@@ -1973,7 +2074,7 @@ fn label_storage_span(kind: TypeExpr, records: &[LinkedRecordType]) -> Result<U1
 }
 
 #[cfg(feature = "parser")]
-fn decode_f14_value(value: nineto5_core::F14) -> Result<f32> {
+fn decode_f14_value(value: nineto5_core::f14) -> Result<f32> {
     let half = value.bits() << 2;
     let sign = u32::from(half & 0x8000) << 16;
     let exponent = (half >> 10) & 0x1f;
@@ -2041,7 +2142,7 @@ impl Compiler {
             .or_else(|| self.global_labels.get(label).copied())
     }
 
-    fn resolve_type_index(&mut self, owner: &str, name: &str) -> Result<U14> {
+    fn resolve_type_index(&mut self, owner: &str, name: &str) -> Result<u14> {
         let kind = record_field_kind(name, &self.record_names).or_else(|| {
             let index = self.label_index_for_expression(owner, name)?;
             self.label_kinds.get(index as usize).copied().flatten()
@@ -2051,7 +2152,7 @@ impl Compiler {
             .with_context(|| format!("registering type for typeof({name})"))
     }
 
-    fn resolve_span(&self, owner: &str, name: &str) -> Result<U14> {
+    fn resolve_span(&self, owner: &str, name: &str) -> Result<u14> {
         let kind = record_field_kind(name, &self.record_names).or_else(|| {
             let index = self.label_index_for_expression(owner, name)?;
             self.label_kinds.get(index as usize).copied().flatten()
@@ -2061,7 +2162,7 @@ impl Compiler {
             .with_context(|| format!("cannot determine span({name})"))
     }
 
-    fn resolve_length(&self, owner: &str, name: &str) -> Result<U14> {
+    fn resolve_length(&self, owner: &str, name: &str) -> Result<u14> {
         let kind = record_field_kind(name, &self.record_names).or_else(|| {
             let index = self.label_index_for_expression(owner, name)?;
             self.label_kinds.get(index as usize).copied().flatten()
@@ -2110,7 +2211,7 @@ impl Compiler {
             ValueExpr::Bool(value) => HeaderValue::Bool(*value),
             ValueExpr::Char(value) => HeaderValue::Char(*value),
             ValueExpr::Int(value) => HeaderValue::U14(*value),
-            ValueExpr::SignedInt(value) => HeaderValue::I14(value.get()),
+            ValueExpr::SignedInt(value) => HeaderValue::I14(*value),
             ValueExpr::Float(value) => HeaderValue::F14(decode_f14_value(*value)?),
             ValueExpr::Syscall(name) => {
                 let mapping = self.syscall_mapping.clone().unwrap_or_default();
@@ -2127,7 +2228,7 @@ impl Compiler {
                     (0..=i32::from(U14_MAX)).contains(&day),
                     "header label reference is outside the 14-bit address range"
                 );
-                HeaderValue::U14(day as U14)
+                HeaderValue::U14(day as u14)
             }
             ValueExpr::AddressLength { addr } => {
                 let (_, _, kind) = self.resolve_header_address(owner, addr)?;
@@ -2166,7 +2267,7 @@ impl Compiler {
                         };
                         HeaderValue::I14(signed as i16)
                     }
-                    TypeExpr::U14 => HeaderValue::U14(bits as U14),
+                    TypeExpr::U14 => HeaderValue::U14(bits as u14),
                     _ => HeaderValue::Byte((bits & 0x7f) as u8),
                 }
             }
@@ -2371,10 +2472,10 @@ impl Compiler {
         }
         let schedule = self
             .label_sources
-            .get(&(index as U14))
+            .get(&(index as u14))
             .map(|source| source.schedule)
             .context("header address has no owning schedule")?;
-        Ok(self.schedule_byte_at(schedule, day))
+        Ok(self.schedule_byte_at(usize::try_from(schedule).unwrap_or(usize::MAX), day))
     }
 }
 
@@ -2446,7 +2547,7 @@ impl Compiler {
             .schedule_index(key)
             .unwrap_or_else(|| panic!("schedule calendar inserted"));
         let day =
-            U14::try_from(day).context("label address is outside the 14-bit calendar range")?;
+            u14::try_from(day).context("label address is outside the 14-bit calendar range")?;
         let target = Label { day, kind: 0 };
 
         if let Some(&label_index) = compiler.labels.get(&qname) {
@@ -2485,7 +2586,7 @@ impl Compiler {
         compiler.ensure_calendar_slot(next);
         compiler.label_targets[next] = Some(target);
         compiler.label_kinds[next] = Some(kind);
-        let label_index = next as U14;
+        let label_index = next as u14;
         compiler.label_sources.insert(
             label_index,
             SourceMapLabel {
@@ -2501,7 +2602,7 @@ impl Compiler {
     }
 
     /// Allocate a forward label index with no calendar/day yet.
-    fn alloc_forward(&mut self, key: &str, name: &str) -> U14 {
+    fn alloc_forward(&mut self, key: &str, name: &str) -> u14 {
         let compiler = self;
         let qname = format!("{key}.{name}");
         if let Some(label) = compiler.labels.get(&qname) {
@@ -2565,7 +2666,7 @@ impl Compiler {
             ensure!(
                 entry.value.is_none() || entry.slots.is_empty(),
                 "{}: a day header with a value cannot have day content",
-                day_to_iso(entry_day)
+                day_to_iso(source_day)
             );
 
             if let Some(name) = &entry.label {
@@ -2596,11 +2697,11 @@ impl Compiler {
                     nineto5_ast::assign_slot_positions(&entry.slots).map_err(|error| {
                         anyhow::anyhow!(
                             "assigning event times on {}: {error}",
-                            day_to_iso(entry_day)
+                            day_to_iso(source_day)
                         )
                     })?;
                 if is_weekend(entry_day) {
-                    anyhow::bail!("{}: no work is allowed on weekends", day_to_iso(entry_day));
+                    anyhow::bail!("{}: no work is allowed on weekends", day_to_iso(source_day));
                 }
                 for (slot, (day_offset, hour)) in entry.slots.iter().zip(positions) {
                     // Source dates skip weekends, but compiled memory is a
@@ -2617,17 +2718,17 @@ impl Compiler {
                             Ok(bytecode) => bytecode,
                             Err(error) => {
                                 let (line, column, length) = source_location.unwrap_or((
-                                    slot.line_no as u32,
+                                    slot.line_no,
                                     0,
-                                    slot.raw.chars().count() as u32,
+                                    slot.raw.chars().count(),
                                 ));
                                 compiler.compile_diagnostics.push(crate::CompileDiagnostic {
                                     schedule: key.to_owned(),
                                     location: nineto5_lang::SourceMapInstruction {
                                         raw: slot.raw.clone(),
-                                        line_no: line,
-                                        column,
-                                        length,
+                                        line_no: u32::try_from(line).unwrap_or(u32::MAX),
+                                        column: u32::try_from(column).unwrap_or(u32::MAX),
+                                        length: u32::try_from(length).unwrap_or(u32::MAX),
                                         source_day: source_event_day,
                                     },
                                     source_line: source
@@ -2641,16 +2742,16 @@ impl Compiler {
                             }
                         };
                     let (source_line, source_column, source_length) =
-                        source_location.unwrap_or((slot.line_no as u32, 0, 0));
+                        source_location.unwrap_or((slot.line_no, 0, 0));
                     let source_line_text = source
                         .lines()
                         .nth(source_line.saturating_sub(1) as usize)
                         .map(str::to_owned);
                     let source = include_source_map.then(|| nineto5_lang::SourceMapInstruction {
                         raw: slot.raw.clone(),
-                        line_no: source_line,
-                        column: source_column,
-                        length: source_length,
+                        line_no: u32::try_from(source_line).unwrap_or(u32::MAX),
+                        column: u32::try_from(source_column).unwrap_or(u32::MAX),
+                        length: u32::try_from(source_length).unwrap_or(u32::MAX),
                         source_day: source_event_day,
                     });
                     compiler.note_schedule_instruction(key, event_day, source_event_day);
@@ -2667,7 +2768,7 @@ impl Compiler {
             } else if let Some(value) = &entry.value {
                 let bytes = compiler
                     .header_entry_value_bytes(key, entry, value)
-                    .with_context(|| format!("{}'s declared value", day_to_iso(entry_day)))?;
+                    .with_context(|| format!("{}'s declared value", day_to_iso(source_day)))?;
                 end = end.max(day + bytes.len() as i32);
                 value_fills.push((day, bytes, source_day));
             }
@@ -2691,7 +2792,7 @@ impl Compiler {
 /// Saturday and Sunday (weekday indices 5 and 6) are not working days.
 #[cfg(feature = "parser")]
 fn is_weekend(day: i32) -> bool {
-    matches!(weekday_of(day), 5 | 6)
+    matches!(weekday_of(day as u32), 5 | 6)
 }
 
 /// Number of sequential workday positions between two authored calendar days.
@@ -2699,9 +2800,13 @@ fn is_weekend(day: i32) -> bool {
 #[cfg(feature = "parser")]
 fn workday_distance(from: i32, to: i32) -> i32 {
     fn ordinal(day: i32) -> i32 {
-        let weeks = day.div_euclid(7);
-        let weekday = day.rem_euclid(7);
-        day - (weeks * 2 + (weekday - 5).max(0))
+        // `weekday_of` accounts for the epoch starting on Thursday. A raw
+        // `day % 7` is therefore not a weekday index and can collapse
+        // adjacent schedule headers onto the same compiled day.
+        let weekday = i32::from(weekday_of(day as u32));
+        let monday = day - weekday;
+        let week = (monday + 3).div_euclid(7);
+        week * 5 + weekday.min(4)
     }
 
     ordinal(to) - ordinal(from)
@@ -2887,7 +2992,10 @@ fn record_field_value_bytes(
         };
         return Ok(pack(source.cast_to(TypeExpr::U14, value), 14));
     }
-    if let Some(element_kind) = expected.array_elem() {
+    if let Some(element_kind) = expected
+        .array_elem()
+        .filter(|_| !matches!(expected, TypeExpr::ArrayRecord(..)))
+    {
         let element_count = match expected {
             TypeExpr::ArrayU7(n)
             | TypeExpr::ArrayBool(n)
@@ -3030,9 +3138,9 @@ impl Compiler {
         lib: Option<&str>,
         name: &str,
         private_reference: &mut Option<(String, String)>,
-    ) -> U14 {
+    ) -> u14 {
         let compiler = self;
-        let find = |labels: &std::collections::HashMap<String, U14>, key: &str| {
+        let find = |labels: &std::collections::HashMap<String, u14>, key: &str| {
             labels.iter().find_map(|(qualified, &index)| {
                 let (schedule, bare) = qualified.split_once('.')?;
                 (schedule.eq_ignore_ascii_case(key) && bare == name).then_some(index)
@@ -3069,17 +3177,17 @@ mod tests {
     use super::*;
     use crate::package_display::PackageDisplay;
     use nineto5_ast::{SourceScheduleBody, SourceScheduleHeader};
-    use nineto5_lang::{Bytecode, Calendar, Memory, Package};
+    use nineto5_lang::{Bytecode, Calendar, CalendarType, CalendarTypeDescriptor, Memory, Package};
     use std::collections::BTreeMap;
 
-    fn low_rom_byte(memory: &impl Memory, index: U14) -> U7 {
-        (memory.read_rom_word(index).unwrap() & 0x7f) as U7
+    fn low_ram_byte(memory: &impl Memory, index: u14) -> u7 {
+        memory.read_ram_byte(index).unwrap()
     }
 
     fn assert_data_label(package: &Package, label: Label) {
         assert_ne!(
-            package.get_type(U14::from(label.kind)).unwrap(),
-            nineto5_lang::CalendarValueType::Label
+            package.get_type(label.kind).unwrap(),
+            nineto5_lang::CalendarTypeDescriptor::Label
         );
     }
 
@@ -3113,13 +3221,15 @@ mod tests {
 
     #[test]
     fn record_path_overrides_fold_static_offsets_into_one_encoded_step() {
-        use nineto5_lang::{CalendarValueType, RecordPathStep};
+        use nineto5_lang::{CalendarTypeDescriptor, RecordPathStep};
 
         for (suffix, expected_type) in [
-            (" as u14", CalendarValueType::U14),
-            ("", CalendarValueType::U7),
+            (" as u14", CalendarTypeDescriptor::U14),
+            ("", CalendarTypeDescriptor::U7),
         ] {
-            let source = format!("name: FoldPath\n---\nrecord Raw:\n  u7[2] prefix\n  u7 x\nrecord View:\n  u7[3] prefix\n  u7 y\nMon 30 Nov 2026 Start:\n  on (Data.x as View).y{suffix}\n  halt\nRaw Data\n");
+            let source = format!(
+                "name: FoldPath\n---\nrecord Raw:\n  u7[2] prefix\n  u7 x\nrecord View:\n  u7[3] prefix\n  u7 y\nMon 30 Nov 2026 Start:\n  on (Data.x as View).y{suffix}\n  halt\nRaw Data\n"
+            );
             let package = compile_packer(MemPacker::new(source, BTreeMap::new())).unwrap();
             let words = package.calendar_words();
             let pc = usize::from(package.metadata().start_address);
@@ -3133,7 +3243,7 @@ mod tests {
             assert_eq!(words[path + 2], RecordPathStep::Stop as u16);
             let type_index = words[path + 3];
             assert_eq!(
-                CalendarValueType::from_slice(type_index, &package.types()),
+                package.types().get(usize::from(type_index)).copied(),
                 Some(expected_type)
             );
         }
@@ -3142,14 +3252,14 @@ mod tests {
     #[test]
     fn record_path_type_overrides_can_be_nested_and_executed() {
         use nineto5_lang::{Machine, MachineOptions, MachineStatus};
-        let source = "name: CastTest\n---\nrecord Raw:\n  u7 x\n  u7 padding\nrecord View:\n  u7 a\n  u7 y\nMon 30 Nov 2026 Start:\n  on (Data.x as View).y as u14\n  book 300\n  on Result\n  book (Data.x as View).y as U14\n  halt\nRaw Data\nu14 Result\n";
+        let source = "name: CastTest\n---\nrecord Raw:\n  u7 x\n  u7 padding\n  u7 tail\nrecord View:\n  u7 a\n  u7 y\nMon 30 Nov 2026 Start:\n  on (Data.x as View).y as u14\n  book 300\n  on Result\n  book (Data.x as View).y as u14\n  halt\nRaw Data\nu14 Result\n";
         let package = compile_packer(MemPacker::new(source, BTreeMap::new())).unwrap();
         let result = package.label_named("CastTest.Result").unwrap().day;
         let mut machine = Machine::from_bytecode_calendar(package, MachineOptions);
         run_machine(&mut machine, 100);
         assert_eq!(machine.status, MachineStatus::Halted);
-        let actual = u16::from(low_rom_byte(&machine.memory, result))
-            | (u16::from(low_rom_byte(&machine.memory, result + 1)) << 7);
+        let actual = u16::from(low_ram_byte(&machine, result + 1))
+            | (u16::from(low_ram_byte(&machine, result + 2)) << 7);
         assert_eq!(actual, 300);
         let formatted = nineto5_ast::dump::format_schedule(source).unwrap();
         assert!(formatted.contains("(Data.x as View).y as u14"));
@@ -3166,7 +3276,7 @@ mod tests {
         let mut machine = Machine::from_bytecode_calendar(package, MachineOptions);
         run_machine(&mut machine, 100);
         assert_eq!(machine.status, MachineStatus::Halted);
-        assert_eq!(low_rom_byte(&machine.memory, output), 5);
+        assert_eq!(low_ram_byte(&machine, output + 1), 5);
 
         let source = "name: UnshelveAsTag\n---\nrecord Pair:\n  u7 low\n  u7 high\nMon 30 Nov 2026 Start:\n  on Source\n  shelve\n  on Output\n  unshelve as\n  halt\nTue 1 Dec 2026 u7 Output\nPair Source = Pair(low=5, high=2)\n";
         let package = compile_packer(MemPacker::new(source, BTreeMap::new())).unwrap();
@@ -3174,29 +3284,29 @@ mod tests {
         let mut machine = Machine::from_bytecode_calendar(package, MachineOptions);
         run_machine(&mut machine, 100);
         assert_eq!(machine.status, MachineStatus::Halted);
-        assert_eq!(low_rom_byte(&machine.memory, output), 5);
+        assert_eq!(low_ram_byte(&machine, output + 1), 5);
 
-        let source = "name: UnshelveAsAlias\n---\nMon 30 Nov 2026 Start:\n  shelve 300\n  on Output\n  unshelve as MyLabel\n  halt\nTue 1 Dec 2026 type MyLabel = u14\nu14 Output\n";
+        let source = "name: UnshelveAsAlias\n---\nMon 30 Nov 2026 Start:\n  shelve 300\n  on Output\n  unshelve as MyLabel\n  halt\nTue 1 Dec 2026 type MyLabel = typeof(u14)\nu14 Output\n";
         let package = compile_packer(MemPacker::new(source, BTreeMap::new())).unwrap();
         let output = package.label_named("UnshelveAsAlias.Output").unwrap().day;
         let mut machine = Machine::from_bytecode_calendar(package, MachineOptions);
         run_machine(&mut machine, 100);
         assert_eq!(machine.status, MachineStatus::Halted);
         assert_eq!(
-            u16::from(low_rom_byte(&machine.memory, output))
-                | (u16::from(low_rom_byte(&machine.memory, output + 1)) << 7),
+            u16::from(low_ram_byte(&machine, output + 1))
+                | (u16::from(low_ram_byte(&machine, output + 2)) << 7),
             300
         );
 
-        let source = "name: UnshelveAsField\n---\nrecord TypeBox:\n  type kind\nMon 30 Nov 2026 Start:\n  shelve 300\n  on Output\n  unshelve as Types.kind\n  halt\nTue 1 Dec 2026 TypeBox Types = TypeBox(kind=u14)\nu14 Output\n";
+        let source = "name: UnshelveAsField\n---\nrecord TypeBox:\n  type kind\nMon 30 Nov 2026 Start:\n  shelve 300\n  on Output\n  unshelve as Types.kind\n  halt\nTue 1 Dec 2026 TypeBox Types = TypeBox(kind=typeof(u14))\nu14 Output\n";
         let package = compile_packer(MemPacker::new(source, BTreeMap::new())).unwrap();
         let output = package.label_named("UnshelveAsField.Output").unwrap().day;
         let mut machine = Machine::from_bytecode_calendar(package, MachineOptions);
         run_machine(&mut machine, 100);
         assert_eq!(machine.status, MachineStatus::Halted);
         assert_eq!(
-            u16::from(low_rom_byte(&machine.memory, output))
-                | (u16::from(low_rom_byte(&machine.memory, output + 1)) << 7),
+            u16::from(low_ram_byte(&machine, output + 1))
+                | (u16::from(low_ram_byte(&machine, output + 2)) << 7),
             300
         );
     }
@@ -3210,7 +3320,7 @@ mod tests {
         let mut machine = Machine::from_bytecode_calendar(package, MachineOptions);
         run_machine(&mut machine, 100);
         assert_eq!(machine.status, MachineStatus::Halted);
-        assert_eq!(low_rom_byte(&machine.memory, bytes + 1), 42);
+        assert_eq!(low_ram_byte(&machine, bytes + 2), 42);
     }
 
     #[test]
@@ -3228,11 +3338,14 @@ mod tests {
         compile_packer(MemPacker::new(formatted, BTreeMap::new())).unwrap();
     }
 
-    fn test_slot(calendar: &Package, day: i32, hour: u32) -> Option<nineto5_lang::Bytecode> {
+    fn test_slot(
+        calendar: &Package,
+        day: nineto5_core::CalendarDay,
+        hour: u32,
+    ) -> Option<nineto5_lang::Bytecode> {
         if hour >= nineto5_lang::BITS_PER_DAY {
             return None;
         }
-        let day = U14::try_from(day).ok()?;
         let instruction = calendar.source_map.instruction_for_slot(day, hour as u8)?;
         let address = usize::from(instruction);
         let opcode_id = *calendar.rom.get(address)?;
@@ -3280,7 +3393,7 @@ mod tests {
 
     #[test]
     fn later_declarations_complete_earlier_references() {
-        let source = "name: Main\n---\nMon 01 Jan 2024 Start:\n  on Index\n  book Buffer[Index]\n  halt\nIndex = 0u7\nBuffer = [0u7; 4]\n";
+        let source = "name: Main\n---\nMon 01 Jan 2024 Start:\n  on Index\n  book Buffer[Index]\n  halt\nu7 Index = 0\nu7[4] Buffer = [0; 4]\n";
         let calendar = compile_entry(source.parse().unwrap());
         let index = calendar.label_index("Main.Index").unwrap();
         assert!(calendar.get_label(index).is_ok());
@@ -3290,52 +3403,53 @@ mod tests {
 
     #[test]
     fn instruction_region_precedes_value_regions() {
-        let source = "name: Main\n---\nMon 01 Jan 2024 Start:\n  on Index\n  book Buffer[Index]\n  halt\nIndex = 0u14\nBuffer = [3u7; 4]\n";
+        let source = "name: Main\n---\nMon 01 Jan 2024 Start:\n  on Index\n  book Buffer[Index]\n  halt\nu14 Index = 0\nu7[4] Buffer = [3; 4]\n";
         let calendar = compile_entry(source.parse().unwrap());
         let index = calendar.label_named("Main.Index").unwrap();
         let buffer = calendar.label_named("Main.Buffer").unwrap();
         assert_data_label(&calendar, index);
         assert!(usize::from(index.day) < calendar.ram.len());
-        assert_eq!(i32::from(buffer.day), i32::from(index.day) + 2);
+        assert_eq!(i32::from(buffer.day), i32::from(index.day) + 3);
         assert!(i32::from(buffer.day) + 4 <= U14_MAX as i32);
-        assert!(calendar.schedule().start_day() < i32::from(calendar.source_map.program_map_size));
-        assert_eq!(calendar.schedule().span, 1);
+        assert!(calendar.schedule().start_day() < calendar.source_map.program_map_size);
+        assert_eq!(calendar.schedule().span, 2);
         assert_eq!(
             calendar.label_location("Index"),
             Some((calendar.source_map.entry, i32::from(index.day)))
         );
         assert_eq!(
-            nineto5_lang::CalendarValueType::from_slice(u16::from(buffer.kind), &calendar.types(),),
-            Some(nineto5_lang::CalendarValueType::Array(3))
+            calendar.types().get(usize::from(buffer.kind)).copied(),
+            Some(nineto5_lang::CalendarTypeDescriptor::Array(1, 4))
         );
-        for day in i32::from(buffer.day)..i32::from(buffer.day) + 4 {
+        let ram_start = i32::from(calendar.source_map.program_map_size);
+        for day in ram_start + i32::from(buffer.day) + 1..ram_start + i32::from(buffer.day) + 5 {
             assert_eq!(calendar.get_byte(day), 3);
             assert!(calendar.get_day(day).is_none());
         }
         let loaded = Package::from_bytes(&calendar.to_bytes().unwrap()).unwrap();
-        assert_eq!(loaded.get_byte(i32::from(buffer.day)), 3);
+        assert_eq!(loaded.get_byte(ram_start + i32::from(buffer.day) + 1), 3);
     }
 
     #[test]
     fn all_dependency_instructions_precede_value_regions() {
         let sources = BTreeMap::from([(
             "lib",
-            "name: Lib\n---\nMon 01 Jan 2024 Start:\n  on Index\n  halt\nIndex = 1u7\n",
+            "name: Lib\n---\nMon 01 Jan 2024 Start:\n  on Index\n  halt\nu7 Index = 1\n",
         )]);
-        let source: SourceSchedule = "name: Main\nschedules: [lib]\n---\nMon 01 Jan 2024 Start:\n  on Lib.Index\n  halt\nBuffer = [2u14; 8]\n".parse().unwrap();
+        let source: SourceSchedule = "name: Main\nschedules: [lib]\n---\nMon 01 Jan 2024 Start:\n  on Lib.Index\n  halt\nu14[8] Buffer = [2; 8]\n".parse().unwrap();
         let calendar = compile_packer(mem_loader(source, sources)).unwrap();
         let index = calendar.label_named("Lib.Index").unwrap();
         let buffer = calendar.label_named("Main.Buffer").unwrap();
         assert_data_label(&calendar, index);
         assert!(usize::from(index.day) < calendar.ram.len());
-        assert_eq!(buffer.day, index.day + 1);
+        assert_eq!(buffer.day, index.day + 2);
         for schedule in &calendar.source_map.schedules {
             assert!(schedule.start < calendar.source_map.program_map_size);
-            assert_eq!(schedule.span, 1);
+            assert_eq!(schedule.span, 2);
         }
-        assert_eq!(calendar.get_byte(i32::from(index.day)), 1);
-        assert_eq!(calendar.get_byte(i32::from(buffer.day)), 2);
-        assert_eq!(calendar.get_byte(i32::from(buffer.day) + 1), 0);
+        assert_eq!(low_ram_byte(&calendar, index.day + 1), 1);
+        assert_eq!(low_ram_byte(&calendar, buffer.day + 1), 2);
+        assert_eq!(low_ram_byte(&calendar, buffer.day + 2), 0);
     }
 
     #[test]
@@ -3348,7 +3462,7 @@ mod tests {
             ("settle", 2),
         ] {
             let source = format!(
-                "name: Main\n---\nMon 01 Jan 2024 Wide = 300u14\nNarrow = 2u7\nGuard = 127u7\nStart:\n  on Wide\n  {op} Narrow\n  halt\n"
+                "name: Main\n---\nMon 01 Jan 2024 u14 Wide = 300\nu7 Narrow = 2\nu7 Guard = 127\nStart:\n  on Wide\n  {op} Narrow\n  halt\n"
             );
             let calendar = compile_entry(source.parse().unwrap());
             let wide = i32::from(calendar.label_named("Main.Wide").unwrap().day);
@@ -3362,34 +3476,40 @@ mod tests {
                 "{op}: {:?}",
                 machine.status
             );
-            let actual = u16::from(low_rom_byte(&machine.memory, wide as U14))
-                | (u16::from(low_rom_byte(&machine.memory, (wide + 1) as U14)) << 7);
+            let actual = u16::from(low_ram_byte(&machine, (wide + 1) as u14))
+                | (u16::from(low_ram_byte(&machine, (wide + 2) as u14)) << 7);
             assert_eq!(actual, expected, "{op}");
-            assert_eq!(low_rom_byte(&machine.memory, guard as U14), 127);
+            assert_eq!(low_ram_byte(&machine, (guard + 1) as u14), 127);
         }
     }
 
     #[test]
-    fn bare_labels_and_unlabeled_values_keep_calendar_storage() {
-        let schedule = "name: Main\n---\nMon 01 Jan 2024 Plain:\n  on Variable\n  halt\nVariable = 2u7\nTue 02 Jan 2024: = 4\n"
+    fn code_labels_and_dated_values_use_separate_memory() {
+        let schedule = "name: Main\n---\nMon 01 Jan 2024 Plain:\n  on Variable\n  halt\nu7 Variable = 2\nTue 02 Jan 2024 u7 Anonymous = 4\n"
             .parse().unwrap();
         let calendar = compile_entry(schedule);
         let data = calendar.label_named("Main.Variable").unwrap();
         let code = calendar.label_named("Main.Plain").unwrap();
         assert_data_label(&calendar, data);
         assert!(usize::from(data.day) < calendar.ram.len());
-        assert!(code.day < calendar.source_map.program_map_size);
-        assert_eq!(calendar.get_byte(i32::from(data.day)), 2);
-        assert_eq!(calendar.get_byte(i32::from(code.day) + 1), 4);
+        assert!(code.day >= calendar.program_start() as u14);
+        assert!(code.day < calendar.program_start() as u14 + calendar.source_map.opcode_end);
+        assert_eq!(low_ram_byte(&calendar, data.day + 1), 2);
+        assert_eq!(
+            calendar
+                .read_ram_byte(calendar.label_named("Main.Anonymous").unwrap().day + 1)
+                .unwrap(),
+            4
+        );
         assert!(matches!(
-            test_slot(&calendar, i32::from(code.day), 1),
+            test_slot(&calendar, calendar.schedule().start_day(), 1),
             Some(Bytecode::Halt(_))
         ));
     }
 
     #[test]
     fn inferred_data_rejects_address_space_overflow() {
-        let schedule = "name: Main\n---\nMon 01 Jan 2024 Buffer = [0u7; 16384]\n"
+        let schedule = "name: Main\n---\nMon 01 Jan 2024 u7[16384] Buffer = [0; 16384]\n"
             .parse()
             .unwrap();
         assert!(compile_packer(mem_loader(schedule, BTreeMap::new())).is_err());
@@ -3486,13 +3606,13 @@ mod tests {
     #[test]
     fn labeled_byte_value_is_written() {
         let schedule = schedule_with_body(
-            "Mon 13 Apr 1970 Flag = 1"
+            "Mon 13 Apr 1970 u7 Flag = 1"
                 .parse::<SourceScheduleBody>()
                 .unwrap(),
         );
         let calendar = compile_entry(schedule);
         let day = i32::from(calendar.label_named("Test.Flag").unwrap().day);
-        assert_eq!(calendar.get_byte(day), 1);
+        assert_eq!(low_ram_byte(&calendar, day as u14 + 1), 1);
         assert_eq!(
             calendar
                 .label_placements()
@@ -3503,14 +3623,14 @@ mod tests {
         );
         let target = calendar.label_named("Test.Flag").unwrap();
         assert_eq!(
-            nineto5_lang::CalendarValueType::from_slice(u16::from(target.kind), &calendar.types(),),
-            Some(nineto5_lang::CalendarValueType::U7)
+            calendar.types().get(usize::from(target.kind)).copied(),
+            Some(nineto5_lang::CalendarTypeDescriptor::U7)
         );
     }
 
     #[test]
     fn header_value_with_day_content_is_rejected() {
-        let error = "name: Test\n---\nMon 13 Apr 1970 Flag = 5\n  09:00 halt"
+        let error = "name: Test\n---\nMon 13 Apr 1970 u7 Flag = 5\n  09:00 halt"
             .parse::<SourceSchedule>()
             .unwrap_err();
         assert!(error.to_string().contains("cannot have day content"));
@@ -3519,14 +3639,14 @@ mod tests {
     #[test]
     fn dated_values_live_in_the_writable_value_region() {
         let schedule =
-            "name: Test\n---\nMon 13 Apr 1970 Wide = 0x0102u14\nTue 14 Apr 1970:\n  09:00 halt\n"
+            "name: Test\n---\nMon 13 Apr 1970 u14 Wide = 0x0102\nTue 14 Apr 1970:\n  09:00 halt\n"
                 .parse()
                 .unwrap();
         let calendar = compile_entry(schedule);
-        let day = i32::from(calendar.label_named("Test.Wide").unwrap().day);
-        assert!(usize::try_from(day).unwrap() < calendar.ram.len());
-        assert_eq!(calendar.get_byte(day), 2);
-        assert_eq!(calendar.get_byte(day + 1), 2);
+        let day = calendar.label_named("Test.Wide").unwrap().day;
+        assert!(usize::from(day) < calendar.ram.len());
+        assert_eq!(low_ram_byte(&calendar, day + 1), 2);
+        assert_eq!(low_ram_byte(&calendar, day + 2), 2);
         assert!(!matches!(
             test_slot(&calendar, day + 1, 0),
             Some(Bytecode::Halt(_))
@@ -3535,56 +3655,71 @@ mod tests {
 
     #[test]
     fn labeled_header_keeps_kind_and_derived_span() {
-        let schedule = "name: Test\n---\nMon 13 Apr 1970 Seed = 0u14\nNext:\n  09:00 halt\n"
+        let schedule = "name: Test\n---\nMon 13 Apr 1970 u14 Seed = 0\nNext:\n  09:00 halt\n"
             .parse::<SourceSchedule>()
             .unwrap();
         let calendar = compile_entry(schedule);
         let target = calendar.label_named("Test.Seed").unwrap();
         assert_eq!(
-            nineto5_lang::CalendarValueType::from_slice(u16::from(target.kind), &calendar.types(),),
-            Some(nineto5_lang::CalendarValueType::U14)
+            calendar.types().get(usize::from(target.kind)).copied(),
+            Some(nineto5_lang::CalendarTypeDescriptor::U14)
         );
-        assert_eq!(
-            nineto5_lang::CalendarValueType::span_at(
-                u16::from(target.kind),
-                calendar.type_spans(),
-            )
-            .unwrap(),
-            2
-        );
+        assert_eq!(calendar.types()[usize::from(target.kind)].type_span(), 3);
     }
 
     #[test]
     fn array_label_keeps_element_typed_kind_and_span() {
-        let schedule = "name: Test\n---\nMon 13 Apr 1970 Screen = [0u7; 10]\nNext:\n  09:00 halt\n"
-            .parse::<SourceSchedule>()
-            .unwrap();
+        let schedule =
+            "name: Test\n---\nMon 13 Apr 1970 u7[10] Screen = [0; 10]\nNext:\n  09:00 halt\n"
+                .parse::<SourceSchedule>()
+                .unwrap();
         let calendar = compile_entry(schedule);
         let target = calendar.label_named("Test.Screen").unwrap();
         assert_eq!(
-            nineto5_lang::CalendarValueType::from_slice(u16::from(target.kind), &calendar.types(),),
-            Some(nineto5_lang::CalendarValueType::Array(3))
+            calendar.types().get(usize::from(target.kind)).copied(),
+            Some(nineto5_lang::CalendarTypeDescriptor::Array(
+                calendar
+                    .get_type_index(&CalendarTypeDescriptor::U7)
+                    .unwrap(),
+                10
+            ))
         );
         assert_eq!(
             calendar.types()[usize::from(target.kind)],
-            nineto5_lang::CalendarValueType::Array(3)
+            nineto5_lang::CalendarTypeDescriptor::Array(
+                calendar
+                    .get_type_index(&CalendarTypeDescriptor::U7)
+                    .unwrap(),
+                10
+            )
         );
-        assert_eq!(calendar.type_spans()[usize::from(target.kind)], 10);
+        assert_eq!(calendar.types()[usize::from(target.kind)].type_span(), 11);
 
-        let schedule = "name: Test\n---\nMon 13 Apr 1970 Words = [0u14; 3]\nNext:\n  09:00 halt\n"
-            .parse::<SourceSchedule>()
-            .unwrap();
+        let schedule =
+            "name: Test\n---\nMon 13 Apr 1970 u14[3] Words = [0; 3]\nNext:\n  09:00 halt\n"
+                .parse::<SourceSchedule>()
+                .unwrap();
         let calendar = compile_entry(schedule);
         let target = calendar.label_named("Test.Words").unwrap();
         assert_eq!(
-            nineto5_lang::CalendarValueType::from_slice(u16::from(target.kind), &calendar.types(),),
-            Some(nineto5_lang::CalendarValueType::Array(5))
+            calendar.types().get(usize::from(target.kind)).copied(),
+            Some(nineto5_lang::CalendarTypeDescriptor::Array(
+                calendar
+                    .get_type_index(&CalendarTypeDescriptor::U14)
+                    .unwrap(),
+                6
+            ))
         );
         assert_eq!(
             calendar.types()[usize::from(target.kind)],
-            nineto5_lang::CalendarValueType::Array(5)
+            nineto5_lang::CalendarTypeDescriptor::Array(
+                calendar
+                    .get_type_index(&CalendarTypeDescriptor::U14)
+                    .unwrap(),
+                6
+            )
         );
-        assert_eq!(calendar.type_spans()[usize::from(target.kind)], 6);
+        assert_eq!(calendar.types()[usize::from(target.kind)].type_span(), 7);
     }
 
     #[test]
@@ -3605,7 +3740,7 @@ mod tests {
         // After an explicit 11:00, the next omitted time skips lunch to 13:00.
         assert!(matches!(
             test_slot(&calendar, day, 3),
-            Some(Bytecode::DispatchSyscall(id)) if id == 3
+            Some(Bytecode::DispatchSyscall(id)) if id == nineto5_lang::Syscall::Break as u8
         ));
         assert!(test_slot(&calendar, day, 1).is_none());
     }
@@ -3650,17 +3785,17 @@ mod tests {
 
     #[test]
     fn weekend_allows_valued_labels() {
-        let valued = "name: Test\n---\nSat 18 Apr 1970 Flag = 3\n"
+        let valued = "name: Test\n---\nSat 18 Apr 1970 u7 Flag = 3\n"
             .parse::<SourceSchedule>()
             .unwrap();
         let calendar = compile_entry(valued);
         let day = i32::from(calendar.label_named("Test.Flag").unwrap().day);
-        assert_eq!(calendar.get_byte(day), 3);
+        assert_eq!(low_ram_byte(&calendar, day as u14 + 1), 3);
     }
 
     #[test]
     fn dated_values_do_not_delay_instruction_layout() {
-        let schedule = "name: Test\n---\nMon 13 Apr 1970 Register = 0u14\nNext:\n  09:00 halt\n"
+        let schedule = "name: Test\n---\nMon 13 Apr 1970 u14 Register = 0\nNext:\n  09:00 halt\n"
             .parse()
             .unwrap();
         let calendar = compile_entry(schedule);
@@ -3675,7 +3810,7 @@ mod tests {
 
     #[test]
     fn all_value_labels_share_the_ram_region() {
-        let schedule = "name: Test\n---\nMon 13 Apr 1970 Dated = 1u14\nWed 15 Apr 1970 Relative = 2u14\nPacked = 3u14\nStart:\n  halt\n".parse().unwrap();
+        let schedule = "name: Test\n---\nMon 13 Apr 1970 u14 Dated = 1\nWed 15 Apr 1970 u14 Relative = 2\nu14 Packed = 3\nStart:\n  halt\n".parse().unwrap();
         let calendar = compile_entry(schedule);
         for name in ["Test.Dated", "Test.Relative"] {
             let label = calendar.label_named(name).unwrap();
@@ -3685,22 +3820,22 @@ mod tests {
         let packed = calendar.label_named("Test.Packed").unwrap();
         assert_data_label(&calendar, packed);
         assert!(usize::from(packed.day) < calendar.ram.len());
-        assert_eq!(calendar.get_byte(i32::from(packed.day)), 3);
+        assert_eq!(low_ram_byte(&calendar, packed.day + 1), 3);
     }
 
     #[test]
     fn labeled_character_array_is_nul_terminated() {
         let schedule = schedule_with_body(
-            "Mon 13 Apr 1970 Greeting = \"hi\\n\""
+            "Mon 13 Apr 1970 char[4] Greeting = \"hi\\n\""
                 .parse::<SourceScheduleBody>()
                 .unwrap(),
         );
         let calendar = compile_entry(schedule);
         let day = i32::from(calendar.label_named("Test.Greeting").unwrap().day);
-        assert_eq!(calendar.get_byte(day), b'h');
-        assert_eq!(calendar.get_byte(day + 1), b'i');
-        assert_eq!(calendar.get_byte(day + 2), b'\n');
-        assert!(calendar.get_day(day + 3).is_none());
+        assert_eq!(low_ram_byte(&calendar, day as u14 + 1), b'h');
+        assert_eq!(low_ram_byte(&calendar, day as u14 + 2), b'i');
+        assert_eq!(low_ram_byte(&calendar, day as u14 + 3), b'\n');
+        assert_eq!(low_ram_byte(&calendar, day as u14 + 4), 0);
         assert_eq!(
             calendar
                 .label_placements()
@@ -3755,7 +3890,7 @@ mod tests {
                 .unwrap(),
         };
         let calendar = compile_packer(mem_loader(schedule, sources)).unwrap();
-        assert!(calendar.schedule_named("print").is_some());
+        assert!(calendar.schedule_named("Print").is_some());
         assert!(matches!(
             test_slot(&calendar, calendar.schedule().start_day(), 1),
             Some(Bytecode::Halt(_))
@@ -3763,7 +3898,7 @@ mod tests {
         assert!(matches!(
             test_slot(
                 &calendar,
-                calendar.schedule_named("print").unwrap().start_day(),
+                calendar.schedule_named("Print").unwrap().start_day(),
                 0,
             ),
             Some(Bytecode::Halt(_))
@@ -3780,9 +3915,10 @@ mod tests {
             ),
             ("trig", "name: Trig\n---\nMon 13 Apr 1970:\n  09:00 halt\n"),
         ]);
-        let schedule = "name: Top\nschedules:\n  - math\n---\nMon 13 Apr 1970:\n  09:00 print\n"
-            .parse::<SourceSchedule>()
-            .unwrap();
+        let schedule =
+            "name: Top\nschedules:\n  - math\n---\nMon 13 Apr 1970:\n  shelve 5\n  print\n"
+                .parse::<SourceSchedule>()
+                .unwrap();
         let calendar = compile_packer(mem_loader(schedule, sources)).unwrap();
 
         assert!(calendar.schedule_named("Math").is_some());
@@ -3804,8 +3940,8 @@ mod tests {
             Some(Bytecode::ShelveImmediate(_))
         ));
         assert!(matches!(
-            test_slot(&calendar, calendar.schedule().start_day(), 0),
-            Some(Bytecode::DispatchSyscall(id)) if id == 1
+            test_slot(&calendar, calendar.schedule().start_day(), 1),
+            Some(Bytecode::DispatchSyscall(id)) if id == nineto5_lang::Syscall::Print as u8
         ));
         // Math must not have baked Trig in — Math has no halt.
         let math = calendar.schedule_named("Math").unwrap();
@@ -3871,7 +4007,7 @@ Mon 13 Apr 1970 Div:\n\
   09:00 on _Remainder\n\
   10:00 return\n\
 \n\
-_Remainder = 0u14\n",
+u14 _Remainder = 0\n",
             ),
         ]);
         let schedule =
@@ -3894,10 +4030,10 @@ _Remainder = 0u14\n",
         use nineto5_lang::Bytecode;
 
         let sources = BTreeMap::from([
-            ("first", "name: First\n---\nMon 13 Apr 1970 Count = 8u14\n"),
+            ("first", "name: First\n---\nMon 13 Apr 1970 u14 Count = 8\n"),
             (
                 "other",
-                "name: Other\n---\nMon 13 Apr 1970 Entry:\n  09:00 on Count\nCount = 16u14\n",
+                "name: Other\n---\nMon 13 Apr 1970 Entry:\n  09:00 on Count\nu14 Count = 16\n",
             ),
         ]);
         let schedule =
@@ -3917,7 +4053,13 @@ _Remainder = 0u14\n",
         .expect("Other's on instruction is laid out");
         assert_eq!(
             bytecode,
-            Bytecode::OnImmediate(nineto5_lang::ImmediateArgKind::Label)
+            Bytecode::OnLabel(
+                calendar
+                    .label_index("Other.Count")
+                    .unwrap()
+                    .try_into()
+                    .unwrap()
+            )
         );
         assert_ne!(
             calendar.label_index("Other.Count"),

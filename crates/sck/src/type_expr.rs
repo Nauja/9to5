@@ -1,4 +1,4 @@
-use nineto5_core::{U14, U14_MAX};
+use nineto5_core::{U14_MAX, u14};
 
 /// Compile-time shape used while lowering source types into the type table.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
@@ -13,15 +13,15 @@ pub enum TypeExpr {
     I14,
     F14,
     Type,
-    Record(U14),
-    ArrayBool(U14),
-    ArrayChar(U14),
-    ArrayU7(U14),
-    ArrayI7(U14),
-    ArrayU14(U14),
-    ArrayI14(U14),
-    ArrayType(U14),
-    ArrayRecord(U14, U14),
+    Record(u14),
+    ArrayBool(u14),
+    ArrayChar(u14),
+    ArrayU7(u14),
+    ArrayI7(u14),
+    ArrayU14(u14),
+    ArrayI14(u14),
+    ArrayType(u14),
+    ArrayRecord(u14, u14),
     BoolPtr,
     CharPtr,
     U7Ptr,
@@ -29,14 +29,14 @@ pub enum TypeExpr {
     U14Ptr,
     I14Ptr,
     F14Ptr,
-    RecordPtr(U14),
-    ArrayBoolPtr(U14),
-    ArrayCharPtr(U14),
-    ArrayU7Ptr(U14),
-    ArrayI7Ptr(U14),
-    ArrayU14Ptr(U14),
-    ArrayI14Ptr(U14),
-    ArrayRecordPtr(U14, U14),
+    RecordPtr(u14),
+    ArrayBoolPtr(u14),
+    ArrayCharPtr(u14),
+    ArrayU7Ptr(u14),
+    ArrayI7Ptr(u14),
+    ArrayU14Ptr(u14),
+    ArrayI14Ptr(u14),
+    ArrayRecordPtr(u14, u14),
     LabelPtr,
     BoolPtrPtr,
     CharPtrPtr,
@@ -45,28 +45,28 @@ pub enum TypeExpr {
     U14PtrPtr,
     I14PtrPtr,
     F14PtrPtr,
-    RecordPtrPtr(U14),
-    ArrayBoolPtrPtr(U14),
-    ArrayCharPtrPtr(U14),
-    ArrayU7PtrPtr(U14),
-    ArrayI7PtrPtr(U14),
-    ArrayU14PtrPtr(U14),
-    ArrayI14PtrPtr(U14),
-    ArrayRecordPtrPtr(U14, U14),
+    RecordPtrPtr(u14),
+    ArrayBoolPtrPtr(u14),
+    ArrayCharPtrPtr(u14),
+    ArrayU7PtrPtr(u14),
+    ArrayI7PtrPtr(u14),
+    ArrayU14PtrPtr(u14),
+    ArrayI14PtrPtr(u14),
+    ArrayRecordPtrPtr(u14, u14),
     LabelPtrPtr,
     /// Pointer chain deeper than the two legacy inline pointer variants.
     /// `base_code` and metadata describe the non-pointer pointee type.
     PointerChain {
         base_code: u8,
-        metadata_a: U14,
-        metadata_b: U14,
-        depth: U14,
+        metadata_a: u14,
+        metadata_b: u14,
+        depth: u14,
     },
 }
 
 impl TypeExpr {
     /// Return the non-pointer base type and pointer depth for a generic chain.
-    pub fn pointer_chain_base_depth(self) -> Option<(Self, U14)> {
+    pub fn pointer_chain_base_depth(self) -> Option<(Self, u14)> {
         let Self::PointerChain {
             base_code,
             metadata_a,
@@ -82,7 +82,7 @@ impl TypeExpr {
         ))
     }
 
-    pub const fn array_count(self) -> Option<U14> {
+    pub const fn array_count(self) -> Option<u14> {
         Some(match self {
             Self::ArrayBool(n)
             | Self::ArrayChar(n)
@@ -104,7 +104,7 @@ impl TypeExpr {
 
     /// Number of consecutive days occupied by a value of this kind
     /// (empty array → 1).
-    pub const fn span(self) -> U14 {
+    pub const fn span(self) -> u14 {
         match self {
             Self::Label => 2,
             Self::ArrayBool(count)
@@ -119,11 +119,7 @@ impl TypeExpr {
             }
             Self::ArrayU14(count) | Self::ArrayI14(count) | Self::ArrayType(count) => {
                 let span = count.saturating_mul(2);
-                if span == 0 {
-                    1
-                } else {
-                    span
-                }
+                if span == 0 { 1 } else { span }
             }
             Self::Bool | Self::Char | Self::U7 | Self::I7 => 1,
             Self::Record(_) | Self::ArrayRecord(_, _) => 1,
@@ -196,7 +192,7 @@ impl TypeExpr {
     }
 
     /// Day stride for `Base[n]` indexing (two-cell values advance two days).
-    pub const fn stride(self) -> U14 {
+    pub const fn stride(self) -> u14 {
         self.value_type().span()
     }
 
@@ -502,7 +498,7 @@ impl TypeExpr {
 
     /// Rebuild a kind from its stable stack tag and variable payload length.
     /// `length` is the number of seven-bit calendar cells for arrays.
-    pub const fn from_kind_code(code: u8, length: U14) -> Option<Self> {
+    pub const fn from_kind_code(code: u8, length: u14) -> Option<Self> {
         Some(match code {
             0 => Self::Label,
             1 => Self::Bool,
@@ -558,7 +554,7 @@ impl TypeExpr {
         })
     }
 
-    /// Whether the encoded value stores a following U14 cell length.
+    /// Whether the encoded value stores a following u14 cell length.
     pub const fn has_length_metadata(self) -> bool {
         matches!(
             self,
@@ -624,7 +620,7 @@ fn is_legacy_double_pointer(kind: TypeExpr) -> bool {
     )
 }
 
-fn base_metadata(kind: TypeExpr) -> Option<(u8, U14, U14)> {
+fn base_metadata(kind: TypeExpr) -> Option<(u8, u14, u14)> {
     let (a, b) = match kind {
         TypeExpr::ArrayRecord(type_id, count) => (type_id, count),
         TypeExpr::ArrayBool(count) => (count, 0),
@@ -649,14 +645,14 @@ fn base_metadata(kind: TypeExpr) -> Option<(u8, U14, U14)> {
     Some((kind.kind_code(), a, b))
 }
 
-fn kind_from_metadata(code: u8, a: U14, b: U14) -> Option<TypeExpr> {
+fn kind_from_metadata(code: u8, a: u14, b: u14) -> Option<TypeExpr> {
     if code == 22 {
         return Some(TypeExpr::ArrayRecord(a, b));
     }
     TypeExpr::from_kind_code(code, a)
 }
 
-fn pointer_kind_at_depth(code: u8, a: U14, b: U14, depth: U14) -> Option<TypeExpr> {
+fn pointer_kind_at_depth(code: u8, a: u14, b: u14, depth: u14) -> Option<TypeExpr> {
     let mut kind = kind_from_metadata(code, a, b)?;
     for _ in 0..depth {
         kind = kind.pointer_kind()?;
@@ -664,7 +660,7 @@ fn pointer_kind_at_depth(code: u8, a: U14, b: U14, depth: U14) -> Option<TypeExp
     Some(kind)
 }
 
-fn pointer_chain_parts(kind: TypeExpr) -> Option<(u8, U14, U14, U14)> {
+fn pointer_chain_parts(kind: TypeExpr) -> Option<(u8, u14, u14, u14)> {
     if let TypeExpr::PointerChain {
         base_code,
         metadata_a,

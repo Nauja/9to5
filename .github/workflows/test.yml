@@ -1,4 +1,4 @@
-name: Compile language examples
+name: Test and compile language examples
 
 on:
   push:
@@ -6,35 +6,34 @@ on:
     paths:
       - "Cargo.toml"
       - "Cargo.lock"
-      - "crates/ast/**"
-      - "crates/core/**"
-      - "crates/lang/**"
-      - "crates/png/**"
-      - "crates/sck/**"
+      - "crates/**"
+      - "tests/**"
       - "schedules/**"
       - "public/examples/**"
-      - ".github/workflows/examples-pack.yml"
+      - "docs/**"
+      - ".github/workflows/test.yml"
   pull_request:
     paths:
       - "Cargo.toml"
       - "Cargo.lock"
-      - "crates/ast/**"
-      - "crates/core/**"
-      - "crates/lang/**"
-      - "crates/png/**"
-      - "crates/sck/**"
+      - "crates/**"
+      - "tests/**"
       - "schedules/**"
       - "public/examples/**"
-      - ".github/workflows/examples-pack.yml"
+      - "docs/**"
+      - ".github/workflows/test.yml"
   workflow_dispatch:
 
 env:
   CARGO_TERM_COLOR: always
   NINETO5_HOME: ${{ github.workspace }}
+  CARGO_PROFILE_TEST_DEBUG: 0
+  CARGO_PROFILE_TEST_INCREMENTAL: false
+  CARGO_PROFILE_TEST_CODEGEN_UNITS: 256
 
 jobs:
   compile:
-    name: Compile source examples
+    name: Run tests and compile examples
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -42,6 +41,8 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           shared-key: language-examples
+      - name: Run Cargo tests
+        run: cargo test --locked --workspace
       - name: Build SCK
         run: cargo build --locked -p nineto5-sck --features cli --bin 9to5-sck
       - name: Compile examples

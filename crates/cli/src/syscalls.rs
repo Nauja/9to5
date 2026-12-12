@@ -2,8 +2,9 @@
 
 use crate::host_services::{CliReader, CliWriter};
 use nineto5_lang::{
-    Machine, MachineError, NullGpioService, SourceMap, StdReadService, StdTimeService, SyscallFlow,
-    SyscallHandler, SyscallHandlerBuilder, WritePrintService, WritePrintServiceBuilder,
+    EmptyCalendarCustomTypeRegistry, Machine, MachineError, NullGpioService, SourceMap,
+    StdReadService, StdTimeService, SyscallFlow, SyscallHandler, SyscallHandlerBuilder,
+    WritePrintService, WritePrintServiceBuilder,
 };
 
 /// CLI dispatcher. CLI-specific syscall IDs can be handled before falling
@@ -16,6 +17,7 @@ impl CliSyscallHandler {
     pub(crate) fn new(reader: CliReader, writer: CliWriter, source_map: &SourceMap) -> Self {
         let print_service = WritePrintServiceBuilder::default()
             .writer(writer)
+            .custom_type_registry(EmptyCalendarCustomTypeRegistry)
             .source_map(Some(source_map.clone()))
             .build()
             .expect("CLI print service has a writer and source map");
@@ -32,7 +34,7 @@ impl CliSyscallHandler {
 
     pub fn dispatch<M: nineto5_lang::Memory>(
         &self,
-        id: nineto5_core::U14,
+        id: nineto5_core::u14,
         machine: &mut Machine<M>,
     ) -> Result<Option<SyscallFlow>, MachineError> {
         let host_result = self.dispatch_extra(id, machine)?;
@@ -44,7 +46,7 @@ impl CliSyscallHandler {
 
     fn dispatch_extra<M: nineto5_lang::Memory>(
         &self,
-        _id: nineto5_core::U14,
+        _id: nineto5_core::u14,
         _machine: &mut Machine<M>,
     ) -> Result<Option<SyscallFlow>, MachineError> {
         Ok(None)

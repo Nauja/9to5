@@ -156,7 +156,7 @@ pub fn compile(source: &str, name: &str, start_day: i32) -> Result<String, Brain
     nodes.push(Node::Plain("halt".into()));
 
     // Instructions cannot occupy weekend dates, so begin on the next workday.
-    let start_day = match weekday_of(start_day) {
+    let start_day = match weekday_of(start_day as u32) {
         5 => start_day.checked_add(2),
         6 => start_day.checked_add(1),
         _ => Some(start_day),
@@ -236,14 +236,14 @@ fn render_schedule(name: &str, start_day: i32, nodes: &[Node]) -> Result<String,
             output.push_str(&format!("  {:02}:00 {instruction}\n", WORK_HOURS[slot]));
         }
     }
-    output.push_str(&format!("u14 {POINTER_LABEL} = 128\n"));
+    output.push_str(&format!("U14 {POINTER_LABEL} = 128\n"));
     output.push_str(&format!("char[{TAPE_CELLS}] {TAPE_LABEL}\n"));
     Ok(output)
 }
 
 fn next_workday(day: i32) -> Option<i32> {
     let next = day.checked_add(1)?;
-    match weekday_of(next) {
+    match weekday_of(next as u32) {
         5 => next.checked_add(2),
         6 => next.checked_add(1),
         _ => Some(next),
@@ -251,6 +251,8 @@ fn next_workday(day: i32) -> Option<i32> {
 }
 
 fn calendar_header(day: i32) -> Result<String, BrainfuckError> {
+    let day = u32::try_from(day)
+        .map_err(|_| BrainfuckError("Brainfuck schedule precedes the date epoch.".into()))?;
     let date = day_to_date(day);
     let weekday = weekday_of(day) as usize;
     let month = *MONTHS_SHORT_LOWER.get(date.month).ok_or_else(|| {

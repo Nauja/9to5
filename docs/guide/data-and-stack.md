@@ -52,7 +52,7 @@ After a value is consumed, the machine clears its type-index byte before
 advancing `SP`.
 
 Integer operation width and signedness come from the data pointer's
-`CalendarValueType`, defaulting to `u7`. `peek` reads one input character and
+`CalendarTypeDescriptor`, defaulting to `u7`. `peek` reads one input character and
 pushes it as a `char` while returning it to the input stream for the next read.
 A reference value (`&address`) resolves the complete label/record path and
 produces its RAM byte address as `u14` for a value label. Code labels remain

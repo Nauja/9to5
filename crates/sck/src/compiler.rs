@@ -5,13 +5,13 @@ use crate::loader::{MemPacker, Packer};
 use crate::SlotAddress;
 use crate::TypeExpr;
 use nineto5_ast::SourceSchedule;
-use nineto5_core::{CalendarDay, U14, U14_MAX, U7, U7_MAX};
+use nineto5_core::{encode_i14, encode_i7, u14, u7, CalendarDay, U14_MAX, U7_MAX};
 use nineto5_lang::bytecode::{
     BranchCondition, BranchExpression, Bytecode, ImmediateArgKind, LabelBase,
 };
 use nineto5_lang::{
-    CalendarMetadata, CalendarType, CalendarValueType, ImmediateValue, InstructionRef, Label,
-    Package, RecordField as CalendarRecordField, RecordPathItem, RecordPathStep,
+    CalendarMetadata, CalendarType, CalendarTypeDescriptor, InstructionRef, Label, MemoryType,
+    Numeric, Package, RecordField as CalendarRecordField, RecordPathItem, RecordPathStep,
     RecordType as CalendarRecordType, Schedule, SourceMap, SourceMapInstruction, SourceMapLabel,
     BITS_PER_DAY,
 };
@@ -72,7 +72,7 @@ impl std::error::Error for CompileDiagnosticsError {}
 #[derive(Debug, Clone)]
 pub(crate) struct InstructionBuffer {
     next_offset: usize,
-    instructions: HashMap<U14, BytecodeSlot<crate::lower::PendingRecordPathItem>>,
+    instructions: HashMap<u14, BytecodeSlot<crate::lower::PendingRecordPathItem>>,
 }
 
 impl Default for InstructionBuffer {
@@ -90,7 +90,7 @@ impl InstructionBuffer {
         slot: &BytecodeSlot<crate::lower::PendingRecordPathItem>,
     ) -> InstructionRef {
         let word_offset =
-            U14::try_from(self.next_offset).expect("instruction buffer exceeds U14 word offsets");
+            u14::try_from(self.next_offset).expect("instruction buffer exceeds u14 word offsets");
         assert!(self.next_offset <= usize::from(U14_MAX));
         self.next_offset += 1;
         self.instructions.insert(word_offset, slot.clone());
@@ -101,17 +101,17 @@ impl InstructionBuffer {
 
     pub fn instruction_at(
         &self,
-        offset: U14,
+        offset: u14,
     ) -> Option<&BytecodeSlot<crate::lower::PendingRecordPathItem>> {
         self.instructions.get(&offset)
     }
 }
 
-fn absolute_label_index(index: U14, label_start: usize) -> anyhow::Result<U14> {
+fn absolute_label_index(index: u14, label_start: usize) -> anyhow::Result<u14> {
     let absolute = label_start
         .checked_add(usize::from(index))
         .context("label index overflow")?;
-    U14::try_from(absolute).context("absolute label index exceeds U14")
+    u14::try_from(absolute).context("absolute label index exceeds u14")
 }
 
 fn relocate_path_labels(path: &mut [RecordPathItem], label_start: usize) -> anyhow::Result<()> {
@@ -155,8 +155,8 @@ fn relocate_branch_expression_labels(
 fn relocate_slot_labels(slot: &mut BytecodeSlot, label_start: usize) -> anyhow::Result<()> {
     if let Some(base) = slot.label_base() {
         let index = absolute_label_index(base.index(), label_start)?;
-        if index <= U14::from(U7_MAX) {
-            if let Some(bytecode) = slot.bytecode.with_small_label(index as U7) {
+        if index <= u14::from(U7_MAX) {
+            if let Some(bytecode) = slot.bytecode.with_small_label(index as u7) {
                 slot.bytecode = bytecode;
                 slot.operand = None;
             } else {
@@ -176,8 +176,8 @@ fn relocate_slot_labels(slot: &mut BytecodeSlot, label_start: usize) -> anyhow::
 fn compact_slot_paths(
     slot: BytecodeSlot<crate::lower::PendingRecordPathItem>,
     labels: &[Label],
-    types: &[CalendarValueType],
-    type_spans: &[U14],
+    types: &[CalendarTypeDescriptor],
+    type_spans: &[u14],
     records: &[CalendarRecordType],
 ) -> anyhow::Result<BytecodeSlot> {
     let mut compiled = BytecodeSlot::new(slot.bytecode);
@@ -191,13 +191,15 @@ fn compact_slot_paths(
             .get(usize::from(base.index()))
             .context("record path base label is missing")?
             .kind;
-        let root = U14::from(root);
+        let root = u14::from(root);
         let (path, type_index) =
             compact_record_path(&slot.extra_args, root, labels, types, type_spans, records)
                 .with_context(|| {
                     format!(
                 "compacting record path from label index {} (type {}) with pending steps {:?}",
-                base.index(), root, slot.extra_args
+                base.index(),
+                root,
+                slot.extra_args
             )
                 })?;
         compiled.extra_args = path.into();
@@ -219,7 +221,7 @@ fn compact_slot_paths(
             .get(usize::from(base.index()))
             .context("branch record path base label is missing")?
             .kind;
-        let root = U14::from(root);
+        let root = u14::from(root);
         let (path, type_index) = compact_record_path(
             &slot.branch_record_path,
             root,
@@ -242,19 +244,23 @@ fn compact_slot_paths(
 
 fn compact_record_path(
     path: &[crate::lower::PendingRecordPathItem],
-    root_type: U14,
+    root_type: u14,
     labels: &[Label],
-    types: &[CalendarValueType],
-    type_spans: &[U14],
+    types: &[CalendarTypeDescriptor],
+    type_spans: &[u14],
     records: &[CalendarRecordType],
-) -> anyhow::Result<(Vec<RecordPathItem>, U14)> {
+) -> anyhow::Result<(Vec<RecordPathItem>, u14)> {
     use crate::lower::PendingRecordPathStep as Pending;
-    let decode = |index: U14| {
-        CalendarValueType::from_slice(index, types)
+    let decode = |index: u14| {
+        types
+            .get(usize::from(index))
+            .copied()
             .ok_or_else(|| anyhow::anyhow!("invalid type index {index} in record path"))
     };
-    let span = |index: U14| {
-        CalendarValueType::span_at(index, type_spans)
+    let span = |index: u14| {
+        type_spans
+            .get(usize::from(index))
+            .copied()
             .map(|span| usize::from(span.max(1)))
             .ok_or_else(|| anyhow::anyhow!("invalid element span for type {index}"))
     };
@@ -267,7 +273,7 @@ fn compact_record_path(
             if *offset != 0 {
                 output.push(RecordPathItem::payload(
                     RecordPathStep::Offset,
-                    U14::try_from(*offset).context("record path offset exceeds U14")?,
+                    u14::try_from(*offset).context("record path offset exceeds u14")?,
                 ));
                 *offset = 0;
             }
@@ -285,13 +291,29 @@ fn compact_record_path(
                 kind = decode(kind_index)?;
             }
             Pending::Field(field_index) => {
-                let Some(record_id) = kind.record_index() else {
+                let record_index = (kind.is_record())
+                    .then(|| {
+                        records
+                            .iter()
+                            .position(|record| record.type_index.map(u14::from) == Some(kind_index))
+                    })
+                    .flatten()
+                    .or_else(|| {
+                        kind.is_custom_record()
+                            .then(|| kind.tag().raw())
+                            .and_then(|tag| {
+                                records
+                                    .iter()
+                                    .position(|record| record.host_tag == Some(tag))
+                            })
+                    });
+                let Some(record_index) = record_index else {
                     anyhow::bail!(
                         "field selection {field_index} in record path requires a record; current type {kind_index} is {kind:?}"
                     )
                 };
                 let field = records
-                    .get(usize::from(record_id))
+                    .get(record_index)
                     .and_then(|record| record.fields.get(usize::from(field_index)))
                     .context("record field index is out of range")?;
                 offset = offset
@@ -309,11 +331,11 @@ fn compact_record_path(
                 offset = offset
                     .checked_add(
                         usize::from(index)
-                            .checked_mul(span(U14::from(element))?)
+                            .checked_mul(span(u14::from(element))?)
                             .context("array offset overflow")?,
                     )
                     .context("record path offset overflow")?;
-                kind_index = U14::from(element);
+                kind_index = u14::from(element);
                 kind = decode(kind_index)?;
             }
             Pending::LabelIndex(label_index) => {
@@ -327,20 +349,20 @@ fn compact_record_path(
                     .context("unknown label used as a record array index")?;
                 anyhow::ensure!(
                     matches!(
-                        decode(U14::from(target.kind))?,
-                        CalendarValueType::U7
-                            | CalendarValueType::I7
-                            | CalendarValueType::U14
-                            | CalendarValueType::I14
+                        decode(u14::from(target.kind))?,
+                        CalendarTypeDescriptor::U7
+                            | CalendarTypeDescriptor::I7
+                            | CalendarTypeDescriptor::U14
+                            | CalendarTypeDescriptor::I14
                     ),
                     "record array index label must be an integer"
                 );
                 output.push(RecordPathItem::index_label(
                     label_index,
-                    U14::try_from(span(U14::from(element))?).context("array stride exceeds U14")?,
+                    u14::try_from(span(u14::from(element))?).context("array stride exceeds u14")?,
                     count,
                 ));
-                kind_index = U14::from(element);
+                kind_index = u14::from(element);
                 kind = decode(kind_index)?;
             }
             Pending::Dereference => {
@@ -349,7 +371,7 @@ fn compact_record_path(
                     anyhow::bail!("dereference in record path requires a pointer")
                 };
                 output.push(RecordPathItem::new(RecordPathStep::Dereference));
-                kind_index = U14::from(target);
+                kind_index = u14::from(target);
                 kind = decode(kind_index)?;
             }
             Pending::Reference => {
@@ -380,33 +402,37 @@ fn compact_record_path(
 }
 
 fn array_length(
-    type_index: U14,
-    types: &[CalendarValueType],
-    type_spans: &[U14],
-) -> anyhow::Result<U14> {
+    type_index: u14,
+    types: &[CalendarTypeDescriptor],
+    type_spans: &[u14],
+) -> anyhow::Result<u14> {
     let Some(element) = types
         .get(usize::from(type_index))
         .copied()
-        .and_then(CalendarValueType::array_element)
+        .and_then(|kind| kind.array_element())
     else {
         anyhow::bail!("array length requested for a non-array type")
     };
-    let array_span = CalendarValueType::span_at(type_index, type_spans)
+    let array_span = type_spans
+        .get(usize::from(type_index))
+        .copied()
         .context("array type has no span entry")?;
-    let element_span = CalendarValueType::span_at(U14::from(element), type_spans)
+    let element_span = type_spans
+        .get(usize::from(element))
+        .copied()
         .context("array element type has no span entry")?
         .max(1);
     Ok(array_span / element_span)
 }
 
-fn encode_path(words: &mut Vec<U14>, path: &[RecordPathItem], type_index: U14) {
+fn encode_path(words: &mut Vec<u14>, path: &[RecordPathItem], type_index: u14) {
     assert!(
         path.iter()
             .all(|item| !matches!(item.step, RecordPathStep::Stop)),
         "Stop is a record-path terminator and is not encoded in record paths"
     );
     for item in path {
-        words.push(U14::from(u8::from(item.step)));
+        words.push(u14::from(u8::from(item.step)));
         match item.step {
             RecordPathStep::Offset | RecordPathStep::Length => {
                 words.push(item.operand.expect("record path payload is missing"));
@@ -426,15 +452,15 @@ fn encode_path(words: &mut Vec<U14>, path: &[RecordPathItem], type_index: U14) {
         path.last().map(|item| item.step),
         Some(RecordPathStep::Length)
     ) {
-        words.push(RecordPathStep::Stop as u8 as U14);
+        words.push(RecordPathStep::Stop as u8 as u14);
         words.push(type_index);
     }
 }
 
-fn encode_branch_expression(value: &BranchExpression) -> Vec<U14> {
+fn encode_branch_expression(value: &BranchExpression) -> Vec<u14> {
     use BranchExpression as E;
     enum Operand {
-        Immediate(ImmediateValue),
+        Immediate(Numeric),
         Label(LabelBase),
     }
     let (id, operand) = match *value {
@@ -462,13 +488,14 @@ fn encode_branch_expression(value: &BranchExpression) -> Vec<U14> {
     match operand {
         Operand::Immediate(value) => {
             let (kind, bits) = match value {
-                ImmediateValue::U7(bits) => (0, U14::from(bits)),
-                ImmediateValue::I7(bits) => (1, U14::from(bits.bits())),
-                ImmediateValue::U14(bits) => (2, bits),
-                ImmediateValue::Type(bits) => (3, bits),
-                ImmediateValue::I14(bits) => (4, bits.bits()),
-                ImmediateValue::F14(bits) => (5, bits.bits()),
-                ImmediateValue::Char(bits) => (6, U14::from(bits)),
+                Numeric::U7(bits) => (0, u14::from(bits.value)),
+                Numeric::I7(bits) => (1, u14::from(encode_i7(bits.value))),
+                Numeric::U14(bits) => (2, bits.value),
+                Numeric::Bool(bits) => (7, u14::from(u8::from(bits.value))),
+                Numeric::I14(bits) => (4, encode_i14(bits.value)),
+                Numeric::F14(bits) => (5, bits.value.bits()),
+                Numeric::Char(bits) => (6, u14::from(bits.value)),
+                Numeric::Label(bits) => (3, bits.value),
             };
             words.push(kind);
             words.push(bits);
@@ -478,7 +505,7 @@ fn encode_branch_expression(value: &BranchExpression) -> Vec<U14> {
     words
 }
 
-fn encode_instruction_words(slot: &BytecodeSlot) -> Vec<U14> {
+fn encode_instruction_words(slot: &BytecodeSlot) -> Vec<u14> {
     let mut words = vec![slot.bytecode.opcode_id()];
     if let Some(argument) = slot.bytecode.opcode_argument() {
         words.push(argument);
@@ -520,9 +547,9 @@ fn encode_instruction_words(slot: &BytecodeSlot) -> Vec<U14> {
 
 #[derive(Debug, Clone)]
 struct DraftDay {
-    byte: U7,
+    byte: u7,
     source_day: Option<u32>,
-    slots: [U14; BITS_PER_DAY as usize],
+    slots: [u14; BITS_PER_DAY as usize],
     sources: [Option<SourceMapInstruction>; BITS_PER_DAY as usize],
     source_lines: [Option<String>; BITS_PER_DAY as usize],
 }
@@ -552,12 +579,12 @@ pub struct Compiler {
     pub label_targets: Vec<Option<Label>>,
     pub(crate) label_kinds: Vec<Option<TypeExpr>>,
     /// Source identity for each allocated label-table index.
-    pub label_sources: HashMap<U14, SourceMapLabel>,
+    pub label_sources: HashMap<u14, SourceMapLabel>,
     pub record_types: Vec<crate::LinkedRecordType>,
     /// Deduplicated type table under construction, populated on demand.
-    types: Vec<CalendarValueType>,
-    type_spans: Vec<U14>,
-    type_indices: HashMap<TypeExpr, U14>,
+    types: Vec<CalendarTypeDescriptor>,
+    type_spans: Vec<u14>,
+    type_indices: HashMap<TypeExpr, u14>,
     /// Sparse bytes for deferred value labels.
     data_days: BTreeMap<i32, DraftDay>,
     /// Sparse day maps, one per schedule. Keys are day offsets from that
@@ -571,17 +598,17 @@ pub struct Compiler {
     pub entry: u32,
     /// Requested runtime image format. `compile` stages through Vec before it
     /// selects or validates the final output profile.
-    pub calendar_type: CalendarType,
+    pub calendar_type: MemoryType,
     /// `Some(None)` selects the smallest fitting fixed profile; `Some(Some(..))`
     /// records an explicit requested profile while compiling through Vec.
-    pub(crate) profile_selection: Option<Option<CalendarType>>,
+    pub(crate) profile_selection: Option<Option<MemoryType>>,
     /// Compile-time schedule name → dense index (not serialized into the image).
     schedule_names: HashMap<String, u32>,
     /// Compile-time qualified label → dense index (not serialized into the image).
-    pub labels: HashMap<String, U14>,
+    pub labels: HashMap<String, u14>,
     /// Bare names exported by schedules registered through
     /// [`Compiler::add_global_schedule_source`].
-    pub global_labels: HashMap<String, U14>,
+    pub global_labels: HashMap<String, u14>,
     /// Schedule names whose labels are exported globally.
     pub global_schedules: HashSet<String>,
     /// First logical instruction day for each schedule with code.
@@ -590,6 +617,8 @@ pub struct Compiler {
     pub global_sources: Vec<(SourceSchedule, String)>,
     /// Compile-time record name → dense global type ID.
     pub record_names: HashMap<String, u16>,
+    /// Number of source-defined records, whose legacy descriptor IDs occupy 0..128.
+    pub(crate) source_record_count: u16,
     /// Compile-time qualified record-array label → record type ID.
     pub record_label_types: HashMap<String, (u16, bool)>,
     /// Schedule / schedule source packer used while compiling.
@@ -614,35 +643,35 @@ pub struct Compiler {
     next_label_index: usize,
 }
 
-const FIXED_CALENDAR_TYPES: &[CalendarType] = &[
-    CalendarType::Calendar128,
-    CalendarType::CalendarRam128,
-    CalendarType::Calendar256,
-    CalendarType::Calendar512,
-    CalendarType::Calendar1k,
-    CalendarType::Calendar2k,
-    CalendarType::CalendarRam256,
-    CalendarType::CalendarRam512,
-    CalendarType::CalendarRam1k,
-    CalendarType::CalendarRam2k,
-    CalendarType::Calendar4k,
-    CalendarType::CalendarRam4k,
-    CalendarType::Calendar8k,
-    CalendarType::CalendarRam8k,
-    CalendarType::Calendar16k,
-    CalendarType::CalendarRam16k,
-    CalendarType::CalendarRam32k,
-    CalendarType::Calendar32k,
+const FIXED_CALENDAR_TYPES: &[MemoryType] = &[
+    MemoryType::Calendar128,
+    MemoryType::CalendarRam128,
+    MemoryType::Calendar256,
+    MemoryType::Calendar512,
+    MemoryType::Calendar1k,
+    MemoryType::Calendar2k,
+    MemoryType::CalendarRam256,
+    MemoryType::CalendarRam512,
+    MemoryType::CalendarRam1k,
+    MemoryType::CalendarRam2k,
+    MemoryType::Calendar4k,
+    MemoryType::CalendarRam4k,
+    MemoryType::Calendar8k,
+    MemoryType::CalendarRam8k,
+    MemoryType::Calendar16k,
+    MemoryType::CalendarRam16k,
+    MemoryType::CalendarRam32k,
+    MemoryType::Calendar32k,
 ];
 
 fn profile_fits(
-    profile: CalendarType,
+    profile: MemoryType,
     type_count: usize,
     label_count: usize,
     program_count: usize,
     ram_required: usize,
 ) -> bool {
-    profile != CalendarType::Vec
+    profile != MemoryType::Vec
         && type_count <= profile.type_capacity()
         && label_count <= profile.label_capacity()
         && program_count <= profile.program_capacity()
@@ -656,7 +685,7 @@ fn best_fitting_profile(
     label_count: usize,
     program_count: usize,
     ram_required: usize,
-) -> Option<CalendarType> {
+) -> Option<MemoryType> {
     FIXED_CALENDAR_TYPES
         .iter()
         .copied()
@@ -674,7 +703,7 @@ fn best_fitting_profile(
 
 fn reprofile_vec_package(
     package: Package,
-    target: CalendarType,
+    target: MemoryType,
     ram_used: usize,
 ) -> anyhow::Result<Package> {
     let old_type_count = package.type_count;
@@ -689,16 +718,13 @@ fn reprofile_vec_package(
 
     let mut image = vec![0; target.memory_words()];
     let new_types_start = target.types_start();
-    let new_spans_start = target.type_spans_start();
     let new_labels_start = target.labels_start();
     let new_label_kinds_start = target.label_kinds_start();
     let new_program_start = target.program_start();
     let new_metadata_start = target.metadata_start();
 
-    image[new_types_start..new_types_start + old_type_count]
-        .copy_from_slice(&words[..old_type_count]);
-    image[new_spans_start..new_spans_start + old_type_count]
-        .copy_from_slice(&words[old_type_count..2 * old_type_count]);
+    image[new_types_start..new_types_start + 2 * old_type_count]
+        .copy_from_slice(&words[..2 * old_type_count]);
     image[new_labels_start..new_labels_start + old_label_count]
         .copy_from_slice(&words[old_labels_start..old_labels_start + old_label_count]);
     image[new_label_kinds_start..new_label_kinds_start + old_label_count]
@@ -709,19 +735,22 @@ fn reprofile_vec_package(
         &words[old_metadata_start..old_metadata_start + CalendarMetadata::WORD_COUNT],
     );
 
-    let relocate_pc = |address: U14| -> anyhow::Result<U14> {
+    let relocate_pc = |address: u14| -> anyhow::Result<u14> {
         let address = usize::from(address);
         if (old_program_start..old_program_start + old_program_count).contains(&address) {
-            U14::try_from(new_program_start + address - old_program_start)
-                .context("relocated program address does not fit U14")
+            u14::try_from(new_program_start + address - old_program_start)
+                .context("relocated program address does not fit u14")
         } else {
-            Ok(address as U14)
+            Ok(address as u14)
         }
     };
 
     for index in 0..old_label_count {
         let kind = usize::from(words[old_label_kinds_start + index]);
-        if CalendarValueType::from_word(words[kind]) == Some(CalendarValueType::Label) {
+        let type_word = kind * 2;
+        if CalendarTypeDescriptor::from_word(words[type_word])
+            == Some(CalendarTypeDescriptor::Label)
+        {
             let address = words[old_labels_start + index];
             image[new_labels_start + index] = relocate_pc(address)?;
         }
@@ -729,9 +758,12 @@ fn reprofile_vec_package(
     image[new_metadata_start] = relocate_pc(image[new_metadata_start])?;
 
     let mut source_map = package.source_map;
-    for day in source_map.days.values_mut() {
-        for slot in &mut day.slots {
-            slot.instruction = relocate_pc(slot.instruction)?;
+    for (day_index, day) in &mut source_map.days {
+        let occupied = source_map.event_bytes.get(day_index).copied().unwrap_or(0);
+        for (hour, slot) in day.slots.iter_mut().enumerate() {
+            if occupied & (1 << hour) != 0 {
+                slot.instruction = relocate_pc(slot.instruction)?;
+            }
         }
     }
     for address in source_map.program_map.values_mut() {
@@ -753,7 +785,7 @@ impl Default for Compiler {
     }
 }
 
-fn verifier_type_at(type_indices: &HashMap<TypeExpr, U14>, index: U14) -> Option<TypeExpr> {
+fn verifier_type_at(type_indices: &HashMap<TypeExpr, u14>, index: u14) -> Option<TypeExpr> {
     type_indices
         .iter()
         .find_map(|(kind, &candidate)| (candidate == index).then_some(*kind))
@@ -761,7 +793,7 @@ fn verifier_type_at(type_indices: &HashMap<TypeExpr, U14>, index: U14) -> Option
 
 fn verifier_effect(
     slot: &BytecodeSlot,
-    type_indices: &HashMap<TypeExpr, U14>,
+    type_indices: &HashMap<TypeExpr, u14>,
     syscall_mapping: Option<&SyscallMapping>,
     labels: &[Label],
     label_kinds: &[Option<TypeExpr>],
@@ -771,7 +803,7 @@ fn verifier_effect(
     use Bytecode as B;
     use TypeExpr as T;
     let mut effect = StackEffect::none();
-    let known_label_type = |index: U14| {
+    let known_label_type = |index: u14| {
         label_kinds
             .get(usize::from(index))
             .copied()
@@ -779,14 +811,14 @@ fn verifier_effect(
             .or_else(|| {
                 labels
                     .get(usize::from(index))
-                    .and_then(|label| verifier_type_at(type_indices, U14::from(label.kind)))
+                    .and_then(|label| verifier_type_at(type_indices, u14::from(label.kind)))
             })
     };
     match slot.bytecode {
         B::ShelveData => effect.outputs.push(StackValueType::Any),
         B::ShelveChar(_) => effect.outputs.push(StackValueType::known(T::Char)),
         B::ShelveLabel(index) => effect.outputs.push(
-            known_label_type(U14::from(index))
+            known_label_type(u14::from(index))
                 .map(StackValueType::known)
                 .unwrap_or(StackValueType::Any),
         ),
@@ -800,15 +832,20 @@ fn verifier_effect(
             );
         }
         B::ShelveImmediate(_) => {
-            let kind = slot.immediate_value().map(|value| match value {
-                nineto5_lang::ImmediateValue::U14(_) => T::U14,
-                nineto5_lang::ImmediateValue::U7(_) => T::U7,
-                nineto5_lang::ImmediateValue::Type(_) => T::Type,
-                nineto5_lang::ImmediateValue::I14(_) => T::I14,
-                nineto5_lang::ImmediateValue::I7(_) => T::I7,
-                nineto5_lang::ImmediateValue::F14(_) => T::F14,
-                nineto5_lang::ImmediateValue::Char(_) => T::Char,
-            });
+            let kind = if slot.bytecode.immediate_kind() == Some(ImmediateArgKind::Type) {
+                Some(T::Type)
+            } else {
+                slot.immediate_value().map(|value| match value {
+                    Numeric::Bool(_) => T::Bool,
+                    Numeric::Char(_) => T::Char,
+                    Numeric::Label(_) => T::Label,
+                    Numeric::U7(_) => T::U7,
+                    Numeric::I7(_) => T::I7,
+                    Numeric::U14(_) => T::U14,
+                    Numeric::I14(_) => T::I14,
+                    Numeric::F14(_) => T::F14,
+                })
+            };
             effect.outputs.push(
                 kind.map(StackValueType::known)
                     .unwrap_or(StackValueType::Any),
@@ -833,15 +870,10 @@ fn verifier_effect(
         | B::UnshelveAsData => {
             let kind = match slot.bytecode {
                 B::UnshelveAsData => data_pointer_kind,
-                B::UnshelveAsImmediate(ImmediateArgKind::Type) => {
-                    slot.immediate_value().and_then(|value| match value {
-                        nineto5_lang::ImmediateValue::Type(index) => {
-                            verifier_type_at(type_indices, index)
-                        }
-                        _ => None,
-                    })
-                }
-                B::UnshelveAsLabel(index) => known_label_type(U14::from(index)),
+                B::UnshelveAsImmediate(ImmediateArgKind::Type) => slot
+                    .operand
+                    .and_then(|index| verifier_type_at(type_indices, index)),
+                B::UnshelveAsLabel(index) => known_label_type(u14::from(index)),
                 B::UnshelveAsExtended(_) => slot
                     .extra_args_type
                     .and_then(|index| verifier_type_at(type_indices, index)),
@@ -859,7 +891,7 @@ fn verifier_effect(
                 effect.inputs.push(StackInput::consume_any());
             }
         }
-        B::DispatchSyscall(id) => return verifier_syscall_effect(U14::from(id), syscall_mapping),
+        B::DispatchSyscall(id) => return verifier_syscall_effect(u14::from(id), syscall_mapping),
         B::DispatchImmediate(ImmediateArgKind::U14) => {
             if let Some(id) = slot.operand {
                 return verifier_syscall_effect(id, syscall_mapping);
@@ -882,7 +914,17 @@ fn verifier_record_fields(
     Some(record.fields.iter().map(|field| field.kind).collect())
 }
 
-fn verifier_syscall_effect(id: U14, mapping: Option<&SyscallMapping>) -> StackEffect {
+fn record_id_in_type(mut kind: TypeExpr) -> Option<u14> {
+    while kind.is_pointer() {
+        kind = kind.pointer_target()?;
+    }
+    match kind {
+        TypeExpr::Record(id) | TypeExpr::ArrayRecord(id, _) => Some(id),
+        _ => None,
+    }
+}
+
+fn verifier_syscall_effect(id: u14, mapping: Option<&SyscallMapping>) -> StackEffect {
     if let Some(mapping) = mapping {
         let matches: Vec<_> = mapping
             .entries
@@ -982,7 +1024,7 @@ impl Compiler {
         let types = Vec::new();
         let type_spans = Vec::new();
         let type_indices = HashMap::new();
-        Self {
+        let mut compiler = Self {
             schedules: Vec::new(),
             label_targets: Vec::new(),
             label_kinds: Vec::new(),
@@ -998,7 +1040,7 @@ impl Compiler {
             data_start: 0,
             data_end: 0,
             entry: 0,
-            calendar_type: CalendarType::default(),
+            calendar_type: MemoryType::default(),
             profile_selection: None,
             schedule_names: HashMap::new(),
             labels: HashMap::new(),
@@ -1007,6 +1049,7 @@ impl Compiler {
             schedule_first_instructions: HashMap::new(),
             global_sources: Vec::new(),
             record_names: HashMap::new(),
+            source_record_count: 0,
             record_label_types: HashMap::new(),
             packer: Box::new(packer),
             include_source_map: true,
@@ -1019,7 +1062,19 @@ impl Compiler {
             pending_values: Vec::new(),
             values_finalized: false,
             next_label_index: 0,
-        }
+        };
+        compiler
+            .register_host_record_type(
+                "Bcd",
+                12,
+                vec![
+                    ("second".into(), TypeExpr::U7),
+                    ("minute".into(), TypeExpr::U7),
+                    ("hour".into(), TypeExpr::U7),
+                ],
+            )
+            .expect("built-in Bcd host type must be valid");
+        compiler
     }
 
     /// Select whether lowered bytecode slots retain authored instruction text.
@@ -1042,7 +1097,7 @@ impl Compiler {
 
     /// Select a fixed output profile explicitly. Compilation still stages in
     /// Vec so the completed image can be checked against the selected limits.
-    pub fn with_calendar_type(mut self, calendar_type: CalendarType) -> Self {
+    pub fn with_calendar_type(mut self, calendar_type: MemoryType) -> Self {
         self.calendar_type = calendar_type;
         self.profile_selection = Some(Some(calendar_type));
         self
@@ -1063,7 +1118,7 @@ impl Compiler {
         if let Some(index) = self.label_targets.iter().position(Option::is_none) {
             anyhow::bail!("label index {index} was referenced but never defined");
         }
-        self.intern_calendar_types()?;
+        let used_host_records = self.intern_calendar_types()?;
         let mut compiled_labels = Vec::with_capacity(self.label_targets.len());
         let label_targets = self.label_targets.clone();
         let label_kinds = self.label_kinds.clone();
@@ -1076,20 +1131,35 @@ impl Compiler {
         }
         let mut compiled_records = Vec::with_capacity(self.record_types.len());
         let linked_records = self.record_types.clone();
-        for record in &linked_records {
-            let mut fields = Vec::with_capacity(record.fields.len());
-            for field in &record.fields {
-                fields.push(CalendarRecordField {
-                    name: field.name.clone(),
-                    kind: self.intern_kind(field.kind)?,
-                    offset: field.offset,
-                });
+        for (record_id, record) in linked_records.iter().enumerate() {
+            let include_fields =
+                record.host_tag.is_none() || used_host_records.contains(&(record_id as u16));
+            let mut fields = Vec::with_capacity(if include_fields {
+                record.fields.len()
+            } else {
+                0
+            });
+            if include_fields {
+                for field in &record.fields {
+                    fields.push(CalendarRecordField {
+                        name: field.name.clone(),
+                        kind: self.intern_kind(field.kind)?,
+                        offset: field.offset,
+                    });
+                }
             }
             compiled_records.push(CalendarRecordType {
                 name: record.name.clone(),
+                type_index: u14::try_from(record_id)
+                    .ok()
+                    .and_then(|record_id| {
+                        self.type_indices.get(&TypeExpr::Record(record_id)).copied()
+                    })
+                    .and_then(|index| u7::try_from(index).ok()),
                 schedule: record.schedule.clone(),
                 fields,
                 span: record.span,
+                host_tag: record.host_tag,
             });
         }
         // Assemble the selected profile directly. The fixed Calendar32k type
@@ -1097,7 +1167,7 @@ impl Compiler {
         // intermediate silently shifts the smaller profile's program.
         let calendar_type = self.calendar_type;
         let label_count = compiled_labels.len();
-        let dynamic = calendar_type == CalendarType::Vec;
+        let dynamic = calendar_type == MemoryType::Vec;
         let type_capacity = if dynamic {
             self.types.len()
         } else {
@@ -1119,7 +1189,7 @@ impl Compiler {
         } else {
             calendar_type.program_capacity()
         };
-        let mut type_table = vec![CalendarValueType::EMPTY; type_capacity];
+        let mut type_table = vec![CalendarTypeDescriptor::Empty; type_capacity];
         type_table[..self.types.len()].copy_from_slice(&self.types);
         let mut type_spans = vec![0; type_capacity];
         type_spans[..self.type_spans.len()].copy_from_slice(&self.type_spans);
@@ -1150,14 +1220,15 @@ impl Compiler {
             "calendar has more than {} types",
             type_capacity
         );
-        source_map.type_count = self.types.len();
+        source_map.type_count =
+            u32::try_from(self.types.len()).context("type count does not fit the source map")?;
         let program_days = self.data_start.clamp(0, memory_words as i32) as usize;
         source_map.program_map_size =
-            U14::try_from(program_days).context("program day count does not fit the source map")?;
+            u14::try_from(program_days).context("program day count does not fit the source map")?;
         anyhow::ensure!(
             compiled_labels.is_empty()
                 || label_start + compiled_labels.len() - 1 <= usize::from(U14_MAX),
-            "absolute label index exceeds U14"
+            "absolute label index exceeds u14"
         );
         let path_labels = compiled_labels.clone();
         let mut all_days = self.data_days;
@@ -1167,7 +1238,7 @@ impl Compiler {
             };
             for (relative_day, draft) in days {
                 let target = all_days
-                    .entry(schedule.start_day() + relative_day)
+                    .entry(i32::from(schedule.start_day()) + relative_day)
                     .or_default();
                 target.byte |= draft.byte;
                 if target.source_day.is_none() {
@@ -1206,15 +1277,15 @@ impl Compiler {
                 )?;
                 relocate_slot_labels(&mut slot, label_start)?;
                 let words = encode_instruction_words(&slot);
-                let offset = U14::try_from(opcode_words.len())
-                    .context("opcode program exceeds U14 addresses")?;
+                let offset = u14::try_from(opcode_words.len())
+                    .context("opcode program exceeds u14 addresses")?;
                 let end = opcode_words
                     .len()
                     .checked_add(words.len())
                     .ok_or_else(|| anyhow::anyhow!("instruction buffer length overflow"))?;
                 anyhow::ensure!(
                     end <= usize::from(U14_MAX),
-                    "opcode program exceeds U14 addresses"
+                    "opcode program exceeds u14 addresses"
                 );
                 opcode_words.extend_from_slice(&words);
                 let absolute_address = program_start
@@ -1228,15 +1299,15 @@ impl Compiler {
                     source_line: draft.source_lines[hour]
                         .clone()
                         .unwrap_or_else(|| source.raw.clone()),
-                    line: source.line_no,
-                    column: source.column,
-                    length: source.length,
+                    line: usize::try_from(source.line_no).unwrap_or(usize::MAX),
+                    column: usize::try_from(source.column).unwrap_or(usize::MAX),
+                    length: usize::try_from(source.length).unwrap_or(usize::MAX),
                 });
                 verifier_slots.push((
-                    U14::try_from(absolute_address)
-                        .context("instruction address does not fit U14")?,
-                    U14::try_from(absolute_next)
-                        .context("instruction end address does not fit U14")?,
+                    u14::try_from(absolute_address)
+                        .context("instruction address does not fit u14")?,
+                    u14::try_from(absolute_next)
+                        .context("instruction end address does not fit u14")?,
                     slot.clone(),
                     source,
                 ));
@@ -1246,16 +1317,16 @@ impl Compiler {
                 let instruction_address = program_start
                     .checked_add(usize::from(offset))
                     .context("instruction address overflow")?;
-                source_slot.instruction = U14::try_from(instruction_address)
-                    .context("instruction address does not fit U14")?;
+                source_slot.instruction = u14::try_from(instruction_address)
+                    .context("instruction address does not fit u14")?;
                 source_map
                     .program_to_compiled_day
-                    .insert(source_slot.instruction, day as U14);
+                    .insert(source_slot.instruction, day as u14);
                 source_slot.source = draft.sources[hour].clone().unwrap_or_default();
             }
             if opcode_words.len() > first_opcode {
                 program_map[day] = Some(
-                    U14::try_from(first_opcode).context("program map opcode day exceeds U14")?,
+                    u14::try_from(first_opcode).context("program map opcode day exceeds u14")?,
                 );
             }
         }
@@ -1271,10 +1342,12 @@ impl Compiler {
         let code_day_to_pc = program_map.clone();
         let mut data_end = program_days.max(usize::try_from(self.data_end.max(0)).unwrap_or(0));
         for label in &path_labels {
-            if type_table[usize::from(label.kind)] == CalendarValueType::Label {
+            if type_table[usize::from(label.kind)] == CalendarTypeDescriptor::Label {
                 continue;
             }
-            let span = CalendarValueType::span_at(U14::from(label.kind), &type_spans)
+            let span = type_spans
+                .get(usize::from(label.kind))
+                .copied()
                 .context("label has an invalid data type")?;
             data_end = data_end.max(
                 usize::from(label.day)
@@ -1289,11 +1362,11 @@ impl Compiler {
         }
         anyhow::ensure!(
             data_end <= usize::from(U14_MAX) + 1,
-            "compiled data section exceeds the U14 RAM byte address space"
+            "compiled data section exceeds the u14 RAM byte address space"
         );
         anyhow::ensure!(
             data_end.saturating_sub(program_days) <= usize::from(U14_MAX) + 1,
-            "compiled RAM exceeds the U14 byte address space"
+            "compiled RAM exceeds the u14 byte address space"
         );
         let ram_bytes_len = data_end.saturating_sub(program_days);
         let opcode_end = opcode_words.len();
@@ -1322,19 +1395,19 @@ impl Compiler {
             );
         }
         source_map.opcode_end =
-            U14::try_from(opcode_end).context("opcode end does not fit in U14")?;
+            u14::try_from(opcode_end).context("opcode end does not fit in u14")?;
         source_map.program_size =
-            U14::try_from(program_end).context("program size does not fit in U14")?;
+            u14::try_from(program_end).context("program size does not fit in u14")?;
 
-        let empty_pc = U14::try_from(program_start + terminal_halt_pc)
-            .context("empty program PC does not fit U14")?;
+        let empty_pc = u14::try_from(program_start + terminal_halt_pc)
+            .context("empty program PC does not fit u14")?;
         for (day, pc) in program_map.into_iter().enumerate() {
             let Some(pc) = pc else {
                 continue;
             };
-            let day = U14::try_from(day).context("program map day does not fit in U14")?;
+            let day = u14::try_from(day).context("program map day does not fit in u14")?;
             let pc = pc
-                .checked_add(program_start as U14)
+                .checked_add(program_start as u14)
                 .context("program map opcode address overflow")?;
             source_map.program_map.insert(day, pc);
         }
@@ -1354,7 +1427,7 @@ impl Compiler {
             if logical_day < program_days {
                 source_map
                     .event_bytes
-                    .insert(logical_day as U14, draft.byte & nineto5_core::U7_MAX);
+                    .insert(logical_day as u14, draft.byte & nineto5_core::U7_MAX);
             }
             let Some(byte_address) = ram_byte_address(logical_day) else {
                 continue;
@@ -1362,7 +1435,7 @@ impl Compiler {
             ram[byte_address] = draft.byte & nineto5_core::U7_MAX;
             if let Some(source_day) = draft.source_day {
                 source_map.compiled_to_source_day.insert(
-                    U14::try_from(byte_address).context("RAM byte address does not fit in U14")?,
+                    u14::try_from(byte_address).context("RAM byte address does not fit in u14")?,
                     source_day,
                 );
             }
@@ -1372,8 +1445,8 @@ impl Compiler {
             .zip(label_kinds.iter_mut())
             .zip(path_labels.iter())
         {
-            *kind_destination = U14::from(label.kind);
-            let day = if type_table[usize::from(label.kind)] == CalendarValueType::Label {
+            *kind_destination = u14::from(label.kind);
+            let day = if type_table[usize::from(label.kind)] == CalendarTypeDescriptor::Label {
                 let logical_day = usize::from(label.day);
                 let pc = code_day_to_pc
                     .get(logical_day)
@@ -1388,7 +1461,7 @@ impl Compiler {
                 ram_byte_address(usize::from(label.day))
                     .context("label address falls outside RAM allocation")?
             };
-            if type_table[usize::from(label.kind)] == CalendarValueType::Label {
+            if type_table[usize::from(label.kind)] == CalendarTypeDescriptor::Label {
                 anyhow::ensure!(
                     day < program_start + program_capacity,
                     "code label address exceeds calendar program"
@@ -1396,7 +1469,7 @@ impl Compiler {
             } else {
                 anyhow::ensure!(day < ram.len(), "value label address exceeds RAM");
             }
-            *destination = U14::try_from(day).context("label address does not fit in U14")?;
+            *destination = u14::try_from(day).context("label address does not fit in u14")?;
         }
         let program_words = opcode_words;
         let metadata_start = if dynamic {
@@ -1411,10 +1484,10 @@ impl Compiler {
         };
         let mut image = vec![0; image_words];
         for (index, kind) in type_table.iter().enumerate() {
-            image[index] = kind.to_word();
+            let [tag, span] = (*kind).into();
+            image[index * 2] = tag;
+            image[index * 2 + 1] = span;
         }
-        let type_spans_start = type_capacity;
-        image[type_spans_start..type_spans_start + type_capacity].copy_from_slice(&type_spans);
         let labels_start = 2 * type_capacity;
         image[labels_start..labels_start + label_capacity].copy_from_slice(&labels);
         let label_kinds_start = labels_start + label_capacity;
@@ -1436,14 +1509,14 @@ impl Compiler {
             .and_then(|name| self.schedule_first_instructions.get(name))
             .and_then(|(day, _)| usize::try_from(*day).ok())
             .and_then(|day| code_day_to_pc.get(day).copied().flatten())
-            .map(|pc| pc.saturating_add(program_start as U14))
+            .map(|pc| pc.saturating_add(program_start as u14))
             .or_else(|| {
                 // Search only populated days so an entry with gaps starts at
                 // its first real instruction.
                 let schedule = source_map.schedules.get(self.entry as usize)?;
                 let start = usize::from(schedule.start);
                 let end = start
-                    .saturating_add(schedule.span as usize)
+                    .saturating_add(usize::from(schedule.span))
                     .min(code_day_to_pc.len());
                 let day = code_day_to_pc
                     .get(start..end)?
@@ -1454,7 +1527,7 @@ impl Compiler {
                     .get(day)
                     .copied()
                     .flatten()
-                    .map(|pc| pc.saturating_add(program_start as U14))
+                    .map(|pc| pc.saturating_add(program_start as u14))
             })
             .unwrap_or(empty_pc);
         metadata.start_address = explicit_main.unwrap_or(first_instruction);
@@ -1489,20 +1562,22 @@ impl Compiler {
                                 path_labels
                                     .get(usize::from(base.index()))
                                     .and_then(|label| {
-                                        verifier_type_at(&self.type_indices, U14::from(label.kind))
+                                        verifier_type_at(&self.type_indices, u14::from(label.kind))
                                     })
                             })
                         });
                 }
                 let target = slot.label_base().and_then(|base| {
                     let label = path_labels.get(usize::from(base.index()))?;
-                    if type_table.get(usize::from(label.kind)) != Some(&CalendarValueType::Label) {
+                    if type_table.get(usize::from(label.kind))
+                        != Some(&CalendarTypeDescriptor::Label)
+                    {
                         return None;
                     }
                     let pc = code_day_to_pc
                         .get(usize::from(label.day))
                         .and_then(|pc| *pc)?;
-                    U14::try_from(program_start.checked_add(usize::from(pc))?).ok()
+                    u14::try_from(program_start.checked_add(usize::from(pc))?).ok()
                 });
                 let flow = match slot.bytecode {
                     Bytecode::Halt(condition) => StackFlow::Halt {
@@ -1544,8 +1619,8 @@ impl Compiler {
                     source,
                 });
             }
-            let terminal_address = U14::try_from(program_start + terminal_halt_pc)
-                .context("terminal halt address does not fit U14")?;
+            let terminal_address = u14::try_from(program_start + terminal_halt_pc)
+                .context("terminal halt address does not fit u14")?;
             instructions.push(StackInstruction {
                 address: terminal_address,
                 next_address: terminal_address.checked_add(1).unwrap_or(terminal_address),
@@ -1565,9 +1640,9 @@ impl Compiler {
                                 schedule: entry_name.unwrap_or("Schedule").to_owned(),
                                 location: SourceMapInstruction {
                                     raw: source.raw.clone(),
-                                    line_no: source.line,
-                                    column: source.column,
-                                    length: source.length,
+                                    line_no: u32::try_from(source.line).unwrap_or(u32::MAX),
+                                    column: u32::try_from(source.column).unwrap_or(u32::MAX),
+                                    length: u32::try_from(source.length).unwrap_or(u32::MAX),
                                     source_day: 0,
                                 },
                                 source_line: source.source_line.clone(),
@@ -1594,7 +1669,7 @@ impl Compiler {
         if dynamic {
             if let Some(requested) = profile_selection {
                 let target = match requested {
-                    Some(CalendarType::Vec) => None,
+                    Some(MemoryType::Vec) => None,
                     Some(profile) => Some(profile),
                     None => best_fitting_profile(
                         type_capacity,
@@ -1619,36 +1694,80 @@ impl Compiler {
         Ok(package)
     }
 
-    fn intern_calendar_types(&mut self) -> anyhow::Result<()> {
-        // Add each declared record and its field types in declaration order.
-        for record_index in 0..self.record_types.len() {
-            let record_id = U14::try_from(record_index)?;
-            self.intern_kind(TypeExpr::Record(record_id))?;
-            let field_kinds: Vec<_> = self.record_types[record_index]
-                .fields
-                .iter()
-                .map(|field| field.kind)
-                .collect();
-            for kind in field_kinds {
-                self.intern_kind(kind)?;
+    fn intern_calendar_types(&mut self) -> anyhow::Result<HashSet<u16>> {
+        let mut pending_hosts = Vec::new();
+        let mut root_kinds: Vec<_> = self.label_kinds.iter().flatten().copied().collect();
+        root_kinds.extend(self.type_indices.keys().copied());
+
+        // Keep the existing source-record behavior. Host records are visited
+        // only through used labels, syscall signatures, or another used record.
+        for record_index in 0..usize::from(self.source_record_count) {
+            let record = self.record_types.get(record_index);
+            let (active, fields) = record.map_or((false, Vec::new()), |record| {
+                (
+                    !record.name.is_empty(),
+                    record
+                        .fields
+                        .iter()
+                        .map(|field| field.kind)
+                        .collect::<Vec<_>>(),
+                )
+            });
+            if active {
+                let record_id = u14::try_from(record_index)?;
+                self.intern_kind(TypeExpr::Record(record_id))?;
+                for kind in fields {
+                    self.intern_kind(kind)?;
+                    if let Some(id) = record_id_in_type(kind) {
+                        if id >= 128 {
+                            pending_hosts.push(id);
+                        }
+                    }
+                }
             }
         }
 
-        // Labels include authored data declarations. Repeated types resolve
-        // through the same map.
-        let label_kinds: Vec<_> = self.label_kinds.iter().flatten().copied().collect();
-        for kind in label_kinds {
+        for kind in root_kinds {
             self.intern_kind(kind)?;
+            if let Some(id) = record_id_in_type(kind) {
+                if id >= 128 {
+                    pending_hosts.push(id);
+                }
+            }
         }
-        Ok(())
+
+        let mut used_hosts = HashSet::new();
+        while let Some(record_id) = pending_hosts.pop() {
+            let id = u16::try_from(record_id)?;
+            if !used_hosts.insert(id) {
+                continue;
+            }
+            let record = self
+                .record_types
+                .get(usize::from(record_id))
+                .filter(|record| record.host_tag.is_some())
+                .with_context(|| format!("unknown host record type {record_id}"))?;
+            let fields: Vec<_> = record.fields.iter().map(|field| field.kind).collect();
+            self.intern_kind(TypeExpr::Record(record_id))?;
+            for kind in fields {
+                self.intern_kind(kind)?;
+                if let Some(id) = record_id_in_type(kind) {
+                    if id >= 128 {
+                        pending_hosts.push(id);
+                    }
+                }
+            }
+        }
+
+        Ok(used_hosts)
     }
 
     fn push_type(
         &mut self,
         key: TypeExpr,
-        descriptor: CalendarValueType,
-        span: U14,
-    ) -> anyhow::Result<U14> {
+        descriptor: CalendarTypeDescriptor,
+        span: u14,
+    ) -> anyhow::Result<u14> {
         if let Some(&index) = self.type_indices.get(&key) {
             return Ok(index);
         }
@@ -1657,7 +1776,7 @@ impl Compiler {
             "calendar supports at most {} types",
             self.calendar_type.type_capacity()
         );
-        let index = U14::try_from(self.types.len())?;
+        let index = u14::try_from(self.types.len())?;
         self.types.push(descriptor);
         self.type_spans.push(span);
         self.type_indices.insert(key, index);
@@ -1668,8 +1787,8 @@ impl Compiler {
         &mut self,
         key: TypeExpr,
         element: TypeExpr,
-        size: U14,
-    ) -> anyhow::Result<U14> {
+        size: u14,
+    ) -> anyhow::Result<u14> {
         if let Some(&index) = self.type_indices.get(&key) {
             return Ok(index);
         }
@@ -1681,33 +1800,34 @@ impl Compiler {
         .max(1);
         let span = element_span
             .checked_mul(size)
-            .context("array type span exceeds U14")?;
+            .context("array type span exceeds u14")?;
         self.push_type(
             key,
-            CalendarValueType::Array(
-                nineto5_lang::calendar::CalendarTypeIndex::try_from(element)
+            CalendarTypeDescriptor::Array(
+                nineto5_lang::CalendarTypeIndex::try_from(element)
                     .context("array element type index exceeds seven bits")?,
+                span,
             ),
             span,
         )
     }
 
-    fn intern_pointer_type(&mut self, key: TypeExpr, target: TypeExpr) -> anyhow::Result<U14> {
+    fn intern_pointer_type(&mut self, key: TypeExpr, target: TypeExpr) -> anyhow::Result<u14> {
         if let Some(&index) = self.type_indices.get(&key) {
             return Ok(index);
         }
         let target = self.intern_kind(target)?;
         self.push_type(
             key,
-            CalendarValueType::Ptr(
-                nineto5_lang::calendar::CalendarTypeIndex::try_from(target)
+            CalendarTypeDescriptor::Ptr(
+                nineto5_lang::CalendarTypeIndex::try_from(target)
                     .context("pointer target type index exceeds seven bits")?,
             ),
             2,
         )
     }
 
-    pub(crate) fn intern_kind(&mut self, kind: TypeExpr) -> anyhow::Result<U14> {
+    pub(crate) fn intern_kind(&mut self, kind: TypeExpr) -> anyhow::Result<u14> {
         use TypeExpr as Kind;
 
         if let Some(&index) = self.type_indices.get(&kind) {
@@ -1725,31 +1845,40 @@ impl Compiler {
             | Kind::F14
             | Kind::Type => {
                 let descriptor = match kind {
-                    Kind::Label => CalendarValueType::Label,
-                    Kind::Bool => CalendarValueType::Bool,
-                    Kind::Char => CalendarValueType::Char,
-                    Kind::U7 => CalendarValueType::U7,
-                    Kind::I7 => CalendarValueType::I7,
-                    Kind::U14 => CalendarValueType::U14,
-                    Kind::I14 => CalendarValueType::I14,
-                    Kind::F14 => CalendarValueType::F14,
-                    Kind::Type => CalendarValueType::Type,
+                    Kind::Label => CalendarTypeDescriptor::Label,
+                    Kind::Bool => CalendarTypeDescriptor::Bool,
+                    Kind::Char => CalendarTypeDescriptor::Char,
+                    Kind::U7 => CalendarTypeDescriptor::U7,
+                    Kind::I7 => CalendarTypeDescriptor::I7,
+                    Kind::U14 => CalendarTypeDescriptor::U14,
+                    Kind::I14 => CalendarTypeDescriptor::I14,
+                    Kind::F14 => CalendarTypeDescriptor::F14,
+                    Kind::Type => CalendarTypeDescriptor::Type,
                     _ => unreachable!(),
                 };
                 self.push_type(kind, descriptor, kind.span())
             }
             Kind::Record(id) => {
-                let span = self
+                let record = self
                     .record_types
                     .get(usize::from(id))
-                    .context("unknown record type while interning its calendar type")?
-                    .span;
+                    .context("unknown record type while interning its calendar type")?;
+                let span = record.span;
+                if let Some(tag) = record.host_tag {
+                    let record_type = match tag {
+                        12 => nineto5_lang::CalendarRecordType::Bcd,
+                        13..=127 => nineto5_lang::CalendarRecordType::Custom(tag - 11),
+                        _ => anyhow::bail!("invalid host record tag"),
+                    };
+                    return self.push_type(
+                        kind,
+                        CalendarTypeDescriptor::Record(record_type, span),
+                        span,
+                    );
+                }
                 self.push_type(
                     kind,
-                    CalendarValueType::Record(
-                        nineto5_lang::calendar::CalendarTypeIndex::try_from(id)
-                            .context("record type index exceeds seven bits")?,
-                    ),
+                    CalendarTypeDescriptor::Record(nineto5_lang::CalendarRecordType::Generic, span),
                     span,
                 )
             }
@@ -1777,7 +1906,7 @@ impl Compiler {
             return index;
         }
         let index = self.schedules.len() as u32;
-        let origin = schedule.start_day();
+        let origin = i32::from(schedule.start_day());
         self.schedule_names.insert(key, index);
         self.schedules.push(schedule);
         self.schedule_days.push(BTreeMap::new());
@@ -1791,22 +1920,22 @@ impl Compiler {
         }
     }
 
-    pub(crate) fn set_data_byte(&mut self, day: i32, value: U7, _source_day: u32) {
+    pub(crate) fn set_data_byte(&mut self, day: i32, value: u7, _source_day: u32) {
         let draft = self.data_days.entry(day).or_default();
         draft.byte = value & 0x7f;
         draft.source_day.get_or_insert(_source_day);
     }
 
-    pub(crate) fn data_byte_at(&self, day: i32) -> U7 {
+    pub(crate) fn data_byte_at(&self, day: i32) -> u7 {
         self.data_days.get(&day).map_or(0, |draft| draft.byte)
     }
 
-    pub(crate) fn schedule_byte_at(&self, schedule: u32, day: i32) -> U7 {
-        let Some(origin) = self.schedule_origins.get(schedule as usize).copied() else {
+    pub(crate) fn schedule_byte_at(&self, schedule: usize, day: i32) -> u7 {
+        let Some(origin) = self.schedule_origins.get(schedule).copied() else {
             return 0;
         };
         self.schedule_days
-            .get(schedule as usize)
+            .get(schedule)
             .and_then(|days| days.get(&(day - origin)))
             .map_or(0, |draft| draft.byte)
     }
@@ -1815,7 +1944,7 @@ impl Compiler {
         &mut self,
         schedule: u32,
         day: i32,
-        value: U7,
+        value: u7,
         source_day: u32,
     ) {
         if let Some(days) = self.schedule_days.get_mut(schedule as usize) {
@@ -1875,13 +2004,13 @@ impl Compiler {
     }
 
     /// Allocate the next label index.
-    pub fn allocate_label_index(&mut self) -> Option<U14> {
+    pub fn allocate_label_index(&mut self) -> Option<u14> {
         if self.next_label_index >= self.calendar_type.label_capacity() {
             return None;
         }
         let index = self.next_label_index;
         self.next_label_index += 1;
-        Some(index as U14)
+        Some(index as u14)
     }
 
     pub(crate) fn ensure_label_target_slot(&mut self, index: usize) {

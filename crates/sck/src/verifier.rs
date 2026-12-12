@@ -5,7 +5,7 @@
 //! translates its resolved instructions into [`StackProgram`].
 
 use crate::TypeExpr;
-use nineto5_core::U14;
+use nineto5_core::u14;
 use nineto5_lang::Syscall;
 use std::collections::{HashMap, VecDeque};
 use std::fmt;
@@ -119,10 +119,10 @@ impl StackEffect {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum StackFlow {
     Next,
-    Jump(U14),
-    Branch(U14),
-    Call(U14),
-    ConditionalCall(U14),
+    Jump(u14),
+    Branch(u14),
+    Call(u14),
+    ConditionalCall(u14),
     Return {
         conditional: bool,
     },
@@ -140,16 +140,16 @@ pub struct StackSource {
     pub raw: String,
     /// Full authored source line containing the instruction.
     pub source_line: String,
-    pub line: u32,
-    pub column: u32,
-    pub length: u32,
+    pub line: usize,
+    pub column: usize,
+    pub length: usize,
 }
 
 /// One instruction in the compiler-neutral verifier model.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StackInstruction {
-    pub address: U14,
-    pub next_address: U14,
+    pub address: u14,
+    pub next_address: u14,
     pub effect: StackEffect,
     pub flow: StackFlow,
     pub source: Option<StackSource>,
@@ -158,14 +158,14 @@ pub struct StackInstruction {
 /// Resolved program slice passed to a verifier implementation.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StackProgram {
-    pub entry: U14,
+    pub entry: u14,
     pub instructions: Vec<StackInstruction>,
 }
 
 /// Error from abstract stack analysis.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StackVerificationError {
-    pub address: U14,
+    pub address: u14,
     pub source: Option<StackSource>,
     pub message: String,
 }
@@ -177,8 +177,8 @@ impl fmt::Display for StackVerificationError {
                 f,
                 "\n{}\n{}{}\n{}",
                 source.source_line,
-                " ".repeat(source.column.saturating_sub(1) as usize),
-                "^".repeat(source.length.max(1) as usize),
+                " ".repeat(source.column.saturating_sub(1)),
+                "^".repeat(source.length.max(1)),
                 self.message,
             )
         } else {
@@ -423,11 +423,11 @@ fn apply_effect(
 }
 
 fn enqueue_address(
-    address: U14,
+    address: u14,
     incoming: AbstractStack,
     loose: bool,
     program: &StackProgram,
-    by_address: &HashMap<U14, usize>,
+    by_address: &HashMap<u14, usize>,
     states: &mut [Option<AbstractStack>],
     loose_joins: &mut [bool],
     queue: &mut VecDeque<usize>,
@@ -515,7 +515,7 @@ fn error(instruction: &StackInstruction, message: String) -> StackVerificationEr
     }
 }
 
-pub(crate) fn builtin_stack_effect(id: U14) -> Option<StackEffect> {
+pub(crate) fn builtin_stack_effect(id: u14) -> Option<StackEffect> {
     use StackInput as Input;
     use StackInputType as InputType;
     use TypeExpr as T;
@@ -561,7 +561,7 @@ pub(crate) fn builtin_stack_effect(id: U14) -> Option<StackEffect> {
             effect.outputs.push(StackValueType::known(T::Bool));
         }
         Syscall::Sleep => effect.inputs.push(consume(&[T::U14])),
-        Syscall::Time => effect.outputs = output(&[T::U7, T::U7, T::U7]),
+        Syscall::Time => effect.outputs = output(&[T::Record(128)]),
         Syscall::Millis => effect.outputs = output(&[T::U14, T::U14]),
         Syscall::DataType => effect.outputs.push(StackValueType::known(T::Type)),
         Syscall::Div => {

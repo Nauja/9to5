@@ -49,6 +49,7 @@ Typed value labels, such as `u14 Count = 0`, declare writable values; omit the
 initializer for a zero value. Code labels, such as `Main:`, mark instruction
 entry points. Execution starts at `Main` when present, otherwise at the first
 instruction. Value labels cannot contain instructions.
+Undated data declarations occupy RAM without advancing the next instruction header's date.
 
 Events may include a time (`10:00 inc Count`) or leave it out for the next
 slot. Slots run from 09:00–11:00 and 13:00–16:00. A later time stays on the

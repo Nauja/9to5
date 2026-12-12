@@ -4,13 +4,14 @@
 //! protocol used by serial SRAM. [`SdMemory`] uses `embedded-sdmmc`'s `SdCard`
 //! driver, which sends those SD block commands over its supplied SPI device.
 
-use crate::calendar::{Calendar, Calendar32k, CalendarValueType, Label};
+use crate::calendar::{Calendar, Calendar32k, Label};
 use crate::memory::{Memory, MemoryError};
+use crate::CalendarTypeDescriptor;
 use core::cell::RefCell;
 use core::marker::PhantomData;
 use embedded_hal::{delay::DelayNs, spi::SpiDevice};
 use embedded_sdmmc::{Block, BlockDevice, BlockIdx, SdCard};
-use nineto5_core::{U14, U14_MAX, U7, U7_MAX};
+use nineto5_core::{u14, u7, U14_MAX, U7_MAX};
 
 /// SD card logical block size used by the card protocol.
 pub const SD_BLOCK_SIZE: usize = 512;
@@ -75,7 +76,7 @@ where
 ///
 /// The calendar image starts at `base_block` and uses the same word layout as
 /// [`crate::calendar::Calendar32k`]. Only the current 512-byte sector is
-/// cached; type descriptors, spans, labels, and the start label are read from
+/// cached; type descriptors, labels, and the start label are read from
 /// the card on demand. Writes update and write back the affected sector.
 ///
 /// This is suitable for loading and inspecting calendars or for low-write
@@ -114,7 +115,6 @@ where
     DEVICE: SdBlockDevice,
 {
     const TYPES_START: usize = 0;
-    const TYPE_SPANS_START: usize = TYPE_CAPACITY;
     const LABELS_START: usize = 2 * TYPE_CAPACITY;
     const LABEL_KINDS_START: usize = Self::LABELS_START + LABEL_CAPACITY;
     const PROGRAM_START: usize = 2 * TYPE_CAPACITY + 2 * LABEL_CAPACITY;
@@ -240,7 +240,7 @@ where
         Ok(result)
     }
 
-    fn ram_range(&self, start: U14, len: usize) -> Result<Option<usize>, MemoryError> {
+    fn ram_range(&self, start: u14, len: usize) -> Result<Option<usize>, MemoryError> {
         let start = usize::from(start);
         let end = start.checked_add(len).ok_or(MemoryError::OutOfRange)?;
         if end > RAM_CAPACITY {
@@ -270,14 +270,14 @@ where
         Ok((block, byte_offset % SD_BLOCK_SIZE))
     }
 
-    fn read_image_word(&self, word_index: usize) -> Result<U14, MemoryError> {
+    fn read_image_word(&self, word_index: usize) -> Result<u14, MemoryError> {
         Ok(self.read_image_raw_word(word_index)? & U14_MAX)
     }
 
-    fn read_image_raw_word(&self, word_index: usize) -> Result<U14, MemoryError> {
+    fn read_image_raw_word(&self, word_index: usize) -> Result<u14, MemoryError> {
         let (block, byte_offset) = self.image_byte_address(word_index)?;
         self.with_block(block, |bytes| {
-            U14::from(u16::from_le_bytes([
+            u14::from(u16::from_le_bytes([
                 bytes[byte_offset],
                 bytes[byte_offset + 1],
             ]))
@@ -295,17 +295,17 @@ impl<
 where
     DEVICE: SdBlockDevice,
 {
-    fn read_ram_byte(&self, address: U14) -> Result<U7, MemoryError> {
+    fn read_ram_byte(&self, address: u14) -> Result<u7, MemoryError> {
         let byte_offset = self.ram_range(address, 1)?.ok_or(MemoryError::OutOfRange)?;
         let (block, offset) = self.block_address(byte_offset)?;
         self.with_block(block, |bytes| bytes[offset] & U7_MAX)
     }
-    fn write_ram_byte(&mut self, address: U14, value: U7) -> Result<(), MemoryError> {
+    fn write_ram_byte(&mut self, address: u14, value: u7) -> Result<(), MemoryError> {
         let byte_offset = self.ram_range(address, 1)?.ok_or(MemoryError::OutOfRange)?;
         let (block, offset) = self.block_address(byte_offset)?;
         self.update_block(block, |bytes| bytes[offset] = value & U7_MAX)
     }
-    fn read_ram_bytes(&self, start: U14, output: &mut [U7]) -> Result<(), MemoryError> {
+    fn read_ram_bytes(&self, start: u14, output: &mut [u7]) -> Result<(), MemoryError> {
         let Some(mut byte_offset) = self.ram_range(start, output.len())? else {
             return Ok(());
         };
@@ -325,7 +325,7 @@ where
         }
         Ok(())
     }
-    fn write_ram_bytes(&mut self, start: U14, values: &[U7]) -> Result<(), MemoryError> {
+    fn write_ram_bytes(&mut self, start: u14, values: &[u7]) -> Result<(), MemoryError> {
         let Some(mut byte_offset) = self.ram_range(start, values.len())? else {
             return Ok(());
         };
@@ -346,46 +346,44 @@ where
         }
         Ok(())
     }
-    fn start_address(&self) -> U14 {
+    fn start_address(&self) -> u14 {
         // Memory's current accessor cannot return an I/O error. Match the
         // runtime's existing fallback for an unavailable entry address.
         self.read_image_word(Self::METADATA_START).unwrap_or(0)
     }
 
-    fn stack_pointer_start(&self) -> U14 {
-        RAM_CAPACITY.min(usize::from(U14_MAX)) as U14
+    fn stack_pointer_start(&self) -> u14 {
+        RAM_CAPACITY.min(usize::from(U14_MAX)) as u14
     }
 
-    fn get_type(&self, index: U14) -> Result<CalendarValueType, MemoryError> {
+    fn get_type(
+        &self,
+        index: crate::CalendarTypeIndex,
+    ) -> Result<CalendarTypeDescriptor, MemoryError> {
         let index = usize::from(index);
         if index >= TYPE_CAPACITY {
             return Err(MemoryError::OutOfRange);
         }
-        CalendarValueType::from_word(self.read_image_raw_word(Self::TYPES_START + index)?)
-            .ok_or(MemoryError::OutOfRange)
+        CalendarTypeDescriptor::from_words(
+            self.read_image_raw_word(Self::TYPES_START + 2 * index)?,
+            self.read_image_raw_word(Self::TYPES_START + 2 * index + 1)?,
+        )
+        .ok_or(MemoryError::OutOfRange)
     }
 
-    fn get_type_span(&self, index: U14) -> Result<U14, MemoryError> {
-        let index = usize::from(index);
-        if index >= TYPE_CAPACITY {
-            return Err(MemoryError::OutOfRange);
-        }
-        self.read_image_word(Self::TYPE_SPANS_START + index)
-    }
-
-    fn get_label(&self, index: U14) -> Result<Label, MemoryError> {
+    fn get_label(&self, index: u14) -> Result<Label, MemoryError> {
         let index = usize::from(index);
         if index >= LABEL_CAPACITY {
             return Err(MemoryError::OutOfRange);
         }
         let day = self.read_image_word(Self::LABELS_START + index)?;
         let kind = self.read_image_word(Self::LABEL_KINDS_START + index)? as u8;
-        if self.get_type(kind.into()).ok() == Some(CalendarValueType::Label)
+        if self.get_type(kind.into()).ok() == Some(CalendarTypeDescriptor::Label)
             && usize::from(day) >= self.program_limit()
         {
             return Err(MemoryError::OutOfRange);
         }
-        if self.get_type(kind.into()).ok() != Some(CalendarValueType::Label)
+        if self.get_type(kind.into()).ok() != Some(CalendarTypeDescriptor::Label)
             && self.read_ram_byte(day)? != kind
         {
             return Err(MemoryError::OutOfRange);
@@ -393,7 +391,7 @@ where
         Ok(Label { day, kind })
     }
 
-    fn read_rom_word(&self, index: U14) -> Result<U14, MemoryError> {
+    fn read_rom_word(&self, index: u14) -> Result<u14, MemoryError> {
         let address = usize::from(index);
         if !(Self::PROGRAM_START..self.program_limit()).contains(&address) {
             return Err(MemoryError::OutOfRange);

@@ -1,14 +1,14 @@
-/** A CalendarValueType descriptor encoded in one U14 word. */
+/** A CalendarType value encoded in one U14 word. */
 export type CalendarTypeWord = number;
 export type U14 = number;
 export type LabelTarget = { day: number; kind: U14 };
 export type RecordField = { name: string; kind: U14; offset: number };
-export type RecordType = { name: string; schedule: string; fields: RecordField[]; span: number };
+export type RecordType = { name: string; type_index?: number | null; schedule: string; fields: RecordField[]; span: number };
 
 /** Raw U14 word image stored by `nineto5_lang::Package`. */
 export type Calendar = number[];
 
-export type CalendarType =
+export type MemoryType =
   | 'Calendar128' | 'CalendarRam128' | 'Calendar256' | 'CalendarRam256'
   | 'Calendar512' | 'CalendarRam512' | 'Calendar1k' | 'CalendarRam1k'
   | 'Calendar2k' | 'CalendarRam2k' | 'Calendar4k' | 'CalendarRam4k'
@@ -44,7 +44,7 @@ export type ScheduleHeader = {
   author: string | null;
   blurb: string | null;
   version: string | null;
-  calendar_type: CalendarType | null;
+  calendar_type: MemoryType | null;
 };
 export type Schedule = {
   header: ScheduleHeader;
@@ -72,7 +72,7 @@ export type SourceMap = {
 /** Complete SCK output: executable runtime image plus optional authoring/source indexes. */
 export type CalendarPackage = {
   version: string;
-  calendar_type: CalendarType;
+  calendar_type: MemoryType;
   type_count: number;
   label_count: number;
   program_count: number;

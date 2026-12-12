@@ -7,7 +7,7 @@ use crate::std::string::String;
 #[cfg(feature = "source-map")]
 use crate::std::vec::Vec;
 #[cfg(feature = "source-map")]
-use crate::{CalendarDay, BITS_PER_DAY, U14, U7};
+use crate::{u14, u7, CalendarDay, SourceDay, BITS_PER_DAY};
 #[cfg(feature = "source-map")]
 use hashbrown::HashMap;
 use serde::{Deserialize, Serialize};
@@ -20,15 +20,15 @@ pub struct SourceMap {
     /// Exclusive end of the executable opcode words in the shared program.
     #[cfg(feature = "source-map")]
     #[serde(default)]
-    pub opcode_end: U14,
+    pub opcode_end: u14,
     /// Number of initialized words in the fixed-capacity shared program.
     #[cfg(feature = "source-map")]
     #[serde(default)]
-    pub program_size: U14,
+    pub program_size: u14,
     /// Logical day count used to split compiled code and data addresses.
     #[cfg(feature = "source-map")]
     #[serde(default)]
-    pub program_map_size: U14,
+    pub program_map_size: u14,
     /// Index of the entry schedule in [`Self::schedules`].
     #[cfg(feature = "source-map")]
     #[serde(default)]
@@ -44,11 +44,11 @@ pub struct SourceMap {
     /// Number of initialized entries in the fixed calendar type table.
     #[cfg(feature = "source-map")]
     #[serde(default)]
-    pub type_count: usize,
+    pub type_count: u32,
     /// Event-bit values for authored instruction days, kept for calendar views.
     #[cfg(feature = "source-map")]
     #[serde(default)]
-    pub event_bytes: HashMap<CalendarDay, U7>,
+    pub event_bytes: HashMap<CalendarDay, u7>,
     /// Label metadata keyed by each label entry's absolute program word index.
     #[cfg(feature = "source-map")]
     #[serde(default)]
@@ -56,12 +56,12 @@ pub struct SourceMap {
     /// Compiled memory day to its authored source calendar day.
     #[cfg(feature = "source-map")]
     #[serde(default)]
-    pub compiled_to_source_day: HashMap<CalendarDay, u32>,
+    pub compiled_to_source_day: HashMap<CalendarDay, SourceDay>,
     /// Instruction-start address to the compiled day containing it.
     /// This reverse index avoids scanning every source slot in display loops.
     #[cfg(feature = "source-map")]
     #[serde(default)]
-    pub program_to_compiled_day: HashMap<U14, CalendarDay>,
+    pub program_to_compiled_day: HashMap<u14, CalendarDay>,
     /// Per-day source and instruction metadata, indexed by compiled day.
     #[cfg(feature = "source-map")]
     #[serde(default)]
@@ -70,7 +70,7 @@ pub struct SourceMap {
     /// This display map is kept in package source metadata, not the ROM program.
     #[cfg(feature = "source-map")]
     #[serde(default)]
-    pub program_map: HashMap<CalendarDay, U14>,
+    pub program_map: HashMap<CalendarDay, u14>,
 }
 
 /// Scalar field in a packed user-defined record.
@@ -78,8 +78,8 @@ pub struct SourceMap {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RecordField {
     pub name: String,
-    pub kind: U14,
-    pub offset: U14,
+    pub kind: u14,
+    pub offset: u14,
 }
 
 /// Compiled record layout used by package metadata and display tools.
@@ -88,11 +88,17 @@ pub struct RecordField {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RecordType {
     pub name: String,
+    /// Runtime type-table index for this generic record, when present.
+    #[serde(default)]
+    pub type_index: Option<u7>,
     /// Name of the schedule that defines this record type.
     #[serde(default)]
     pub schedule: String,
+    /// Stable host ABI tag for a host-defined record, when present.
+    #[serde(default)]
+    pub host_tag: Option<u8>,
     pub fields: Vec<RecordField>,
-    pub span: U14,
+    pub span: u14,
 }
 
 /// Authored source location for one lowered instruction.
@@ -105,7 +111,7 @@ pub struct SourceMapInstruction {
     pub line_no: u32,
     /// Authored source day counted from 0001-01-01, before compiler relocation.
     #[serde(default)]
-    pub source_day: u32,
+    pub source_day: SourceDay,
     /// 1-based Unicode-scalar column of the authored instruction.
     #[serde(default)]
     pub column: u32,
@@ -123,7 +129,7 @@ pub struct SourceMapLabel {
     /// Index of the schedule that defined the label.
     pub schedule: u32,
     /// Authored source-calendar day before compiler relocation.
-    pub source_day: u32,
+    pub source_day: SourceDay,
     /// Whether this authored label is exported globally.
     #[serde(default)]
     pub global: bool,
@@ -162,7 +168,7 @@ impl Default for SourceMapDay {
 #[cfg(feature = "source-map")]
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SourceMapSlot {
-    pub instruction: U14,
+    pub instruction: u14,
     pub source: SourceMapInstruction,
 }
 
@@ -180,9 +186,10 @@ impl SourceMap {
         indices.into_iter()
     }
 
-    pub fn instruction_for_slot(&self, day: CalendarDay, hour: u8) -> Option<U14> {
+    pub fn instruction_for_slot(&self, day: CalendarDay, hour: u8) -> Option<u14> {
         let slot = self.days.get(&day)?.slots.get(hour as usize)?;
-        (slot.instruction != 0).then_some(slot.instruction)
+        let occupied = self.event_bytes.get(&day).copied().unwrap_or(0);
+        (occupied & (1 << hour) != 0).then_some(slot.instruction)
     }
 
     pub fn source_for_slot(&self, day: CalendarDay, hour: u8) -> Option<&SourceMapInstruction> {
@@ -191,18 +198,11 @@ impl SourceMap {
     }
 
     /// Find the compiled day containing an instruction start.
-    pub fn compiled_day_for_instruction(&self, instruction: U14) -> Option<CalendarDay> {
+    pub fn compiled_day_for_instruction(&self, instruction: u14) -> Option<CalendarDay> {
         self.program_to_compiled_day.get(&instruction).copied()
     }
 
-    pub fn source_day_for_day(&self, day: CalendarDay) -> Option<u32> {
+    pub fn source_day_for_day(&self, day: CalendarDay) -> Option<SourceDay> {
         self.compiled_to_source_day.get(&day).copied()
-    }
-
-    pub fn source_day_for_calendar_day(&self, day: i32) -> Option<u32> {
-        if day < 0 || day > i32::from(nineto5_core::U14_MAX) {
-            return None;
-        }
-        self.source_day_for_day(day as CalendarDay)
     }
 }

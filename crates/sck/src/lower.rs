@@ -4,18 +4,18 @@ use nineto5_ast::{
     AddressExpr, BranchCondition as AstBranchCondition, CombineMode as AstCombineMode, Instruction,
     MergeSource, RecordPathStep as AstRecordPathStep, Relation, UnshelveAsOperand, ValueExpr,
 };
-use nineto5_core::{Char, U14, U7, U7_MAX};
+use nineto5_core::{U7_MAX, asciichar, encode_i7, encode_i14, u7, u14};
 use nineto5_lang::bytecode::{
     BranchArgKind, BranchCondition, BranchExpression, Bytecode as B, ExtendedArgKind as K,
     ImmediateArgKind as I, LabelBase, Offset,
 };
-use nineto5_lang::{ImmediateValue, Syscall, F14, I14};
+use nineto5_lang::{Numeric, Syscall, types};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PendingRecordPathStep {
-    Field(U7),
-    LiteralIndex(U14),
-    LabelIndex(U14),
+    Field(u7),
+    LiteralIndex(u14),
+    LabelIndex(u14),
     Dereference,
     AsType,
     Reference,
@@ -26,7 +26,7 @@ pub enum PendingRecordPathStep {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct PendingRecordPathItem {
     pub step: PendingRecordPathStep,
-    pub operand: Option<U14>,
+    pub operand: Option<u14>,
 }
 
 impl PendingRecordPathItem {
@@ -37,7 +37,7 @@ impl PendingRecordPathItem {
         }
     }
 
-    fn with_operand(step: PendingRecordPathStep, operand: U14) -> Self {
+    fn with_operand(step: PendingRecordPathStep, operand: u14) -> Self {
         Self {
             step,
             operand: Some(operand),
@@ -45,10 +45,10 @@ impl PendingRecordPathItem {
     }
 }
 
-fn base(index: U14) -> LabelBase {
+fn base(index: u14) -> LabelBase {
     LabelBase::new(index)
 }
-fn builtin_syscall_id(name: &str) -> Option<U14> {
+fn builtin_syscall_id(name: &str) -> Option<u14> {
     match name {
         "noop" => Some(Syscall::Noop.id()),
         "break" => Some(Syscall::Break.id()),
@@ -99,7 +99,7 @@ fn builtin_syscall_id(name: &str) -> Option<U14> {
         _ => None,
     }
 }
-pub(crate) fn resolve_syscall_id(map: &crate::SyscallMapping, name: &str) -> Option<U14> {
+pub(crate) fn resolve_syscall_id(map: &crate::SyscallMapping, name: &str) -> Option<u14> {
     builtin_syscall_id(name).or_else(|| map.get(name).map(|definition| definition.id))
 }
 fn relation(r: &Relation) -> BranchCondition {
@@ -129,58 +129,72 @@ fn branch_opcode(condition: BranchCondition, halt: bool) -> B {
     }
 }
 fn immediate(
-    v: ImmediateValue,
-    small: fn(Char) -> B,
+    v: Numeric,
+    small: fn(asciichar) -> B,
     typed: fn(I) -> B,
 ) -> BytecodeSlot<PendingRecordPathItem> {
     match v {
-        ImmediateValue::Char(n) => BytecodeSlot::new(small(n)),
-        ImmediateValue::U7(n) => BytecodeSlot::new(typed(I::U14)).with_operand(U14::from(n)),
-        ImmediateValue::I7(n) => BytecodeSlot::new(typed(I::I14)).with_operand(
-            I14::try_from(i16::from(n.get()))
-                .expect("i7 always fits i14")
-                .bits(),
-        ),
-        ImmediateValue::U14(n) => BytecodeSlot::new(typed(I::U14)).with_operand(n),
-        ImmediateValue::Type(n) => BytecodeSlot::new(typed(I::Type)).with_operand(n),
-        ImmediateValue::I14(n) => BytecodeSlot::new(typed(I::I14)).with_operand(n.bits()),
-        ImmediateValue::F14(n) => BytecodeSlot::new(typed(I::F14)).with_operand(n.bits()),
+        Numeric::Bool(n) => BytecodeSlot::new(typed(I::U14)).with_operand(u14::from(n.value)),
+        Numeric::Char(n) => BytecodeSlot::new(small(n.value)),
+        Numeric::Label(n) => BytecodeSlot::new(typed(I::U14)).with_operand(n.value),
+        Numeric::U7(n) => BytecodeSlot::new(typed(I::U14)).with_operand(u14::from(n.value)),
+        Numeric::I7(n) => {
+            BytecodeSlot::new(typed(I::I14)).with_operand(encode_i14(i16::from(n.value)))
+        }
+        Numeric::U14(n) => BytecodeSlot::new(typed(I::U14)).with_operand(n.value),
+        Numeric::I14(n) => BytecodeSlot::new(typed(I::I14)).with_operand(encode_i14(n.value)),
+        Numeric::F14(n) => BytecodeSlot::new(typed(I::F14)).with_operand(n.value.bits()),
     }
 }
-fn val(v: &ValueExpr, syscall: &mut impl FnMut(&str) -> U14) -> ImmediateValue {
+fn type_immediate(value: u14, typed: fn(I) -> B) -> BytecodeSlot<PendingRecordPathItem> {
+    BytecodeSlot::new(typed(I::Type)).with_operand(value)
+}
+fn val(v: &ValueExpr, syscall: &mut impl FnMut(&str) -> u14) -> Numeric {
     match v {
-        ValueExpr::Bool(v) => ImmediateValue::U14(u16::from(*v)),
-        ValueExpr::Char(v) => ImmediateValue::Char(*v),
-        ValueExpr::Int(v) => ImmediateValue::U14(*v),
-        ValueExpr::SignedInt(v) => ImmediateValue::I14(I14::from_bits(v.bits())),
-        ValueExpr::Float(v) => ImmediateValue::F14(F14::from_bits(v.bits())),
-        ValueExpr::Syscall(n) => ImmediateValue::U14(syscall(n)),
+        ValueExpr::Bool(v) => Numeric::U14(types::U14 {
+            value: u16::from(*v),
+        }),
+        ValueExpr::Char(v) => Numeric::Char(types::Char { value: *v }),
+        ValueExpr::Int(v) => Numeric::U14(types::U14 { value: *v }),
+        ValueExpr::SignedInt(v) => Numeric::I14(types::I14 { value: *v }),
+        ValueExpr::Float(v) => Numeric::F14(types::F14 {
+            value: nineto5_core::f14::from_bits(v.bits()),
+        }),
+        ValueExpr::Syscall(n) => Numeric::U14(types::U14 { value: syscall(n) }),
         // The resolver is shared with the SCK's compiler-owned type interner;
         // this sentinel cannot collide with a source syscall name.
-        ValueExpr::TypeOf(kind) => ImmediateValue::Type(syscall(&format!("\0typeof:{kind}"))),
-        ValueExpr::SpanOf(kind) => ImmediateValue::U14(syscall(&format!("\0span:{kind}"))),
-        ValueExpr::LengthOf(kind) => ImmediateValue::U14(syscall(&format!("\0length:{kind}"))),
-        _ => ImmediateValue::U14(0),
+        ValueExpr::TypeOf(kind) => Numeric::U14(types::U14 {
+            value: syscall(&format!("\0typeof:{kind}")),
+        }),
+        ValueExpr::SpanOf(kind) => Numeric::U14(types::U14 {
+            value: syscall(&format!("\0span:{kind}")),
+        }),
+        ValueExpr::LengthOf(kind) => Numeric::U14(types::U14 {
+            value: syscall(&format!("\0length:{kind}")),
+        }),
+        _ => Numeric::U14(types::U14 { value: 0 }),
     }
 }
 
-fn index_item(value: ImmediateValue) -> PendingRecordPathItem {
+fn index_item(value: Numeric) -> PendingRecordPathItem {
     let index = match value {
-        ImmediateValue::U7(value) => U14::from(value),
-        ImmediateValue::I7(value) => U14::from(value.bits()),
-        ImmediateValue::U14(value) | ImmediateValue::Type(value) => value,
-        ImmediateValue::Char(value) => U14::from(value),
-        ImmediateValue::I14(value) => value.bits(),
-        ImmediateValue::F14(value) => value.bits(),
+        Numeric::Bool(value) => u14::from(u8::from(value.value)),
+        Numeric::U7(value) => u14::from(value.value),
+        Numeric::I7(value) => u14::from(encode_i7(value.value)),
+        Numeric::U14(value) => value.value,
+        Numeric::Char(value) => u14::from(value.value),
+        Numeric::Label(value) => value.value,
+        Numeric::I14(value) => encode_i14(value.value),
+        Numeric::F14(value) => value.value.bits(),
     };
     PendingRecordPathItem::new(PendingRecordPathStep::LiteralIndex(index))
 }
 fn path_steps(
     base_expr: &nineto5_ast::LabelExpr,
     steps: &[AstRecordPathStep],
-    label: &mut impl FnMut(Option<&str>, &str) -> U14,
-    syscall: &mut impl FnMut(&str) -> U14,
-    field: &mut impl FnMut(Option<&str>, &str, &[String], &str) -> U7,
+    label: &mut impl FnMut(Option<&str>, &str) -> u14,
+    syscall: &mut impl FnMut(&str) -> u14,
+    field: &mut impl FnMut(Option<&str>, &str, &[String], &str) -> u7,
 ) -> Vec<PendingRecordPathItem> {
     let mut out = Vec::new();
     let mut parent = Vec::new();
@@ -219,9 +233,9 @@ fn path_steps(
 }
 fn address(
     a: &AddressExpr,
-    label: &mut impl FnMut(Option<&str>, &str) -> U14,
-    syscall: &mut impl FnMut(&str) -> U14,
-    field: &mut impl FnMut(Option<&str>, &str, &[String], &str) -> U7,
+    label: &mut impl FnMut(Option<&str>, &str) -> u14,
+    syscall: &mut impl FnMut(&str) -> u14,
+    field: &mut impl FnMut(Option<&str>, &str, &[String], &str) -> u7,
     typed_op: fn(I) -> B,
     extended: fn(K) -> B,
 ) -> BytecodeSlot<PendingRecordPathItem> {
@@ -236,11 +250,11 @@ fn address(
 }
 fn value_or_addr(
     v: &ValueExpr,
-    label: &mut impl FnMut(Option<&str>, &str) -> U14,
-    syscall: &mut impl FnMut(&str) -> U14,
-    field: &mut impl FnMut(Option<&str>, &str, &[String], &str) -> U7,
-    reference_type: &mut impl FnMut(Option<&str>, &str, &[AstRecordPathStep]) -> U14,
-    small: fn(Char) -> B,
+    label: &mut impl FnMut(Option<&str>, &str) -> u14,
+    syscall: &mut impl FnMut(&str) -> u14,
+    field: &mut impl FnMut(Option<&str>, &str, &[String], &str) -> u7,
+    reference_type: &mut impl FnMut(Option<&str>, &str, &[AstRecordPathStep]) -> u14,
+    small: fn(asciichar) -> B,
     typed_op: fn(I) -> B,
     extended: fn(K) -> B,
 ) -> BytecodeSlot<PendingRecordPathItem> {
@@ -254,16 +268,18 @@ fn value_or_addr(
         BytecodeSlot::new(extended(K::RecordField))
             .with_operand(b.get())
             .with_extra_args(steps)
+    } else if let ValueExpr::TypeOf(kind) = v {
+        type_immediate(syscall(&format!("\0typeof:{kind}")), typed_op)
     } else {
         immediate(val(v, syscall), small, typed_op)
     }
 }
 fn reference_path(
     a: &AddressExpr,
-    label: &mut impl FnMut(Option<&str>, &str) -> U14,
-    syscall: &mut impl FnMut(&str) -> U14,
-    field: &mut impl FnMut(Option<&str>, &str, &[String], &str) -> U7,
-    reference_type: &mut impl FnMut(Option<&str>, &str, &[AstRecordPathStep]) -> U14,
+    label: &mut impl FnMut(Option<&str>, &str) -> u14,
+    syscall: &mut impl FnMut(&str) -> u14,
+    field: &mut impl FnMut(Option<&str>, &str, &[String], &str) -> u7,
+    reference_type: &mut impl FnMut(Option<&str>, &str, &[AstRecordPathStep]) -> u14,
 ) -> (LabelBase, Vec<PendingRecordPathItem>) {
     let (base_expr, steps) = match a {
         AddressExpr::Label { base, .. } => (base, &[][..]),
@@ -280,18 +296,18 @@ fn reference_path(
 }
 fn length_path(
     a: &AddressExpr,
-    label: &mut impl FnMut(Option<&str>, &str) -> U14,
-    syscall: &mut impl FnMut(&str) -> U14,
-    field: &mut impl FnMut(Option<&str>, &str, &[String], &str) -> U7,
+    label: &mut impl FnMut(Option<&str>, &str) -> u14,
+    syscall: &mut impl FnMut(&str) -> u14,
+    field: &mut impl FnMut(Option<&str>, &str, &[String], &str) -> u7,
 ) -> (LabelBase, Vec<PendingRecordPathItem>) {
     path_with_terminal(a, PendingRecordPathStep::Length, label, syscall, field)
 }
 fn path_with_terminal(
     a: &AddressExpr,
     terminal: PendingRecordPathStep,
-    label: &mut impl FnMut(Option<&str>, &str) -> U14,
-    syscall: &mut impl FnMut(&str) -> U14,
-    field: &mut impl FnMut(Option<&str>, &str, &[String], &str) -> U7,
+    label: &mut impl FnMut(Option<&str>, &str) -> u14,
+    syscall: &mut impl FnMut(&str) -> u14,
+    field: &mut impl FnMut(Option<&str>, &str, &[String], &str) -> u7,
 ) -> (LabelBase, Vec<PendingRecordPathItem>) {
     let (b, s) = match a {
         AddressExpr::Label { base, .. } => (base, &[][..]),
@@ -303,10 +319,10 @@ fn path_with_terminal(
 }
 fn branch_expr(
     c: Option<&AstBranchCondition>,
-    label: &mut impl FnMut(Option<&str>, &str) -> U14,
-    syscall: &mut impl FnMut(&str) -> U14,
-    field: &mut impl FnMut(Option<&str>, &str, &[String], &str) -> U7,
-    reference_type: &mut impl FnMut(Option<&str>, &str, &[AstRecordPathStep]) -> U14,
+    label: &mut impl FnMut(Option<&str>, &str) -> u14,
+    syscall: &mut impl FnMut(&str) -> u14,
+    field: &mut impl FnMut(Option<&str>, &str, &[String], &str) -> u7,
+    reference_type: &mut impl FnMut(Option<&str>, &str, &[AstRecordPathStep]) -> u14,
     path: &mut Vec<PendingRecordPathItem>,
 ) -> Option<BranchExpression> {
     let AstBranchCondition::Expression {
@@ -360,18 +376,19 @@ fn branch_expr(
     })
 }
 enum BranchOperand {
-    Value(ImmediateValue),
+    Value(Numeric),
     Label(LabelBase),
     Record(LabelBase),
 }
+
 fn branch(
     c: Option<&AstBranchCondition>,
     consult: bool,
     a: &AddressExpr,
-    label: &mut impl FnMut(Option<&str>, &str) -> U14,
-    syscall: &mut impl FnMut(&str) -> U14,
-    field: &mut impl FnMut(Option<&str>, &str, &[String], &str) -> U7,
-    reference_type: &mut impl FnMut(Option<&str>, &str, &[AstRecordPathStep]) -> U14,
+    label: &mut impl FnMut(Option<&str>, &str) -> u14,
+    syscall: &mut impl FnMut(&str) -> u14,
+    field: &mut impl FnMut(Option<&str>, &str, &[String], &str) -> u7,
+    reference_type: &mut impl FnMut(Option<&str>, &str, &[AstRecordPathStep]) -> u14,
     bexpr: &mut Option<BranchExpression>,
     bpath: &mut Vec<PendingRecordPathItem>,
 ) -> BytecodeSlot<PendingRecordPathItem> {
@@ -415,8 +432,8 @@ fn branch(
         (true, BranchCondition::CompareFalse) => B::ConsultFalse(arg),
         (true, BranchCondition::CompareExpr) => B::ConsultExpr(arg),
     };
-    if !is_record && idx <= U14::from(U7_MAX) && relation != BranchCondition::CompareExpr {
-        op = op.with_compact_branch_label(idx as U7).unwrap_or(op);
+    if !is_record && idx <= u14::from(U7_MAX) && relation != BranchCondition::CompareExpr {
+        op = op.with_compact_branch_label(idx as u7).unwrap_or(op);
     }
     *bexpr = expr;
     let mut slot = BytecodeSlot::new(op);
@@ -431,9 +448,9 @@ fn branch(
 
 pub fn lower_address(
     address: &AddressExpr,
-    label: &mut impl FnMut(Option<&str>, &str) -> U14,
-    _offset_label: &mut impl FnMut(Option<&str>, &str) -> U14,
-) -> (U14, Offset) {
+    label: &mut impl FnMut(Option<&str>, &str) -> u14,
+    _offset_label: &mut impl FnMut(Option<&str>, &str) -> u14,
+) -> (u14, Offset) {
     match address {
         AddressExpr::Label { base: b, .. } => (label(b.lib.as_deref(), &b.name), Offset::ZERO),
         AddressExpr::RecordPath { base: b, .. } => (label(b.lib.as_deref(), &b.name), Offset::ZERO),
@@ -442,16 +459,16 @@ pub fn lower_address(
 
 pub fn lower_instruction_with(
     instruction: Instruction,
-    label: &mut impl FnMut(Option<&str>, &str) -> U14,
-    _offset: &mut impl FnMut(Option<&str>, &str) -> U14,
+    label: &mut impl FnMut(Option<&str>, &str) -> u14,
+    _offset: &mut impl FnMut(Option<&str>, &str) -> u14,
 ) -> BytecodeSlot<PendingRecordPathItem> {
     lower_instruction_with_record_fields(instruction, label, _offset, &mut |_, _, _, _| 0)
 }
 pub fn lower_instruction_with_record_fields(
     instruction: Instruction,
-    label: &mut impl FnMut(Option<&str>, &str) -> U14,
-    offset: &mut impl FnMut(Option<&str>, &str) -> U14,
-    field: &mut impl FnMut(Option<&str>, &str, &[String], &str) -> U7,
+    label: &mut impl FnMut(Option<&str>, &str) -> u14,
+    offset: &mut impl FnMut(Option<&str>, &str) -> u14,
+    field: &mut impl FnMut(Option<&str>, &str, &[String], &str) -> u7,
 ) -> BytecodeSlot<PendingRecordPathItem> {
     lower_instruction_with_record_fields_and_extra(
         instruction,
@@ -465,9 +482,9 @@ pub fn lower_instruction_with_record_fields(
 }
 pub fn lower_instruction_with_record_fields_and_extra(
     instruction: Instruction,
-    label: &mut impl FnMut(Option<&str>, &str) -> U14,
-    offset: &mut impl FnMut(Option<&str>, &str) -> U14,
-    field: &mut impl FnMut(Option<&str>, &str, &[String], &str) -> U7,
+    label: &mut impl FnMut(Option<&str>, &str) -> u14,
+    offset: &mut impl FnMut(Option<&str>, &str) -> u14,
+    field: &mut impl FnMut(Option<&str>, &str, &[String], &str) -> u7,
     bexpr: &mut Option<BranchExpression>,
     bpath: &mut Vec<PendingRecordPathItem>,
     extra: &mut Vec<PendingRecordPathItem>,
@@ -485,13 +502,13 @@ pub fn lower_instruction_with_record_fields_and_extra(
 }
 pub fn lower_instruction_with_record_fields_and_extra_and_syscalls(
     instruction: Instruction,
-    label: &mut impl FnMut(Option<&str>, &str) -> U14,
-    _offset: &mut impl FnMut(Option<&str>, &str) -> U14,
-    field: &mut impl FnMut(Option<&str>, &str, &[String], &str) -> U7,
+    label: &mut impl FnMut(Option<&str>, &str) -> u14,
+    _offset: &mut impl FnMut(Option<&str>, &str) -> u14,
+    field: &mut impl FnMut(Option<&str>, &str, &[String], &str) -> u7,
     bexpr: &mut Option<BranchExpression>,
     bpath: &mut Vec<PendingRecordPathItem>,
     extra: &mut Vec<PendingRecordPathItem>,
-    syscall: &mut impl FnMut(&str) -> U14,
+    syscall: &mut impl FnMut(&str) -> u14,
 ) -> BytecodeSlot<PendingRecordPathItem> {
     lower_instruction_with_record_fields_and_extra_and_syscalls_and_reference_types(
         instruction,
@@ -508,14 +525,14 @@ pub fn lower_instruction_with_record_fields_and_extra_and_syscalls(
 
 pub fn lower_instruction_with_record_fields_and_extra_and_syscalls_and_reference_types(
     instruction: Instruction,
-    label: &mut impl FnMut(Option<&str>, &str) -> U14,
-    _offset: &mut impl FnMut(Option<&str>, &str) -> U14,
-    field: &mut impl FnMut(Option<&str>, &str, &[String], &str) -> U7,
+    label: &mut impl FnMut(Option<&str>, &str) -> u14,
+    _offset: &mut impl FnMut(Option<&str>, &str) -> u14,
+    field: &mut impl FnMut(Option<&str>, &str, &[String], &str) -> u7,
     bexpr: &mut Option<BranchExpression>,
     bpath: &mut Vec<PendingRecordPathItem>,
     extra: &mut Vec<PendingRecordPathItem>,
-    syscall: &mut impl FnMut(&str) -> U14,
-    reference_type: &mut impl FnMut(Option<&str>, &str, &[AstRecordPathStep]) -> U14,
+    syscall: &mut impl FnMut(&str) -> u14,
+    reference_type: &mut impl FnMut(Option<&str>, &str, &[AstRecordPathStep]) -> u14,
 ) -> BytecodeSlot<PendingRecordPathItem> {
     macro_rules! addr {
         ($a:expr,$imm:ident,$ext:ident) => {
@@ -628,8 +645,8 @@ pub fn lower_instruction_with_record_fields_and_extra_and_syscalls_and_reference
             syscall: Some(n), ..
         } => {
             let id = syscall(&n);
-            if id <= U7_MAX as U14 {
-                BytecodeSlot::new(B::DispatchSyscall(id as U7))
+            if id <= U7_MAX as u14 {
+                BytecodeSlot::new(B::DispatchSyscall(id as u7))
             } else {
                 BytecodeSlot::new(B::DispatchImmediate(I::U14)).with_operand(id)
             }
@@ -644,7 +661,7 @@ pub fn lower_instruction_with_record_fields_and_extra_and_syscalls_and_reference
         Instruction::FreeValue { value } => valop!(value, FreeChar, FreeImmediate, FreeExtended),
         Instruction::FreeAddress { at } => addr!(at, FreeImmediate, FreeExtended),
         Instruction::Merge { mode, source } => {
-            let (small, imm, ext): (fn(Char) -> B, fn(I) -> B, fn(K) -> B) = match mode {
+            let (small, imm, ext): (fn(asciichar) -> B, fn(I) -> B, fn(K) -> B) = match mode {
                 AstCombineMode::Union => (B::MergeChar, B::MergeImmediate, B::MergeExtended),
                 AstCombineMode::Xor => (
                     B::MergeOnlyOrChar,
@@ -665,7 +682,7 @@ pub fn lower_instruction_with_record_fields_and_extra_and_syscalls_and_reference
             }
         }
         Instruction::Shift { by, roll } => {
-            let (small, imm, ext): (fn(Char) -> B, fn(I) -> B, fn(K) -> B) = if roll {
+            let (small, imm, ext): (fn(asciichar) -> B, fn(I) -> B, fn(K) -> B) = if roll {
                 (
                     B::ShiftRollChar,
                     B::ShiftRollImmediate,
@@ -675,7 +692,7 @@ pub fn lower_instruction_with_record_fields_and_extra_and_syscalls_and_reference
                 (B::ShiftChar, B::ShiftImmediate, B::ShiftExtended)
             };
             match by {
-                None => immediate(ImmediateValue::U14(1), small, imm),
+                None => immediate(Numeric::U14(types::U14 { value: 1 }), small, imm),
                 Some(nineto5_ast::ShiftOperand::Value(v)) => {
                     value_or_addr(&v, label, syscall, field, reference_type, small, imm, ext)
                 }
@@ -716,9 +733,8 @@ pub fn lower_instruction_with_record_fields_and_extra_and_syscalls_and_reference
         Instruction::UnshelveAt { at } => addr!(at, UnshelveImmediate, UnshelveExtended),
         Instruction::UnshelveAs { operand } => match operand {
             UnshelveAsOperand::StackTag => BytecodeSlot::new(B::UnshelveAsData),
-            UnshelveAsOperand::Type(kind) => immediate(
-                ImmediateValue::Type(syscall(&format!("\0unshelve_as_type:{kind}"))),
-                B::ShelveChar,
+            UnshelveAsOperand::Type(kind) => type_immediate(
+                syscall(&format!("\0unshelve_as_type:{kind}")),
                 B::UnshelveImmediate,
             ),
             UnshelveAsOperand::Value(value) => {
@@ -750,7 +766,7 @@ mod tests {
     fn time_resolves_as_a_builtin_syscall() {
         for source in [b"time".as_slice(), b"dispatch time".as_slice()] {
             let slot = lower_unlinked(parse_instruction(source).unwrap());
-            assert_eq!(slot.bytecode, B::DispatchSyscall(Syscall::Time.id() as U7));
+            assert_eq!(slot.bytecode, B::DispatchSyscall(Syscall::Time.id() as u7));
         }
     }
     #[test]
@@ -759,7 +775,7 @@ mod tests {
             let slot = lower_unlinked(parse_instruction(source).unwrap());
             assert_eq!(
                 slot.bytecode,
-                B::DispatchSyscall(Syscall::Millis.id() as U7)
+                B::DispatchSyscall(Syscall::Millis.id() as u7)
             );
         }
     }
@@ -769,7 +785,7 @@ mod tests {
             let slot = lower_unlinked(parse_instruction(source).unwrap());
             assert_eq!(
                 slot.bytecode,
-                B::DispatchSyscall(Syscall::DataType.id() as U7)
+                B::DispatchSyscall(Syscall::DataType.id() as u7)
             );
         }
     }
@@ -782,7 +798,7 @@ mod tests {
             (b"length".as_slice(), Syscall::Length),
         ] {
             let slot = lower_unlinked(parse_instruction(source).unwrap());
-            assert_eq!(slot.bytecode, B::DispatchSyscall(syscall.id() as U7));
+            assert_eq!(slot.bytecode, B::DispatchSyscall(syscall.id() as u7));
         }
     }
     #[test]

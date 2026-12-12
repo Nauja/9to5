@@ -5,9 +5,9 @@ use std::path::{Path, PathBuf};
 
 use nineto5_lang::Package;
 
-use crate::unpacker::decode::{calendar_from_bytes, PackageKind};
-use crate::unpacker::error::UnpackError;
 use crate::unpacker::Unpacker;
+use crate::unpacker::decode::{PackageKind, calendar_from_bytes};
+use crate::unpacker::error::UnpackError;
 
 /// Unpacker for a local `.9t5c` package or PNG with an embedded package.
 #[derive(Debug, Clone)]

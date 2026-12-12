@@ -65,7 +65,9 @@ impl GpioService for Gpio {
     }
 
     fn release(&self, pin: u8) {
-        self.0.borrow_mut().pins[pin as usize] = true;
+        // The pull-up raises a released line. Process that edge too, since
+        // releasing DIO while CLK is high ends a TM1637 frame.
+        self.set(pin, true);
     }
 }
 
@@ -111,7 +113,20 @@ fn pico_time_sends_bcd_hours_and_minutes_to_tm1637() {
             expected_digits[2],
             expected_digits[3],
         ];
-        assert!(display.frames.len() >= 3, "display did not complete a frame");
+        assert!(
+            display.frames.len() >= 3,
+            "display did not complete a frame: status {:?}, steps {}, pc {}, source {:?}",
+            machine.status,
+            machine.steps,
+            machine.instruction_pointer,
+            package
+                .source_map
+                .days
+                .values()
+                .flat_map(|day| &day.slots)
+                .find(|slot| slot.instruction == machine.instruction_pointer)
+                .map(|slot| &slot.source.raw),
+        );
         assert_eq!(display.frames[0], [0x40]);
         assert_eq!(display.frames[1], expected_data);
         assert_eq!(display.frames[2], [0x8f]);

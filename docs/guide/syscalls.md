@@ -56,11 +56,12 @@ the resulting value is stored in the compiled program.
   reads low and ignores writes and releases.
 - **Timing:** `sleep` pops a `u14` duration in milliseconds. The host may
   provide its own sleep implementation. `time` takes no arguments and shelves
-  the current UTC hour, minute, and second in that order as three `u7` values;
-  the second is on top, so callers unshelve second, minute, then hour. Each value
-  is packed BCD, with the tens digit in the
-  high nibble (for example, 23 is `0x23`). A host without a wall clock reports
-  a runtime error. Hosts can provide a clock through
+  one `Bcd` record with `u7` fields `second`, `minute`, and `hour`, in that
+  layout order. Each field is packed BCD, with the tens digit in the high
+  nibble (for example, 23 is `0x23`). A host without a wall clock reports a
+  runtime error. The compiler provides `Bcd` with stable host tag 12, so a
+  schedule can declare `Bcd Now` and unshelve the returned record into it.
+  Hosts can provide a clock through
   `TimeService::utc_seconds_since_midnight`.
   `millis` shelves monotonic milliseconds as two `u14` values: high 14 bits
   first, then low 14 bits on top. Callers unshelve low, then high. The origin

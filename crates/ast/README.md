@@ -13,10 +13,10 @@ Hand-authored reference: [`doc/railroad/grammar.ebnf`](doc/railroad/grammar.ebnf
 use nineto5_ast::{Instruction, SourceScheduleBody};
 
 let ins = "book 9am, 11am".parse::<Instruction>().unwrap();
-let body = "Mon 13 Apr 1970\n  09:00 halt\n  10:00 on friday\n  11:00 book\n"
+let body = "Mon 13 Apr 1970:\n  09:00 halt\n  10:00 on Counter\n  11:00 book\nu7 Counter\n"
     .parse::<SourceScheduleBody>()
     .unwrap();
-assert_eq!(body.entries[0].slots[0].hour, 0);
+assert_eq!(body.entries[0].slots[0].hour, Some(0));
 let _ = ins;
 ```
 
@@ -26,9 +26,9 @@ formatter parses source and then emits that canonical form:
 ```rust
 use nineto5_ast::{dump::{dump_schedule, format_schedule}, SourceSchedule};
 
-let canonical = format_schedule("name: Demo\n---\nInit:\n  halt\n")?;
-let schedule = canonical.parse::<SourceSchedule>()?;
-let source = dump_schedule(&schedule)?;
+let canonical = format_schedule("name: Demo\n---\nMon 13 Apr 1970 Init:\n  halt\n").unwrap();
+let schedule = canonical.parse::<SourceSchedule>().unwrap();
+let source = dump_schedule(&schedule).unwrap();
 ```
 
 Formatting preserves meaning and attached comments, but normalizes whitespace,

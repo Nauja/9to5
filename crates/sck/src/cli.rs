@@ -5,23 +5,25 @@ use std::fs;
 use std::io::IsTerminal;
 use std::path::{Path, PathBuf};
 
-use anyhow::{bail, Context, Result};
+use anyhow::{Context, Result, bail};
 use clap::Args;
-use nineto5_core::{working_hour_at, U14, U14_MAX};
+use nineto5_core::{U14_MAX, u14, working_hour_at};
 use nineto5_lang::bytecode::{
-    decode_branch_expression, decode_record_path_step, BranchExpression, Bytecode,
-    ImmediateArgKind, RecordPathStep,
+    BranchExpression, Bytecode, ImmediateArgKind, RecordPathStep, decode_branch_expression,
+    decode_record_path_step,
 };
-use nineto5_lang::{Calendar, CalendarValueType, ImmediateValue, Memory, Package, BITS_PER_DAY};
+use nineto5_lang::{
+    BITS_PER_DAY, Calendar, CalendarType, CalendarTypeDescriptor, Memory, Numeric, Package,
+};
 
-#[cfg(feature = "packer")]
-use crate::write_pack_with_source_options_and_png_month_limit_and_setup;
 #[cfg(feature = "bf")]
 use crate::BfPacker;
-pub use crate::{print_calendar_metadata_with_limits, CalendarLimits};
-use crate::{unpack_path, unpacker_from_path};
+#[cfg(feature = "packer")]
+use crate::write_pack_with_source_options_and_png_month_limit_and_setup;
+pub use crate::{CalendarLimits, print_calendar_metadata_with_limits};
 #[cfg(feature = "parser")]
 use crate::{Compiler, SyscallMapping};
+use crate::{unpack_path, unpacker_from_path};
 
 /// `pack` — compile a schedule into a `.9t5c` package or calendar PNG.
 #[cfg(feature = "packer")]
@@ -340,12 +342,12 @@ fn is_url(input: &str) -> bool {
 pub fn write_calendar_sources(package: &Package, out_dir: &Path) -> Result<()> {
     fs::create_dir_all(out_dir).with_context(|| format!("creating {}", out_dir.display()))?;
 
-    let entry = package.source_map.entry;
+    let entry = usize::try_from(package.source_map.entry).unwrap_or(usize::MAX);
     for (index, schedule) in package.source_map.schedules.iter().enumerate() {
         let Some(source) = schedule.source.as_deref() else {
             continue;
         };
-        if index as u32 == entry {
+        if index == entry {
             let path = out_dir.join("schedule.9t5");
             fs::write(&path, source).with_context(|| format!("writing {}", path.display()))?;
         } else {
@@ -454,29 +456,29 @@ impl InfoArgs {
                 match package
                     .source_map
                     .schedules
-                    .get(package.source_map.entry as usize)
+                    .get(usize::try_from(package.source_map.entry).unwrap_or(usize::MAX))
                     .and_then(|schedule| schedule.header.calendar_type)
                 {
-                    Some(nineto5_lang::CalendarType::Vec) => None,
+                    Some(nineto5_lang::MemoryType::Vec) => None,
                     Some(calendar_type)
-                        if package.calendar_type == nineto5_lang::CalendarType::Vec =>
+                        if package.calendar_type == nineto5_lang::MemoryType::Vec =>
                     {
                         Some(CalendarLimits::for_type(calendar_type))
                     }
                     Some(_) => None,
-                    None if package.calendar_type == nineto5_lang::CalendarType::Vec => Some(
-                        CalendarLimits::for_type(nineto5_lang::CalendarType::Calendar32k),
+                    None if package.calendar_type == nineto5_lang::MemoryType::Vec => Some(
+                        CalendarLimits::for_type(nineto5_lang::MemoryType::Calendar32k),
                     ),
                     None => None,
                 },
             );
-            if package.calendar_type == nineto5_lang::CalendarType::Vec {
+            if package.calendar_type == nineto5_lang::MemoryType::Vec {
                 if let Some(calendar_type) = package
                     .source_map
                     .schedules
-                    .get(package.source_map.entry as usize)
+                    .get(usize::try_from(package.source_map.entry).unwrap_or(usize::MAX))
                     .and_then(|schedule| schedule.header.calendar_type)
-                    .filter(|calendar_type| *calendar_type != nineto5_lang::CalendarType::Vec)
+                    .filter(|calendar_type| *calendar_type != nineto5_lang::MemoryType::Vec)
                 {
                     println!();
                     bail!(
@@ -584,7 +586,8 @@ fn print_calendar_metadata_with_labels(
     limits: Option<CalendarLimits>,
 ) {
     let color = std::io::stdout().is_terminal();
-    let schedule = &package.source_map.schedules[package.source_map.entry as usize];
+    let schedule = &package.source_map.schedules
+        [usize::try_from(package.source_map.entry).unwrap_or(usize::MAX)];
     let name = schedule.header.name.as_deref().unwrap_or("schedule");
     print_info_field("Name:", name, color);
     if let Some(mode) = schedule
@@ -645,7 +648,7 @@ fn print_calendar_metadata_with_labels(
         limits.is_some()
             && (rom_used_words > rom_capacity_words || program_words > program_capacity_words),
     );
-    let total_types = package.source_map.type_count;
+    let total_types = usize::try_from(package.source_map.type_count).unwrap_or(usize::MAX);
     let type_capacity = limits.map_or(package.type_capacity(), |limit| limit.type_slots);
     let total_type_percent = total_types as f64 / type_capacity as f64 * 100.0;
     print_limited_info_field(
@@ -746,7 +749,10 @@ fn print_calendar_metadata_with_labels(
                     .source_map
                     .labels
                     .get(label_index)
-                    .is_some_and(|label| label.schedule == index as u32 && !label.global)
+                    .is_some_and(|label| {
+                        usize::try_from(label.schedule).unwrap_or(usize::MAX) == index
+                            && !label.global
+                    })
             })
             .count();
         let label_percent = if total_labels > 0 {
@@ -868,7 +874,7 @@ fn print_program(
     let memory_percent = memory_words as f64 / calendar_words as f64 * 100.0;
     let type_capacity = limits.map_or(package.type_capacity(), |limit| limit.type_slots);
     let label_capacity = limits.map_or(package.label_capacity(), |limit| limit.label_slots);
-    let type_count = package.source_map.type_count;
+    let type_count = usize::try_from(package.source_map.type_count).unwrap_or(usize::MAX);
     let type_percent = type_count as f64 / type_capacity as f64 * 100.0;
     let label_count = package.source_map.label_count();
     let label_percent = label_count as f64 / label_capacity as f64 * 100.0;
@@ -881,7 +887,7 @@ fn print_program(
         info_paint("Memory:", "1;36", color),
         info_paint(
             format!(
-                "{memory_words} / {calendar_words} U14 words used ({memory_percent:.2}%; program {}/{max_program_words})",
+                "{memory_words} / {calendar_words} u14 words used ({memory_percent:.2}%; program {}/{max_program_words})",
                 package.source_map.program_size,
             ),
             if limits.is_some()
@@ -961,7 +967,7 @@ fn print_program(
             .collect();
         let builtin_count = builtin_indices.len();
         if group_by_schedule {
-            let mut types_by_schedule = BTreeMap::<u32, Vec<usize>>::new();
+            let mut types_by_schedule = BTreeMap::<usize, Vec<usize>>::new();
             for (index, schedule) in type_schedule_owners(package, type_count)
                 .into_iter()
                 .enumerate()
@@ -972,7 +978,7 @@ fn print_program(
                     continue;
                 }
                 types_by_schedule
-                    .entry(schedule.unwrap_or(u32::MAX))
+                    .entry(schedule.unwrap_or(usize::MAX))
                     .or_default()
                     .push(index);
             }
@@ -1085,7 +1091,7 @@ fn print_program(
                         .is_some_and(|label| label.global)
                 })
                 .collect();
-            let mut labels_by_schedule = BTreeMap::<u32, Vec<U14>>::new();
+            let mut labels_by_schedule = BTreeMap::<usize, Vec<u14>>::new();
             for index in package.source_map.label_indices() {
                 let Some(label) = package.source_map.labels.get(&index) else {
                     continue;
@@ -1093,7 +1099,7 @@ fn print_program(
                 if label.global {
                     continue;
                 }
-                let schedule = label.schedule;
+                let schedule = usize::try_from(label.schedule).unwrap_or(usize::MAX);
                 labels_by_schedule.entry(schedule).or_default().push(index);
             }
             let root_child_count = global_indices.len() + labels_by_schedule.len();
@@ -1259,9 +1265,9 @@ fn print_program(
             .filter(|label| !is_code_label(package, label.kind))
             .filter_map(|label| {
                 package
-                    .get_type_span(U14::from(label.kind))
+                    .get_type(label.kind)
                     .ok()
-                    .map(|span| usize::from(label.day) + 1 + usize::from(span))
+                    .map(|kind| usize::from(label.day) + 1 + usize::from(kind.type_span()))
             })
             .max()
             .unwrap_or(0);
@@ -1317,8 +1323,8 @@ fn print_program(
 fn print_opcode_listing(
     package: &Package,
     color: bool,
-    opcode_starts: &BTreeSet<U14>,
-    opcode_sources: &BTreeMap<U14, &str>,
+    opcode_starts: &BTreeSet<u14>,
+    opcode_sources: &BTreeMap<u14, &str>,
     group_by_schedule: bool,
 ) {
     if opcode_starts.is_empty() {
@@ -1330,7 +1336,7 @@ fn print_opcode_listing(
         return;
     }
 
-    let mut labels_by_address = BTreeMap::<U14, Vec<String>>::new();
+    let mut labels_by_address = BTreeMap::<u14, Vec<String>>::new();
     for index in package.source_map.label_indices() {
         if !is_program_label(package, index) {
             continue;
@@ -1347,7 +1353,7 @@ fn print_opcode_listing(
     }
 
     if group_by_schedule {
-        let mut opcodes_by_schedule = BTreeMap::<u32, Vec<U14>>::new();
+        let mut opcodes_by_schedule = BTreeMap::<u32, Vec<u14>>::new();
         for offset in opcode_starts.iter().copied() {
             let schedule = package
                 .source_map
@@ -1357,7 +1363,7 @@ fn print_opcode_listing(
                         .source_map
                         .schedules
                         .iter()
-                        .position(|schedule| schedule.contains_day(i32::from(day)))
+                        .position(|schedule| schedule.contains_day(day))
                 })
                 .map(|index| index as u32)
                 .unwrap_or(u32::MAX);
@@ -1463,8 +1469,8 @@ fn print_program_label_row(color: bool, label: &str, indent: &str, branch: &str)
 fn print_opcode_row(
     package: &Package,
     color: bool,
-    offset: U14,
-    opcode_sources: &BTreeMap<U14, &str>,
+    offset: u14,
+    opcode_sources: &BTreeMap<u14, &str>,
     indent: &str,
     branch: &str,
 ) {
@@ -1509,9 +1515,8 @@ fn print_opcode_row(
 fn print_type_row(package: &Package, index: usize, branch: &str, indent: &str, color: bool) {
     let calendar = package;
     let name = info_type_name(
-        index as U14,
+        index as u14,
         &calendar.types(),
-        calendar.type_spans(),
         &package.source_map.record_types,
         color,
     );
@@ -1521,11 +1526,15 @@ fn print_type_row(package: &Package, index: usize, branch: &str, indent: &str, c
         info_paint(branch, "90", color),
         info_paint(index.to_string(), "34", color),
         name,
-        info_paint(format!("{}B", calendar.type_spans()[index]), "2", color),
+        info_paint(
+            format!("{}B", calendar.types()[index].type_span()),
+            "2",
+            color
+        ),
     );
 }
 
-fn print_label_table_row(package: &Package, index: U14, indent: &str, branch: &str, color: bool) {
+fn print_label_table_row(package: &Package, index: u14, indent: &str, branch: &str, color: bool) {
     let Ok(target) = package.get_label(index) else {
         return;
     };
@@ -1536,9 +1545,8 @@ fn print_label_table_row(package: &Package, index: U14, indent: &str, branch: &s
         .map(|label| label.bare_name())
         .unwrap_or("?");
     let type_name = label_kind_name(
-        U14::from(target.kind),
+        u14::from(target.kind),
         &package.types(),
-        package.type_spans(),
         &package.source_map.record_types,
     );
     let address = if is_code_label(package, target.kind) {
@@ -1557,7 +1565,7 @@ fn print_label_table_row(package: &Package, index: U14, indent: &str, branch: &s
     );
 }
 
-fn type_schedule_owners(package: &Package, type_count: usize) -> Vec<Option<u32>> {
+fn type_schedule_owners(package: &Package, type_count: usize) -> Vec<Option<usize>> {
     let types = package.types();
     let builtins: Vec<_> = types
         .iter()
@@ -1570,7 +1578,7 @@ fn type_schedule_owners(package: &Package, type_count: usize) -> Vec<Option<u32>
         })
         .collect();
     let mut owners = vec![None; type_count];
-    let schedule_indices: BTreeMap<String, u32> = package
+    let schedule_indices: BTreeMap<String, usize> = package
         .source_map
         .schedules
         .iter()
@@ -1580,19 +1588,19 @@ fn type_schedule_owners(package: &Package, type_count: usize) -> Vec<Option<u32>
                 .header
                 .name
                 .as_deref()
-                .map(|name| (name.trim_matches('"').to_owned(), index as u32))
+                .map(|name| (name.trim_matches('"').to_owned(), index))
         })
         .collect();
-    let mut pending = Vec::<(usize, u32)>::new();
+    let mut pending = Vec::<(usize, usize)>::new();
 
-    for (record_index, record) in package.source_map.record_types.iter().enumerate() {
+    for record in &package.source_map.record_types {
         let Some(&schedule) = schedule_indices.get(&record.schedule) else {
             continue;
         };
         for (index, descriptor) in types[..type_count].iter().enumerate() {
-            if descriptor
-                .record_index()
-                .is_some_and(|id| usize::from(id) == record_index)
+            if (descriptor.is_generic_record() && record.type_index == u8::try_from(index).ok())
+                || (descriptor.is_custom_record()
+                    && record.host_tag == Some(descriptor.tag().raw()))
             {
                 pending.push((index, schedule));
             }
@@ -1609,7 +1617,10 @@ fn type_schedule_owners(package: &Package, type_count: usize) -> Vec<Option<u32>
             package.get_label(index).ok(),
             package.source_map.labels.get(&index),
         ) {
-            pending.push((usize::from(target.kind), label.schedule));
+            pending.push((
+                usize::from(target.kind),
+                usize::try_from(label.schedule).unwrap_or(usize::MAX),
+            ));
         }
     }
 
@@ -1648,42 +1659,51 @@ fn info_label_name(
 }
 
 fn info_type_name(
-    index: U14,
-    types: &[CalendarValueType],
-    spans: &[U14],
+    index: u14,
+    types: &[CalendarTypeDescriptor],
     records: &[nineto5_lang::RecordType],
     color: bool,
 ) -> String {
-    match CalendarValueType::from_slice(index, types) {
+    match types.get(usize::from(index)).copied() {
         Some(kind) if kind.is_pointer() => {
             let target = kind.pointer_target().unwrap_or_default();
             format!(
                 "{}*",
-                info_type_name(U14::from(target), types, spans, records, color)
+                info_type_name(u14::from(target), types, records, color)
             )
         }
         Some(kind) if kind.is_array() => {
             let element = kind.array_element().unwrap_or_default();
             format!(
                 "{}[{}]",
-                info_type_name(U14::from(element), types, spans, records, color),
-                array_length_for_cli(index, U14::from(element), spans),
+                info_type_name(u14::from(element), types, records, color),
+                array_length_for_cli(index, u14::from(element), types),
             )
         }
-        Some(kind) if kind.is_record() => info_record_name(
-            U14::from(kind.record_index().unwrap_or_default()),
-            records,
-            color,
-        ),
-        Some(_) | None => info_paint(label_kind_name(index, types, spans, records), "39", color),
+        Some(kind) if kind.is_record() => info_record_name_for_kind(index, kind, records, color),
+        Some(_) | None => info_paint(label_kind_name(index, types, records), "39", color),
     }
 }
 
-fn info_record_name(id: U14, records: &[nineto5_lang::RecordType], color: bool) -> String {
-    let Some(record) = records.get(id as usize) else {
-        return info_paint(format!("record#{id}"), "39", color);
+fn info_record_name_for_kind(
+    type_index: u14,
+    kind: CalendarTypeDescriptor,
+    records: &[nineto5_lang::RecordType],
+    color: bool,
+) -> String {
+    let record = if kind.is_generic_record() {
+        records
+            .iter()
+            .find(|record| record.type_index == u8::try_from(type_index).ok())
+    } else {
+        kind.is_custom_record()
+            .then(|| kind.tag().raw())
+            .and_then(|tag| records.iter().find(|record| record.host_tag == Some(tag)))
     };
-    info_paint(&record.name, "39", color)
+    match record {
+        Some(record) => info_paint(&record.name, "39", color),
+        None => info_paint("<invalid-record>", "39", color),
+    }
 }
 
 fn print_memory_group_labels(
@@ -1707,7 +1727,7 @@ fn print_memory_group_labels(
                 .filter_map(|label_index| {
                     let target = calendar.get_label(label_index).ok()?;
                     let source = package.source_map.labels.get(&label_index)?;
-                    (source.schedule == schedule_index as u32
+                    (usize::try_from(source.schedule).unwrap_or(usize::MAX) == schedule_index
                         && label_group(calendar, &target) == group
                         && !(group == LabelGroup::Rom && is_code_label(calendar, target.kind)))
                     .then_some((usize::from(label_index), target, source))
@@ -1771,8 +1791,8 @@ fn print_memory_label_targets(
 ) {
     let calendar = package;
     for (target_index, (_, target, source)) in targets.iter().enumerate() {
-        let target_kind = CalendarValueType::from_slice(U14::from(target.kind), &calendar.types());
-        let events = if options.events && target_kind == Some(CalendarValueType::Label) {
+        let target_kind = calendar.types().get(usize::from(target.kind)).copied();
+        let events = if options.events && target_kind == Some(CalendarTypeDescriptor::Label) {
             label_event_lines(package, source)
         } else {
             Vec::new()
@@ -1790,9 +1810,8 @@ fn print_memory_label_targets(
             info_paint(format!("0x{:04X}", target.day), "34", color,),
             info_paint(
                 label_kind_name(
-                    U14::from(target.kind),
+                    u14::from(target.kind),
                     &calendar.types(),
-                    calendar.type_spans(),
                     &package.source_map.record_types,
                 ),
                 "35",
@@ -1824,7 +1843,7 @@ fn print_memory_label_targets(
     }
 }
 
-fn decode_instruction_args(package: &Package, offset: U14, opcode: Bytecode) -> Vec<String> {
+fn decode_instruction_args(package: &Package, offset: u14, opcode: Bytecode) -> Vec<String> {
     let program = package.program_words();
     let Some(relative_offset) = usize::from(offset).checked_sub(package.program_start()) else {
         return vec!["<invalid instruction address>".to_owned()];
@@ -1877,37 +1896,38 @@ fn decode_instruction_args(package: &Package, offset: U14, opcode: Bytecode) -> 
     args
 }
 
-fn format_immediate(kind: ImmediateArgKind, value: U14) -> String {
+fn format_immediate(kind: ImmediateArgKind, value: u14) -> String {
     match kind {
-        ImmediateArgKind::U14 => format!("U14({value})"),
+        ImmediateArgKind::U14 => format!("u14({value})"),
         ImmediateArgKind::Type => format!("Type({value})"),
-        ImmediateArgKind::I14 => format!("I14({})", nineto5_core::I14::from_bits(value).get()),
+        ImmediateArgKind::I14 => format!("i14({})", nineto5_core::decode_i14(value)),
         ImmediateArgKind::F14 => format!("F14(0x{value:04X})"),
         ImmediateArgKind::Label => format!("Label(0x{value:04X})"),
     }
 }
 
-fn format_immediate_value(value: ImmediateValue) -> String {
+fn format_numeric(value: Numeric) -> String {
     match value {
-        ImmediateValue::U7(value) => format!("U7({value})"),
-        ImmediateValue::I7(value) => format!("I7({})", value.get()),
-        ImmediateValue::U14(value) => format!("U14({value})"),
-        ImmediateValue::Type(value) => format!("Type({value})"),
-        ImmediateValue::I14(value) => format!("I14({})", value.get()),
-        ImmediateValue::F14(value) => format!("F14(0x{:04X})", value.bits()),
-        ImmediateValue::Char(value) => format!("Char({:?})", char::from(value)),
+        Numeric::Bool(value) => format!("bool({})", value.value),
+        Numeric::U7(value) => format!("u7({})", value.value),
+        Numeric::I7(value) => format!("i7({})", value.value),
+        Numeric::U14(value) => format!("u14({})", value.value),
+        Numeric::I14(value) => format!("i14({})", value.value),
+        Numeric::F14(value) => format!("F14(0x{:04X})", value.value.bits()),
+        Numeric::Char(value) => format!("Char({:?})", char::from(value.value)),
+        Numeric::Label(value) => format!("Label(0x{:04X})", value.value),
     }
 }
 
 fn format_branch_expression(expression: BranchExpression) -> String {
     use BranchExpression::*;
     match expression {
-        Equal(value) => format!("Equal({})", format_immediate_value(value)),
-        NotEqual(value) => format!("NotEqual({})", format_immediate_value(value)),
-        Less(value) => format!("Less({})", format_immediate_value(value)),
-        Greater(value) => format!("Greater({})", format_immediate_value(value)),
-        LessEqual(value) => format!("LessEqual({})", format_immediate_value(value)),
-        GreaterEqual(value) => format!("GreaterEqual({})", format_immediate_value(value)),
+        Equal(value) => format!("Equal({})", format_numeric(value)),
+        NotEqual(value) => format!("NotEqual({})", format_numeric(value)),
+        Less(value) => format!("Less({})", format_numeric(value)),
+        Greater(value) => format!("Greater({})", format_numeric(value)),
+        LessEqual(value) => format!("LessEqual({})", format_numeric(value)),
+        GreaterEqual(value) => format!("GreaterEqual({})", format_numeric(value)),
         EqualLabel(base) => format!("EqualLabel(LabelBase(0x{:04X}))", base.get()),
         NotEqualLabel(base) => format!("NotEqualLabel(LabelBase(0x{:04X}))", base.get()),
         LessLabel(base) => format!("LessLabel(LabelBase(0x{:04X}))", base.get()),
@@ -1956,7 +1976,7 @@ fn read_record_path(package: &Package, cursor: &mut usize) -> Option<Vec<String>
             RecordPathStep::Length => {
                 let &length = program.get(*cursor)?;
                 *cursor += 1;
-                path.push(format!("Length({length}) -> U14"));
+                path.push(format!("Length({length}) -> u14"));
                 return Some(path);
             }
             RecordPathStep::Stop => {
@@ -2018,9 +2038,9 @@ fn schedule_label_bounds(
         .map(|(_, target, _)| {
             let span = i32::from(
                 calendar
-                    .get_type_span(U14::from(target.kind))
-                    .unwrap_or(U14::from(1u8))
-                    .max(U14::from(1u8)),
+                    .get_type(target.kind)
+                    .map(|kind| kind.type_span().max(1))
+                    .unwrap_or(1),
             );
             i32::from(target.day) + span + if group == LabelGroup::Ram { 1 } else { 0 }
         })
@@ -2041,8 +2061,8 @@ fn address_range(start: i32, end: i32) -> String {
 }
 
 fn label_group(calendar: &Package, target: &nineto5_lang::Label) -> LabelGroup {
-    if CalendarValueType::from_slice(U14::from(target.kind), &calendar.types())
-        == Some(CalendarValueType::Label)
+    if calendar.types().get(usize::from(target.kind)).copied()
+        == Some(CalendarTypeDescriptor::Label)
     {
         LabelGroup::Rom
     } else {
@@ -2051,72 +2071,85 @@ fn label_group(calendar: &Package, target: &nineto5_lang::Label) -> LabelGroup {
 }
 
 fn label_kind_name(
-    index: U14,
-    types: &[CalendarValueType],
-    spans: &[U14],
+    index: u14,
+    types: &[CalendarTypeDescriptor],
     records: &[nineto5_lang::RecordType],
 ) -> String {
-    match CalendarValueType::from_slice(index, types) {
-        Some(CalendarValueType::Label) => "label".to_owned(),
-        Some(CalendarValueType::Bool) => "bool".to_owned(),
-        Some(CalendarValueType::Char) => "char".to_owned(),
-        Some(CalendarValueType::U7) => "u7".to_owned(),
-        Some(CalendarValueType::I7) => "i7".to_owned(),
-        Some(CalendarValueType::U14) => "u14".to_owned(),
-        Some(CalendarValueType::Type) => "type".to_owned(),
-        Some(CalendarValueType::I14) => "i14".to_owned(),
-        Some(CalendarValueType::F14) => "f14".to_owned(),
+    match types.get(usize::from(index)).copied() {
+        Some(CalendarTypeDescriptor::Label) => "label".to_owned(),
+        Some(CalendarTypeDescriptor::Bool) => "bool".to_owned(),
+        Some(CalendarTypeDescriptor::Char) => "char".to_owned(),
+        Some(CalendarTypeDescriptor::U7) => "u7".to_owned(),
+        Some(CalendarTypeDescriptor::I7) => "i7".to_owned(),
+        Some(CalendarTypeDescriptor::U14) => "u14".to_owned(),
+        Some(CalendarTypeDescriptor::Type) => "type".to_owned(),
+        Some(CalendarTypeDescriptor::I14) => "i14".to_owned(),
+        Some(CalendarTypeDescriptor::F14) => "f14".to_owned(),
         Some(kind) if kind.is_pointer() => {
             let target = kind.pointer_target().unwrap_or_default();
-            format!(
-                "{}*",
-                label_kind_name(U14::from(target), types, spans, records)
-            )
+            format!("{}*", label_kind_name(u14::from(target), types, records))
         }
         Some(kind) if kind.is_array() => {
             let element = kind.array_element().unwrap_or_default();
             format!(
                 "{}[{}]",
-                label_kind_name(U14::from(element), types, spans, records),
-                array_length_for_cli(index, U14::from(element), spans),
+                label_kind_name(u14::from(element), types, records),
+                array_length_for_cli(index, u14::from(element), types),
             )
         }
-        Some(kind) if kind.is_record() => {
-            record_name(U14::from(kind.record_index().unwrap_or_default()), records)
-        }
+        Some(kind) if kind.is_record() => record_name_for_kind(index, kind, records),
         Some(_) | None => "<invalid-type>".to_owned(),
     }
 }
 
-fn array_length_for_cli(index: U14, element: U14, spans: &[U14]) -> U14 {
-    let total = CalendarValueType::span_at(index, spans).unwrap_or(0);
-    let stride = CalendarValueType::span_at(element, spans)
+fn array_length_for_cli(index: u14, element: u14, types: &[CalendarTypeDescriptor]) -> u14 {
+    let total = types
+        .get(usize::from(index))
+        .copied()
+        .map(|kind| kind.type_span())
+        .unwrap_or(0);
+    let stride = types
+        .get(usize::from(element))
+        .copied()
+        .map(|kind| kind.type_span())
         .unwrap_or(0)
         .max(1);
     total / stride
 }
 
-fn record_name(id: U14, records: &[nineto5_lang::RecordType]) -> String {
-    records
-        .get(id as usize)
-        .map(|record| record.name.clone())
-        .unwrap_or_else(|| format!("record#{id}"))
+fn record_name_for_kind(
+    index: u14,
+    kind: CalendarTypeDescriptor,
+    records: &[nineto5_lang::RecordType],
+) -> String {
+    (if kind.is_generic_record() {
+        records.get(usize::from(index))
+    } else {
+        kind.is_custom_record()
+            .then(|| kind.tag().raw())
+            .and_then(|tag| records.iter().find(|record| record.host_tag == Some(tag)))
+    })
+    .map(|record| record.name.clone())
+    .unwrap_or_else(|| "<invalid-record>".to_owned())
 }
 
 fn label_event_lines(package: &Package, label: &nineto5_lang::SourceMapLabel) -> Vec<String> {
     let mut lines = Vec::new();
-    let Some(schedule) = package.source_map.schedules.get(label.schedule as usize) else {
+    let Some(schedule) = package
+        .source_map
+        .schedules
+        .get(usize::try_from(label.schedule).unwrap_or(usize::MAX))
+    else {
         return lines;
     };
-    let source_day = label.source_day.min(i32::MAX as u32) as i32;
-    for &day in package.source_map.days.keys() {
-        let day = i32::from(day);
-        if !schedule.contains_day(day)
+    let source_day = label.source_day;
+    for &calendar_day in package.source_map.days.keys() {
+        let day = i32::from(calendar_day);
+        if !schedule.contains_day(calendar_day)
             || package
                 .source_map
-                .source_day_for_calendar_day(day)
-                .unwrap_or(day as u32)
-                .min(i32::MAX as u32) as i32
+                .source_day_for_day(calendar_day)
+                .unwrap_or(u32::from(calendar_day))
                 != source_day
         {
             continue;
@@ -2127,7 +2160,7 @@ fn label_event_lines(package: &Package, label: &nineto5_lang::SourceMapLabel) ->
             };
             if package
                 .source_map
-                .instruction_for_slot(day as U14, hour_index as u8)
+                .instruction_for_slot(calendar_day, hour_index as u8)
                 .is_none()
             {
                 continue;
@@ -2148,9 +2181,9 @@ fn label_event_lines(package: &Package, label: &nineto5_lang::SourceMapLabel) ->
 /// Count populated words across the calendar's independent memory sections.
 fn calendar_used_words(package: &Package) -> usize {
     let metadata_words = nineto5_lang::calendar::CalendarMetadata::WORD_COUNT;
-    let type_words = package
-        .source_map
-        .type_count
+    let type_words = package.source_map.type_count;
+    let type_words = usize::try_from(type_words)
+        .unwrap_or(usize::MAX)
         .min(package.type_capacity())
         .saturating_mul(2);
     let label_words = package
@@ -2175,9 +2208,9 @@ fn calendar_used_ram_bytes(package: &Package) -> usize {
         .filter(|label| !is_code_label(package, label.kind))
         .filter_map(|label| {
             package
-                .get_type_span(U14::from(label.kind))
+                .get_type(label.kind)
                 .ok()
-                .map(|span| usize::from(label.day) + 1 + usize::from(span))
+                .map(|kind| usize::from(label.day) + 1 + usize::from(kind.type_span()))
         })
         .max()
         .unwrap_or(0);
@@ -2193,7 +2226,7 @@ fn calendar_used_ram_bytes(package: &Package) -> usize {
 }
 
 /// First encoded ROM instruction address belonging to a schedule.
-fn schedule_first_instruction(package: &Package, schedule_index: usize) -> Option<U14> {
+fn schedule_first_instruction(package: &Package, schedule_index: usize) -> Option<u14> {
     let schedule = package.source_map.schedules.get(schedule_index)?;
     package
         .source_map
@@ -2206,13 +2239,13 @@ fn schedule_first_instruction(package: &Package, schedule_index: usize) -> Optio
             package
                 .source_map
                 .compiled_day_for_instruction(*address)
-                .is_some_and(|day| schedule.contains_day(i32::from(day)))
+                .is_some_and(|day| schedule.contains_day(day))
         })
         .min()
 }
 
 /// Estimate each schedule's owned portion of the compiled memory image.
-/// Counts are accumulated as U14 words, then converted to physical bytes.
+/// Counts are accumulated as u14 words, then converted to physical bytes.
 fn schedule_memory_sizes_bytes(package: &Package) -> Vec<usize> {
     let schedules = &package.source_map.schedules;
     let mut words = vec![0usize; schedules.len()];
@@ -2223,7 +2256,9 @@ fn schedule_memory_sizes_bytes(package: &Package) -> Vec<usize> {
         let Some(label_source) = package.source_map.labels.get(&label_index) else {
             continue;
         };
-        let Some(size) = words.get_mut(label_source.schedule as usize) else {
+        let Some(size) =
+            words.get_mut(usize::try_from(label_source.schedule).unwrap_or(usize::MAX))
+        else {
             continue;
         };
         *size = size.saturating_add(2);
@@ -2232,15 +2267,17 @@ fn schedule_memory_sizes_bytes(package: &Package) -> Vec<usize> {
         };
         if !is_code_label(package, target.kind) {
             let span = package
-                .get_type_span(U14::from(target.kind))
-                .map_or(0, usize::from);
+                .get_type(target.kind)
+                .map_or(0, |kind| usize::from(kind.type_span()));
             *size = size.saturating_add(span.saturating_add(2) / 2);
         }
     }
 
-    // Non-primitive type descriptors and spans each occupy one word. Shared
-    // types are attributed once to the first owning schedule in the source map.
-    let type_count = package.source_map.type_count.min(package.type_capacity());
+    // Each unified type descriptor occupies two words. Shared types are
+    // attributed once to the first owning schedule in the source map.
+    let type_count = usize::try_from(package.source_map.type_count)
+        .unwrap_or(usize::MAX)
+        .min(package.type_capacity());
     for owner in type_schedule_owners(package, type_count)
         .into_iter()
         .flatten()
@@ -2274,7 +2311,7 @@ fn schedule_memory_sizes_bytes(package: &Package) -> Vec<usize> {
         };
         let Some(owner) = schedules
             .iter()
-            .position(|schedule| schedule.contains_day(i32::from(compiled_day)))
+            .position(|schedule| schedule.contains_day(compiled_day))
         else {
             continue;
         };
@@ -2290,10 +2327,10 @@ fn schedule_memory_sizes_bytes(package: &Package) -> Vec<usize> {
 }
 
 fn is_code_label(package: &Package, kind: u8) -> bool {
-    package.get_type(U14::from(kind)).ok() == Some(CalendarValueType::Label)
+    package.get_type(kind).ok() == Some(CalendarTypeDescriptor::Label)
 }
 
-fn is_program_label(package: &Package, index: U14) -> bool {
+fn is_program_label(package: &Package, index: u14) -> bool {
     package
         .get_label(index)
         .is_ok_and(|label| is_code_label(package, label.kind))

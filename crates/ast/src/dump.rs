@@ -10,7 +10,7 @@ use alloc::vec::Vec;
 use core::fmt::{self, Write as _};
 
 use nineto5_core::date::{day_to_date, weekday_of};
-use nineto5_core::{F14, MONTHS_SHORT_TITLE};
+use nineto5_core::{f14, MONTHS_SHORT_TITLE};
 
 use crate::{
     AddressExpr, BranchCondition, CombineMode, DayRef, HeaderRecordField, HeaderValue, Instruction,
@@ -285,19 +285,14 @@ fn dump_declaration(entry: &SourceScheduleEntry) -> String {
 
 fn absolute_header(day: i32) -> String {
     const WEEKDAYS: [&str; 7] = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
+    let day = u32::try_from(day).expect("source dates are not before the epoch");
     let date = day_to_date(day);
-    let year = i64::from(date.year);
-    let year_text = if year < 0 {
-        format!("-{:04}", -year)
-    } else {
-        format!("{:04}", year)
-    };
     format!(
         "{} {:02} {} {}",
         WEEKDAYS[weekday_of(day) as usize],
         date.day,
         MONTHS_SHORT_TITLE[date.month],
-        year_text
+        date.year
     )
 }
 
@@ -510,7 +505,7 @@ fn dump_value(value: &ValueExpr) -> Result<String, DumpError> {
         ValueExpr::Bool(value) => value.to_string(),
         ValueExpr::Char(value) => dump_character(*value),
         ValueExpr::Int(value) => value.to_string(),
-        ValueExpr::SignedInt(value) => signed_literal(i64::from(value.get())),
+        ValueExpr::SignedInt(value) => signed_literal(i64::from(*value)),
         ValueExpr::Float(value) => float_literal(decode_f14(*value)?)?,
         ValueExpr::Syscall(name) => name.clone(),
         ValueExpr::TypeOf(kind) => format!("typeof({kind})"),
@@ -533,7 +528,7 @@ fn signed_literal(value: i64) -> String {
     }
 }
 
-fn decode_f14(value: F14) -> Result<f32, DumpError> {
+fn decode_f14(value: f14) -> Result<f32, DumpError> {
     let half = value.bits() << 2;
     let sign = u32::from(half & 0x8000) << 16;
     let exponent = (half >> 10) & 0x1f;

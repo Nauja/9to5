@@ -8,11 +8,11 @@ use std::time::Instant;
 
 use crate::host_services::{BriefQueue, CliReader, CliWriter};
 use crate::syscalls::CliSyscallHandler;
-use nineto5_core::U14;
-use nineto5_lang::{Calendar, Machine, MachineOptions, MachineStatus, Memory};
+use nineto5_core::u14;
+use nineto5_lang::{CalendarType, Machine, MachineOptions, MachineStatus, Memory};
 use nineto5_lang::{Package, SourceMap, WORK_START};
 #[cfg(feature = "sck")]
-use nineto5_sck::{compile_packer, SourcePacker};
+use nineto5_sck::{SourcePacker, compile_packer};
 
 type CliMachine = Machine<Package>;
 type CliHandler = CliSyscallHandler;
@@ -71,7 +71,7 @@ pub struct CalendarView {
 
 #[derive(Default)]
 struct CalendarIndex {
-    code_events: BTreeMap<i64, Vec<(U14, u8)>>,
+    code_events: BTreeMap<i64, Vec<(u14, u8)>>,
     code_bytes: BTreeMap<i64, u8>,
     source_to_addresses: BTreeMap<i64, Vec<i32>>,
     labels: Vec<CalendarLabel>,
@@ -107,7 +107,7 @@ impl CalendarIndex {
             };
             let start_day = i64::from(metadata.source_day);
             let code_label = package.get_type(label.kind.into()).ok()
-                == Some(nineto5_lang::CalendarValueType::Label);
+                == Some(nineto5_lang::CalendarTypeDescriptor::Label);
             let span = if code_label {
                 1
             } else {
@@ -217,7 +217,7 @@ fn source_day_for_address(package: &Package, source_map: &SourceMap, address: i3
     // keyed by physical RAM addresses. Prefer instruction metadata here so a
     // RAM address with the same numeric value cannot misdate an instruction.
     if address >= 0 && address < i32::from(source_map.program_map_size) {
-        if let Some(day) = source_map.days.get(&(address as U14)).and_then(|day| {
+        if let Some(day) = source_map.days.get(&(address as u14)).and_then(|day| {
             day.slots
                 .iter()
                 .find(|slot| slot.instruction != 0)
@@ -236,7 +236,10 @@ fn source_day_for_address(package: &Package, source_map: &SourceMap, address: i3
     }) {
         return advance_source_workdays(i64::from(day), offset);
     }
-    if let Some(day) = source_map.source_day_for_calendar_day(address) {
+    if let Some(day) = u14::try_from(address)
+        .ok()
+        .and_then(|address| source_map.source_day_for_day(address))
+    {
         return i64::from(day);
     }
     i64::from(address)
@@ -245,7 +248,7 @@ fn source_day_for_address(package: &Package, source_map: &SourceMap, address: i3
 /// Resolve the source date for one executed instruction slot. Several source
 /// dates can share a compiled day, so cursor and traceback locations must use
 /// the specific slot's source metadata instead of the day's first instruction.
-fn source_day_for_slot(package: &Package, source_map: &SourceMap, slot: (U14, u8)) -> i64 {
+fn source_day_for_slot(package: &Package, source_map: &SourceMap, slot: (u14, u8)) -> i64 {
     source_map
         .source_for_slot(slot.0, slot.1)
         .filter(|source| source.line_no != 0 || !source.raw.is_empty())
@@ -253,12 +256,11 @@ fn source_day_for_slot(package: &Package, source_map: &SourceMap, slot: (U14, u8
         .unwrap_or_else(|| source_day_for_address(package, source_map, i32::from(slot.0)))
 }
 
-fn label_span(package: &Package, label: &nineto5_lang::Label) -> U14 {
-    nineto5_lang::CalendarValueType::span_at(
-        nineto5_core::U14::from(label.kind),
-        package.type_spans(),
-    )
-    .unwrap_or(1)
+fn label_span(package: &Package, label: &nineto5_lang::Label) -> u14 {
+    package
+        .get_type(label.kind)
+        .map(|kind| kind.type_span())
+        .unwrap_or(1)
 }
 
 struct LoadedState {
@@ -351,7 +353,8 @@ impl Runtime {
         };
         let calendar_index = CalendarIndex::new(&package);
         let today = today_utc();
-        let entry = &package.source_map.schedules[package.source_map.entry as usize];
+        let entry = &package.source_map.schedules
+            [usize::try_from(package.source_map.entry).unwrap_or(usize::MAX)];
         let name = entry
             .header
             .name
@@ -369,10 +372,12 @@ impl Runtime {
                     .labels
                     .values()
                     .filter_map(|metadata| {
-                        (metadata.schedule as usize == index).then(|| LabelSummary {
-                            name: metadata.bare_name().to_string(),
-                            source_day: i64::from(metadata.source_day),
-                        })
+                        (usize::try_from(metadata.schedule).unwrap_or(usize::MAX) == index).then(
+                            || LabelSummary {
+                                name: metadata.bare_name().to_string(),
+                                source_day: i64::from(metadata.source_day),
+                            },
+                        )
                     })
                     .collect();
                 labels.sort_by(|a, b| {
@@ -400,7 +405,11 @@ impl Runtime {
             today,
             monday,
             schedules,
-            selected_schedule: (package.source_map.entry as usize)
+            selected_schedule: package
+                .source_map
+                .entry
+                .try_into()
+                .unwrap_or(usize::MAX)
                 .min(package.source_map.schedules.len().saturating_sub(1)),
         };
         self.loaded = Some(LoadedState {
@@ -691,9 +700,9 @@ fn today_utc() -> i64 {
         .duration_since(UNIX_EPOCH)
         .unwrap_or_default()
         .as_secs() as i64;
-    secs / 86_400 + nineto5_core::date::UNIX_EPOCH_DAY_INDEX
+    secs / 86_400
 }
 
 fn monday_of(day: i64) -> i64 {
-    nineto5_lang::monday_of(day as i32) as i64
+    nineto5_lang::monday_of(day.max(0) as u32) as i64
 }

@@ -1,7 +1,6 @@
 //! Calendar capacity reporting shared by packers and command-line clients.
 
-use nineto5_core::U14;
-use nineto5_lang::{CalendarType, CalendarValueType, Memory, Package};
+use nineto5_lang::{CalendarType, CalendarTypeDescriptor, Memory, MemoryType, Package};
 use std::io::IsTerminal;
 
 /// Section limits for displaying a dynamically compiled calendar against a
@@ -17,7 +16,7 @@ pub struct CalendarLimits {
 }
 
 impl CalendarLimits {
-    pub fn for_type(calendar_type: CalendarType) -> Self {
+    pub fn for_type(calendar_type: MemoryType) -> Self {
         Self {
             rom_words: calendar_type.memory_words(),
             type_slots: calendar_type.type_capacity(),
@@ -36,7 +35,7 @@ pub fn print_calendar_metadata_with_limits(package: &Package, limits: CalendarLi
     let name = package
         .source_map
         .schedules
-        .get(package.source_map.entry as usize)
+        .get(usize::try_from(package.source_map.entry).unwrap_or(usize::MAX))
         .and_then(|schedule| schedule.header.name.as_deref())
         .unwrap_or("schedule");
     let program_words = usize::from(package.source_map.program_size);
@@ -79,9 +78,12 @@ pub fn print_calendar_metadata_with_limits(package: &Package, limits: CalendarLi
             "{} / {} ({:.2}%)",
             package.source_map.type_count,
             limits.type_slots,
-            percent(package.source_map.type_count, limits.type_slots)
+            percent(
+                usize::try_from(package.source_map.type_count).unwrap_or(usize::MAX),
+                limits.type_slots,
+            )
         ),
-        package.source_map.type_count > limits.type_slots,
+        usize::try_from(package.source_map.type_count).unwrap_or(usize::MAX) > limits.type_slots,
         color,
     );
     print_field(
@@ -136,12 +138,14 @@ fn used_ram_bytes(package: &Package) -> usize {
         .labels
         .iter()
         .filter_map(|(index, _)| package.get_label(*index).ok())
-        .filter(|label| package.get_type(label.kind.into()).ok() != Some(CalendarValueType::Label))
+        .filter(|label| {
+            package.get_type(label.kind.into()).ok() != Some(CalendarTypeDescriptor::Label)
+        })
         .filter_map(|label| {
             package
-                .get_type_span(U14::from(label.kind))
+                .get_type(label.kind)
                 .ok()
-                .map(|span| usize::from(label.day) + 1 + usize::from(span))
+                .map(|kind| usize::from(label.day) + 1 + usize::from(kind.type_span()))
         })
         .max()
         .unwrap_or(0);
