@@ -17,9 +17,10 @@ Choose a fixed calendar profile to match the available memory:
 
 Profile names give total ROM-plus-RAM capacity. Base profiles allocate 80% to ROM and 20% to RAM, `Ram` profiles split memory evenly. Every fixed profile supports at least one custom type and two labels. See the [memory model guide](../../docs/guide/memory-model.md) for per-profile capacities.
 
-`CalendarVec` uses dynamically sized ROM and RAM sections. Its type table is
-limited to 128 entries by the U7 type index; label indexes and ROM/RAM
-addresses are bounded by U14.
+The SCK's `Vec` package profile stores ROM and RAM in dynamically sized
+vectors. The type table remains limited to 128 entries by the U7 type index;
+label indexes and ROM/RAM addresses are bounded by U14. Fixed-size runtime
+calendars use the profile types below.
 
 ```rust
 use nineto5_lang::{Calendar, Calendar8k};

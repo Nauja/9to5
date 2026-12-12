@@ -20,6 +20,7 @@ use nineto5_core::{decode_i14, f14, u14, u7, CalendarDay, DataPointer, U14_MAX};
 struct Resolved {
     day: u14,
     label_kind: CalendarTypeDescriptor,
+    type_index: CalendarTypeIndex,
     reference: bool,
     resolved_value: Option<Numeric>,
 }
@@ -185,7 +186,9 @@ pub const RETURN_STACK_CAPACITY: usize = 128;
 /// Portable bytecode machine. Host I/O and other effects are delegated to `H`;
 /// program storage is accessed only through `M`.
 pub struct Machine<M: Memory> {
-    pub memory: M,
+    /// Kept private so callers interact with the backend through `Machine`'s
+    /// `Memory` implementation.
+    memory: M,
     pub status: MachineStatus,
     pub steps: u64,
     pub blocked: bool,
@@ -194,6 +197,8 @@ pub struct Machine<M: Memory> {
     /// Zero-based RAM byte address selected for data operations.
     pub data_pointer: DataPointer,
     pub data_pointer_type: CalendarTypeDescriptor,
+    /// Type-table index cached for `data_pointer_type`.
+    pub data_pointer_type_index: CalendarTypeIndex,
     pub compare_value: Numeric,
     pending_task_root_return: bool,
     pub instruction_pointer: u14,
@@ -212,6 +217,9 @@ impl<M: Memory> Machine<M> {
     pub fn from_bytecode_calendar(memory: M, _options: MachineOptions) -> Self {
         let pc = u14::from(memory.start_address());
         let stack_pointer = memory.stack_pointer_start();
+        let data_pointer_type_index = memory
+            .get_type_index(&CalendarTypeDescriptor::U7)
+            .unwrap_or(nineto5_core::U7_MAX);
         Self {
             memory,
             status: MachineStatus::Running,
@@ -219,6 +227,7 @@ impl<M: Memory> Machine<M> {
             blocked: false,
             data_pointer: 0,
             data_pointer_type: CalendarTypeDescriptor::U7,
+            data_pointer_type_index,
             compare_value: Numeric::U7(crate::types::U7 { value: 0 }),
             pending_task_root_return: false,
             instruction_pointer: pc,
@@ -235,6 +244,9 @@ impl<M: Memory> Machine<M> {
     {
         let memory = M::default();
         let stack_pointer = memory.stack_pointer_start();
+        let data_pointer_type_index = memory
+            .get_type_index(&CalendarTypeDescriptor::U7)
+            .unwrap_or(nineto5_core::U7_MAX);
         Self {
             memory,
             status: MachineStatus::Halted,
@@ -242,6 +254,7 @@ impl<M: Memory> Machine<M> {
             blocked: false,
             data_pointer: 0,
             data_pointer_type: CalendarTypeDescriptor::U7,
+            data_pointer_type_index,
             compare_value: Numeric::U7(crate::types::U7 { value: 0 }),
             pending_task_root_return: false,
             instruction_pointer: 0,
@@ -268,6 +281,9 @@ impl<M: Memory> Machine<M> {
         self.blocked = false;
         self.data_pointer = 0;
         self.data_pointer_type = CalendarTypeDescriptor::U7;
+        self.data_pointer_type_index = self
+            .get_type_index(&CalendarTypeDescriptor::U7)
+            .unwrap_or(nineto5_core::U7_MAX);
         self.compare_value = Numeric::U7(crate::types::U7 { value: 0 });
         self.pending_task_root_return = false;
         self.stack_pointer = self.stack_pointer_start();
@@ -300,7 +316,7 @@ impl<M: Memory> Machine<M> {
     /// Hosts use this to run lifecycle callbacks without emitting a call instruction.
     pub fn consult_label(&mut self, index: u14) -> Result<(), MachineError> {
         let target = self.get_label(index).map_err(|_| MachineError::Runtime)?;
-        if self.get_type(target.kind).ok() != Some(CalendarTypeDescriptor::Label) {
+        if self.get_type(target.kind).ok() != Some(&CalendarTypeDescriptor::Label) {
             return Err(MachineError::Runtime);
         }
         let target_pc = u14::from(target.day);
@@ -400,7 +416,7 @@ impl<M: Memory> Machine<M> {
             if let Some(frame) = self.pop_frame() {
                 self.compare_value = frame.compare_value;
                 self.data_pointer = frame.data_pointer;
-                self.data_pointer_type = frame.data_pointer_type;
+                self.restore_data_pointer_type(frame.data_pointer_type);
                 self.commit_pc(frame.instruction_pointer);
                 self.status = MachineStatus::Running;
                 Ok(())
@@ -444,11 +460,41 @@ impl<M: Memory> Machine<M> {
         self.status == MachineStatus::Running
     }
     pub(crate) fn data_type_index(&self) -> CalendarTypeIndex {
-        let kind = self.data_type();
-        self.get_type_index(&kind).unwrap_or(nineto5_core::U7_MAX)
+        let index = self.data_pointer_type_index;
+        if self.get_type(index).ok() == Some(&self.data_pointer_type) {
+            index
+        } else {
+            self.get_type_index(&self.data_pointer_type)
+                .unwrap_or(nineto5_core::U7_MAX)
+        }
     }
     fn data_type(&self) -> CalendarTypeDescriptor {
         self.data_pointer_type
+    }
+    fn restore_data_pointer_type(&mut self, kind: CalendarTypeDescriptor) {
+        self.data_pointer_type = kind;
+        self.data_pointer_type_index = self.get_type_index(&kind).unwrap_or(nineto5_core::U7_MAX);
+    }
+    fn push_bytes_with_type_index(
+        &mut self,
+        address: u14,
+        type_index: CalendarTypeIndex,
+    ) -> Result<(), MachineError> {
+        let descriptor = self
+            .get_type(type_index)
+            .map_err(|_| MachineError::InvalidTypeIndex(type_index))?;
+        let value_span = usize::from(descriptor.value_span());
+        if value_span == 0 {
+            return Err(MachineError::InvalidValueSize);
+        }
+        let destination = self.reserve(descriptor.type_span())?;
+        let payload_destination = destination.checked_add(1).ok_or(MachineError::Runtime)?;
+        self.write_ram_byte(destination, type_index)
+            .map_err(MachineError::Memory)?;
+        self.copy_ram_range(address, payload_destination, value_span)
+            .map_err(MachineError::Memory)?;
+        self.stack_pointer = payload_destination;
+        Ok(())
     }
     fn aim_data_pointer(&mut self, target: &Resolved) -> Result<(), MachineError> {
         if target.label_kind == CalendarTypeDescriptor::Label {
@@ -456,6 +502,7 @@ impl<M: Memory> Machine<M> {
         }
         self.data_pointer = target.day;
         self.data_pointer_type = target.label_kind;
+        self.data_pointer_type_index = target.type_index;
         Ok(())
     }
     fn resolve_target(&self, base: LabelBase) -> Result<Resolved, MachineError> {
@@ -463,7 +510,7 @@ impl<M: Memory> Machine<M> {
         let label = self
             .get_label(index)
             .map_err(|_| MachineError::UnknownLabelIndex { index })?;
-        let label_kind = self
+        let label_kind = *self
             .get_type(label.kind)
             .map_err(|_| MachineError::Runtime)?;
         let address = if label_kind == CalendarTypeDescriptor::Label {
@@ -474,6 +521,7 @@ impl<M: Memory> Machine<M> {
         Ok(Resolved {
             day: address,
             label_kind,
+            type_index: label.kind,
             reference: false,
             resolved_value: None,
         })
@@ -665,7 +713,7 @@ impl<M: Memory> Machine<M> {
         let label = self
             .get_label(index)
             .map_err(|_| MachineError::UnknownLabelIndex { index })?;
-        let is_code_label = self.get_type(label.kind).ok() == Some(CalendarTypeDescriptor::Label);
+        let is_code_label = self.get_type(label.kind).ok() == Some(&CalendarTypeDescriptor::Label);
         let mut address = i32::from(label.day)
             .checked_add(i32::from(!is_code_label))
             .ok_or(MachineError::RecordPathAddressOverflow)?;
@@ -696,7 +744,7 @@ impl<M: Memory> Machine<M> {
                             .get_type(target.kind)
                             .map_err(|_| MachineError::Runtime)?;
                         if !matches!(
-                            index_kind,
+                            *index_kind,
                             CalendarTypeDescriptor::U7
                                 | CalendarTypeDescriptor::I7
                                 | CalendarTypeDescriptor::U14
@@ -764,7 +812,8 @@ impl<M: Memory> Machine<M> {
         }
         Ok(Resolved {
             day: address,
-            label_kind: kind,
+            label_kind: *kind,
+            type_index: final_type,
             reference: referenced,
             resolved_value,
         })
@@ -865,7 +914,7 @@ impl<M: Memory> Memory for Machine<M> {
     fn get_type(
         &self,
         index: crate::CalendarTypeIndex,
-    ) -> Result<CalendarTypeDescriptor, crate::MemoryError> {
+    ) -> Result<&CalendarTypeDescriptor, crate::MemoryError> {
         self.memory.get_type(index)
     }
 
@@ -939,20 +988,11 @@ impl<M: Memory> crate::stack::Stack for Machine<M> {
         address: u14,
         calendar_type: &C,
     ) -> Result<(), MachineError> {
-        let value_span = usize::from(calendar_type.value_span());
-        if value_span == 0 {
+        if calendar_type.value_span() == 0 {
             return Err(MachineError::InvalidValueSize);
         }
         let type_index = self.get_type_index(calendar_type.descriptor())?;
-        let encoded_len = calendar_type.value_span() + 1;
-        let destination = self.reserve(encoded_len)?;
-        let payload_destination = destination.checked_add(1).ok_or(MachineError::Runtime)?;
-        self.write_ram_byte(destination, type_index)
-            .map_err(MachineError::Memory)?;
-        self.copy_ram_range(address, payload_destination, value_span)
-            .map_err(MachineError::Memory)?;
-        self.stack_pointer = payload_destination;
-        Ok(())
+        self.push_bytes_with_type_index(address, type_index)
     }
 
     fn pop_bytes_into(
@@ -988,10 +1028,10 @@ impl<M: Memory> crate::stack::Stack for Machine<M> {
                     .read_ram_byte(source_header)
                     .map_err(MachineError::Memory)?,
             };
-            let source_kind = self
+            let source_kind = *self
                 .get_type(source_type)
                 .map_err(|_| MachineError::InvalidTypeIndex(source_type))?;
-            let destination_kind = self
+            let destination_kind = *self
                 .get_type(destination_type)
                 .map_err(|_| MachineError::InvalidTypeIndex(destination_type))?;
             let source_len = self.type_span(source_type)?;
@@ -1046,7 +1086,7 @@ impl<M: Memory> crate::stack::Stack for Machine<M> {
         }
 
         let type_index = self.stack_value_type_index()?;
-        let descriptor = self.get_type(type_index).map_err(MachineError::Memory)?;
+        let descriptor = *self.get_type(type_index).map_err(MachineError::Memory)?;
         let value_span = usize::from(descriptor.value_span());
         if value_span == 0 {
             return Err(MachineError::InvalidValueSize);
@@ -1085,7 +1125,7 @@ impl<M: Memory> crate::stack::Stack for Machine<M> {
             return Ok(None);
         }
         let type_index = self.read_type(self.stack_pointer)?;
-        let descriptor = self
+        let descriptor = *self
             .get_type(type_index)
             .map_err(|_| MachineError::InvalidTypeIndex(type_index))?;
         Ok(Some(descriptor))
@@ -1354,10 +1394,7 @@ impl<M: Memory> Machine<M> {
     }
     fn free_from_addr(&mut self, address: LabelBase) -> Result<(), MachineError> {
         let src = self.resolve_target(address)?;
-        let type_index = self
-            .get_type_index(&src.label_kind)
-            .map_err(|_| MachineError::Runtime)?;
-        let span = self.type_span(type_index)?;
+        let span = self.type_span(src.type_index)?;
         self.clear_ram_range(src.day, span)
             .map_err(MachineError::Memory)
     }
@@ -1372,14 +1409,12 @@ impl<M: Memory> Machine<M> {
             );
             return self.push_value(&value);
         }
-        self.push_bytes(target.day, &kind)
+        self.push_bytes_with_type_index(target.day, target.type_index)
     }
     fn unshelve_from_addr(&mut self, address: LabelBase) -> Result<(), MachineError> {
         let target = self.resolve_target(address)?;
         let destination_kind = target.label_kind;
-        let destination_type = self
-            .get_type_index(&destination_kind)
-            .map_err(|_| MachineError::Runtime)?;
+        let destination_type = target.type_index;
         if self.peek_type()?.as_ref() == Some(&destination_kind) {
             self.pop_bytes(target.day)?;
             return Ok(());
@@ -1554,15 +1589,11 @@ impl<M: Memory> Machine<M> {
                         .from_raw(source.day)?;
                     self.push_value(&value)?;
                 } else {
-                    self.push_bytes(source.day, &kind)?;
+                    self.push_bytes_with_type_index(source.day, source.type_index)?;
                 }
             }
             B::UnshelveExtended(ExtendedArgKind::RecordField) => {
-                let kind = source.label_kind;
-                let type_index = self
-                    .get_type_index(&kind)
-                    .map_err(|_| MachineError::Runtime)?;
-                self.pop_bytes_into(source.day, type_index, None)?;
+                self.pop_bytes_into(source.day, source.type_index, None)?;
             }
             B::UnshelveAsExtended(ExtendedArgKind::RecordField) => {
                 self.unshelve_as_type_value(&source)?;
@@ -1761,7 +1792,7 @@ impl<M: Memory> Machine<M> {
                             .ok_or_else(|| MachineError::StackUnderflow)?;
                         self.compare_value = frame.compare_value;
                         self.data_pointer = frame.data_pointer;
-                        self.data_pointer_type = frame.data_pointer_type;
+                        self.restore_data_pointer_type(frame.data_pointer_type);
                         self.commit_pc(frame.instruction_pointer);
                     }
                 } else {
@@ -1787,8 +1818,9 @@ impl<M: Memory> Machine<M> {
                 self.commit();
             }
             B::ShelveData => {
-                let kind = self.data_pointer_type;
-                self.push_bytes(self.data_pointer, &kind)?;
+                let address = self.data_pointer;
+                let type_index = self.data_type_index();
+                self.push_bytes_with_type_index(address, type_index)?;
                 self.commit();
             }
             B::UnshelveData(discard) => {

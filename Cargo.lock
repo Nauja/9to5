@@ -1333,7 +1333,9 @@ dependencies = [
  "nineto5-sck",
  "ratatui",
  "rstest",
+ "serde",
  "serde_json",
+ "serde_norway",
  "url",
 ]
 

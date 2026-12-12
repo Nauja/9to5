@@ -273,7 +273,7 @@ impl MemoryType {
 
 /// The compiled calendar words and the tooling metadata kept beside them.
 /// The calendar words are sized for the selected profile, not the largest one.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize)]
 pub struct Package {
     /// Version of the `nineto5-lang` crate that produced this package.
     #[serde(default = "default_lang_version")]
@@ -289,9 +289,54 @@ pub struct Package {
     #[serde(default)]
     pub program_count: usize,
     pub rom: Vec<u14>,
+    /// Decoded type descriptors cached for reference-returning memory access.
+    #[serde(skip)]
+    pub types: Vec<crate::CalendarTypeDescriptor>,
     /// Dedicated RAM bytes; indexed independently from the calendar program.
     pub ram: Vec<u7>,
     pub source_map: SourceMap,
+}
+
+impl<'de> Deserialize<'de> for Package {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        #[derive(Deserialize)]
+        struct SerializedPackage {
+            #[serde(default = "default_lang_version")]
+            version: String,
+            calendar_type: MemoryType,
+            #[serde(default)]
+            type_count: usize,
+            #[serde(default)]
+            label_count: usize,
+            #[serde(default)]
+            program_count: usize,
+            rom: Vec<u14>,
+            ram: Vec<u7>,
+            source_map: SourceMap,
+        }
+
+        let package = SerializedPackage::deserialize(deserializer)?;
+        let count = if package.calendar_type == MemoryType::Vec {
+            package.type_count
+        } else {
+            package.calendar_type.type_capacity()
+        };
+        let types = decode_type_table(&package.rom, count);
+        Ok(Self {
+            version: package.version,
+            calendar_type: package.calendar_type,
+            type_count: package.type_count,
+            label_count: package.label_count,
+            program_count: package.program_count,
+            rom: package.rom,
+            types,
+            ram: package.ram,
+            source_map: package.source_map,
+        })
+    }
 }
 
 impl Default for Package {
@@ -308,6 +353,7 @@ impl Default for Package {
             calendar[calendar_type.types_start() + index * 2] = tag;
             calendar[calendar_type.types_start() + index * 2 + 1] = span;
         }
+        let types = decode_type_table(&calendar, calendar_type.type_capacity());
         Self {
             version: default_lang_version(),
             calendar_type,
@@ -315,10 +361,24 @@ impl Default for Package {
             label_count: calendar_type.label_capacity(),
             program_count: calendar_type.program_capacity(),
             rom: calendar,
+            types,
             ram: vec![0; calendar_type.ram_capacity()],
             source_map: SourceMap::default(),
         }
     }
+}
+
+fn decode_type_table(words: &[u14], count: usize) -> Vec<crate::CalendarTypeDescriptor> {
+    (0..count)
+        .map(|index| {
+            let start = 2 * index;
+            match (words.get(start), words.get(start + 1)) {
+                (Some(&tag), Some(&span)) => crate::CalendarTypeDescriptor::from_words(tag, span)
+                    .unwrap_or(crate::CalendarTypeDescriptor::Empty),
+                _ => crate::CalendarTypeDescriptor::Empty,
+            }
+        })
+        .collect()
 }
 
 impl Package {
@@ -372,6 +432,7 @@ impl Package {
         let mut words = calendar;
         words.resize(calendar_type.memory_words(), 0);
         words.truncate(calendar_type.memory_words());
+        let types = decode_type_table(&words, calendar_type.type_capacity());
         Self {
             version: default_lang_version(),
             calendar_type,
@@ -379,6 +440,7 @@ impl Package {
             label_count: calendar_type.label_capacity(),
             program_count: calendar_type.program_capacity(),
             rom: words,
+            types,
             ram: {
                 let mut ram = ram;
                 ram.resize(calendar_type.ram_capacity(), 0);
@@ -398,6 +460,7 @@ impl Package {
         ram: Vec<u7>,
         source_map: SourceMap,
     ) -> Self {
+        let types = decode_type_table(&calendar, type_count);
         Self {
             version: default_lang_version(),
             calendar_type: MemoryType::Vec,
@@ -405,29 +468,10 @@ impl Package {
             label_count,
             program_count,
             rom: calendar,
+            types,
             ram,
             source_map,
         }
-    }
-
-    /// Convert a vector-profile package into its vector-backed runtime calendar.
-    #[cfg(feature = "alloc")]
-    pub fn into_calendar_vec(self) -> Option<crate::calendar::CalendarVec> {
-        if self.calendar_type != MemoryType::Vec
-            || self.rom.len() != self.program_end() + CalendarMetadata::WORD_COUNT
-            || self.ram.len() > usize::from(U14_MAX) + 1
-        {
-            return None;
-        }
-        Some(crate::calendar::CalendarRomRam::from_backends(
-            crate::calendar::CalendarRom::from_words(
-                self.type_count,
-                self.label_count,
-                self.program_count,
-                self.rom,
-            ),
-            crate::calendar::CalendarRam { bytes: self.ram },
-        ))
     }
 
     pub const fn calendar_type(&self) -> MemoryType {
@@ -762,16 +806,7 @@ impl Package {
 
 impl Calendar for Package {
     fn types(&self) -> Vec<crate::types::CalendarTypeDescriptor> {
-        let start = self.types_start();
-        (0..self.type_capacity())
-            .map(|index| {
-                crate::types::CalendarTypeDescriptor::from_words(
-                    self.rom[start + 2 * index],
-                    self.rom[start + 2 * index + 1],
-                )
-                .unwrap_or(crate::types::CalendarTypeDescriptor::Empty)
-            })
-            .collect()
+        self.types.clone()
     }
 
     fn program_words(&self) -> &[u14] {
@@ -809,10 +844,9 @@ impl Memory for Package {
     fn get_type(
         &self,
         index: crate::CalendarTypeIndex,
-    ) -> Result<crate::CalendarTypeDescriptor, MemoryError> {
-        Calendar::types(self)
+    ) -> Result<&crate::CalendarTypeDescriptor, MemoryError> {
+        self.types
             .get(usize::from(index))
-            .copied()
             .ok_or(MemoryError::OutOfRange)
     }
 
@@ -830,12 +864,12 @@ impl Memory for Package {
             .get(self.label_kinds_start() + label_index)
             .ok_or(MemoryError::OutOfRange)? as u7;
         let program_end = self.metadata_start();
-        if self.get_type(kind.into()).ok() == Some(crate::CalendarTypeDescriptor::Label)
+        if self.get_type(kind.into()).ok() == Some(&crate::CalendarTypeDescriptor::Label)
             && usize::from(day) >= program_end
         {
             return Err(MemoryError::OutOfRange);
         }
-        if self.get_type(kind.into()).ok() != Some(crate::CalendarTypeDescriptor::Label)
+        if self.get_type(kind.into()).ok() != Some(&crate::CalendarTypeDescriptor::Label)
             && self.read_ram_byte(day)? != kind
         {
             return Err(MemoryError::OutOfRange);

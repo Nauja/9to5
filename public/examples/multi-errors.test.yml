@@ -1,0 +1,15 @@
+max_steps: 1000
+stdout: ""
+stderr: |
+  Error: compiling public/examples/multi-errors.9t5: compilation found 2 errors
+
+  MultiErrors:9:9
+    09:00 missing
+          ^^^^^^^
+  error: unknown syscall or invalid syscall signature `missing`
+
+  MultiErrors:11:9
+    10:00 unshelve as 1
+          ^^^^^^^^^^^^^
+  error: the value in `unshelve as` must have type `type` (use typeof(...))
+exit_code: 1

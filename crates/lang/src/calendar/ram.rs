@@ -2,7 +2,6 @@
 
 use crate::calendar::Label;
 use crate::memory::{Memory, MemoryError};
-use crate::std::vec::Vec;
 use nineto5_core::{U7_MAX, U14_MAX, u7, u14};
 use serde::{Deserialize, Serialize};
 use zerocopy::{FromBytes, FromZeroes};
@@ -10,128 +9,13 @@ use zerocopy::{FromBytes, FromZeroes};
 /// Fixed-capacity RAM image, independent of the ROM address space.
 #[derive(Debug, Clone, Serialize, Deserialize, FromZeroes, FromBytes)]
 #[repr(transparent)]
-pub struct CalendarFixedRam<const RAM_COUNT: usize = { U14_MAX as usize + 1 }> {
+pub struct CalendarRam<const RAM_COUNT: usize = { U14_MAX as usize + 1 }> {
     /// Dedicated RAM bytes addressed from zero.
     #[serde(with = "calendar_ram_serde")]
     pub bytes: [u7; RAM_COUNT],
 }
 
-/// Dynamically sized RAM image stored as a vector of u7 bytes.
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
-pub struct CalendarRam {
-    /// Dedicated RAM bytes addressed from zero.
-    pub bytes: Vec<u7>,
-}
-
-impl CalendarRam {
-    /// Create a RAM image with `byte_count` bytes, initialized to zero.
-    pub fn new(byte_count: usize) -> Self {
-        Self {
-            bytes: crate::std::vec![0; byte_count],
-        }
-    }
-
-    pub fn capacity(&self) -> usize {
-        self.bytes.len()
-    }
-}
-
-impl Memory for CalendarRam {
-    fn start_address(&self) -> u14 {
-        0
-    }
-
-    fn stack_pointer_start(&self) -> u14 {
-        self.bytes.len().min(usize::from(U14_MAX)) as u14
-    }
-
-    fn get_type(
-        &self,
-        _index: crate::CalendarTypeIndex,
-    ) -> Result<crate::CalendarTypeDescriptor, MemoryError> {
-        Err(MemoryError::OutOfRange)
-    }
-
-    fn get_label(&self, _index: u14) -> Result<Label, MemoryError> {
-        Err(MemoryError::OutOfRange)
-    }
-
-    fn read_rom_word(&self, _index: u14) -> Result<u14, MemoryError> {
-        Err(MemoryError::OutOfRange)
-    }
-
-    fn read_ram_byte(&self, address: u14) -> Result<u7, MemoryError> {
-        self.bytes
-            .get(usize::from(address))
-            .copied()
-            .ok_or(MemoryError::OutOfRange)
-    }
-
-    fn write_ram_byte(&mut self, address: u14, value: u7) -> Result<(), MemoryError> {
-        *self
-            .bytes
-            .get_mut(usize::from(address))
-            .ok_or(MemoryError::OutOfRange)? = value & U7_MAX;
-        Ok(())
-    }
-
-    fn read_ram_bytes(&self, start: u14, output: &mut [u7]) -> Result<(), MemoryError> {
-        let start = usize::from(start);
-        let end = start
-            .checked_add(output.len())
-            .filter(|&end| end <= self.bytes.len() && end <= usize::from(U14_MAX) + 1)
-            .ok_or(MemoryError::OutOfRange)?;
-        output.copy_from_slice(self.bytes.get(start..end).ok_or(MemoryError::OutOfRange)?);
-        Ok(())
-    }
-
-    fn write_ram_bytes(&mut self, start: u14, values: &[u7]) -> Result<(), MemoryError> {
-        let start = usize::from(start);
-        let end = start
-            .checked_add(values.len())
-            .filter(|&end| end <= self.bytes.len() && end <= usize::from(U14_MAX) + 1)
-            .ok_or(MemoryError::OutOfRange)?;
-        let target = self
-            .bytes
-            .get_mut(start..end)
-            .ok_or(MemoryError::OutOfRange)?;
-        for (target, value) in target.iter_mut().zip(values) {
-            *target = value & U7_MAX;
-        }
-        Ok(())
-    }
-
-    fn clear_ram_range(&mut self, start: u14, count: usize) -> Result<(), MemoryError> {
-        let start = usize::from(start);
-        let end = start
-            .checked_add(count)
-            .filter(|&end| end <= self.bytes.len() && end <= usize::from(U14_MAX) + 1)
-            .ok_or(MemoryError::OutOfRange)?;
-        self.bytes
-            .get_mut(start..end)
-            .ok_or(MemoryError::OutOfRange)?
-            .fill(0);
-        Ok(())
-    }
-
-    fn clear_ram_bits(&mut self, start: u14, masks: &[u7]) -> Result<(), MemoryError> {
-        let start = usize::from(start);
-        let end = start
-            .checked_add(masks.len())
-            .filter(|&end| end <= self.bytes.len() && end <= usize::from(U14_MAX) + 1)
-            .ok_or(MemoryError::OutOfRange)?;
-        let bytes = self
-            .bytes
-            .get_mut(start..end)
-            .ok_or(MemoryError::OutOfRange)?;
-        for (byte, &mask) in bytes.iter_mut().zip(masks) {
-            *byte &= !(mask & U7_MAX);
-        }
-        Ok(())
-    }
-}
-
-impl<const RAM_COUNT: usize> Default for CalendarFixedRam<RAM_COUNT> {
+impl<const RAM_COUNT: usize> Default for CalendarRam<RAM_COUNT> {
     fn default() -> Self {
         Self {
             bytes: [0; RAM_COUNT],
@@ -139,7 +23,7 @@ impl<const RAM_COUNT: usize> Default for CalendarFixedRam<RAM_COUNT> {
     }
 }
 
-impl<const RAM_COUNT: usize> Memory for CalendarFixedRam<RAM_COUNT> {
+impl<const RAM_COUNT: usize> Memory for CalendarRam<RAM_COUNT> {
     fn start_address(&self) -> u14 {
         0
     }
@@ -151,7 +35,7 @@ impl<const RAM_COUNT: usize> Memory for CalendarFixedRam<RAM_COUNT> {
     fn get_type(
         &self,
         _index: crate::CalendarTypeIndex,
-    ) -> Result<crate::CalendarTypeDescriptor, MemoryError> {
+    ) -> Result<&crate::CalendarTypeDescriptor, MemoryError> {
         Err(MemoryError::OutOfRange)
     }
 

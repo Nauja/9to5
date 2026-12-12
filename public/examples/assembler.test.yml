@@ -1,0 +1,4 @@
+max_steps: 1000
+stdout: "Hello, world!\n"
+stderr: ""
+exit_code: 0

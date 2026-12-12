@@ -1,0 +1,4 @@
+max_steps: 1000
+stdout: "Point(x=12, y=6)\n"
+stderr: ""
+exit_code: 0

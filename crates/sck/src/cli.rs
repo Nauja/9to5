@@ -2327,7 +2327,7 @@ fn schedule_memory_sizes_bytes(package: &Package) -> Vec<usize> {
 }
 
 fn is_code_label(package: &Package, kind: u8) -> bool {
-    package.get_type(kind).ok() == Some(CalendarTypeDescriptor::Label)
+    package.get_type(kind).ok() == Some(&CalendarTypeDescriptor::Label)
 }
 
 fn is_program_label(package: &Package, index: u14) -> bool {

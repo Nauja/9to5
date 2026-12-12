@@ -45,3 +45,5 @@ required-features = ["sck"]
 
 [dev-dependencies]
 rstest = "0.26"
+serde = { workspace = true, features = ["derive", "std"] }
+serde_norway = "0.9"

@@ -139,7 +139,7 @@ fn used_ram_bytes(package: &Package) -> usize {
         .iter()
         .filter_map(|(index, _)| package.get_label(*index).ok())
         .filter(|label| {
-            package.get_type(label.kind.into()).ok() != Some(CalendarTypeDescriptor::Label)
+            package.get_type(label.kind.into()).ok() != Some(&CalendarTypeDescriptor::Label)
         })
         .filter_map(|label| {
             package

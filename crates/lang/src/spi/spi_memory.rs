@@ -28,7 +28,7 @@ pub struct SpiMemory<
 > {
     spi: RefCell<SPI>,
     start_address: u14,
-    types: [CalendarTypeDescriptor; TYPE_CAPACITY],
+    pub types: [CalendarTypeDescriptor; TYPE_CAPACITY],
     labels: [u14; LABEL_CAPACITY],
     label_kinds: [u14; LABEL_CAPACITY],
 }
@@ -36,10 +36,10 @@ pub struct SpiMemory<
 /// SPI-backed [`Memory`] implementation that keeps no calendar image or RAM
 /// contents in local memory.
 ///
-/// Type descriptors, label addresses, and the entry label are read
-/// from the image whenever requested. This trades additional SPI transactions
-/// for a small runtime footprint. The image uses the same layout and protocol
-/// as [`SpiMemory`].
+/// Type descriptors are loaded into a fixed array at construction. Label
+/// addresses and the entry label are read from the image whenever requested.
+/// This trades additional SPI transactions for a small runtime footprint.
+/// The image uses the same layout and protocol as [`SpiMemory`].
 pub struct SpiZeroMemory<
     SPI,
     const TYPE_CAPACITY: usize = { Calendar32k::TYPE_CAPACITY },
@@ -48,6 +48,8 @@ pub struct SpiZeroMemory<
     const RAM_CAPACITY: usize = { Calendar32k::RAM_CAPACITY },
 > {
     spi: RefCell<SPI>,
+    /// Type descriptors read from the image when this view is loaded.
+    pub types: [CalendarTypeDescriptor; TYPE_CAPACITY],
     capacities: PhantomData<
         fn() -> (
             [(); TYPE_CAPACITY],
@@ -68,20 +70,27 @@ impl<
 where
     SPI: SpiDevice<u8>,
 {
-    const TYPES_START: usize = 0;
     const LABELS_START: usize = 2 * TYPE_CAPACITY;
     const LABEL_KINDS_START: usize = Self::LABELS_START + LABEL_CAPACITY;
     const PROGRAM_START: usize = 2 * TYPE_CAPACITY + 2 * LABEL_CAPACITY;
     const METADATA_START: usize = Self::PROGRAM_START + PROGRAM_CAPACITY;
     const RAM_START: usize = (Self::METADATA_START + Calendar32k::METADATA_WORDS) * WORD_BYTES;
 
-    /// Create a runtime view over an already populated SPI calendar image.
-    /// This does not read or cache any part of the image.
-    pub fn new(spi: SPI) -> Self {
-        Self {
+    /// Load the type table and create a runtime view over an SPI calendar image.
+    pub fn load(spi: SPI) -> Result<Self, MemoryError> {
+        let memory = Self {
             spi: RefCell::new(spi),
+            types: [CalendarTypeDescriptor::Empty; TYPE_CAPACITY],
             capacities: PhantomData,
+        };
+        let mut memory = memory;
+        for index in 0..TYPE_CAPACITY {
+            let tag = memory.read_image_word(2 * index)?;
+            let span = memory.read_image_word(2 * index + 1)?;
+            memory.types[index] = CalendarTypeDescriptor::from_words(tag, span)
+                .ok_or(MemoryError::OutOfRange)?;
         }
+        Ok(memory)
     }
 
     /// Recover the underlying SPI device.
@@ -201,16 +210,8 @@ where
     fn get_type(
         &self,
         index: crate::CalendarTypeIndex,
-    ) -> Result<CalendarTypeDescriptor, MemoryError> {
-        let index = usize::from(index);
-        if index >= TYPE_CAPACITY {
-            return Err(MemoryError::OutOfRange);
-        }
-        CalendarTypeDescriptor::from_words(
-            self.read_image_word(Self::TYPES_START + 2 * index)?,
-            self.read_image_word(Self::TYPES_START + 2 * index + 1)?,
-        )
-        .ok_or(MemoryError::OutOfRange)
+    ) -> Result<&CalendarTypeDescriptor, MemoryError> {
+        self.types.get(usize::from(index)).ok_or(MemoryError::OutOfRange)
     }
 
     fn get_label(&self, index: u14) -> Result<Label, MemoryError> {
@@ -220,12 +221,12 @@ where
         }
         let day = self.read_image_word(Self::LABELS_START + index)?;
         let kind = self.read_image_word(Self::LABEL_KINDS_START + index)? as u8;
-        if self.get_type(kind.into()).ok() == Some(CalendarTypeDescriptor::Label)
+        if self.get_type(kind.into()).ok() == Some(&CalendarTypeDescriptor::Label)
             && usize::from(day) >= Self::program_end()
         {
             return Err(MemoryError::OutOfRange);
         }
-        if self.get_type(kind.into()).ok() != Some(CalendarTypeDescriptor::Label)
+        if self.get_type(kind.into()).ok() != Some(&CalendarTypeDescriptor::Label)
             && self.read_ram_byte(day)? != kind
         {
             return Err(MemoryError::OutOfRange);
@@ -400,10 +401,9 @@ where
         RAM_CAPACITY.min(usize::from(U14_MAX)) as u14
     }
 
-    fn get_type(&self, index: CalendarTypeIndex) -> Result<CalendarTypeDescriptor, MemoryError> {
+    fn get_type(&self, index: CalendarTypeIndex) -> Result<&CalendarTypeDescriptor, MemoryError> {
         self.types
             .get(usize::from(index))
-            .copied()
             .ok_or(MemoryError::OutOfRange)
     }
 
@@ -413,12 +413,12 @@ where
             .get(usize::from(index))
             .ok_or(MemoryError::OutOfRange)?;
         let kind = self.label_kinds[usize::from(index)] as u8;
-        if self.get_type(kind.into()).ok() == Some(CalendarTypeDescriptor::Label)
+        if self.get_type(kind.into()).ok() == Some(&CalendarTypeDescriptor::Label)
             && usize::from(day) >= Self::program_end()
         {
             return Err(MemoryError::OutOfRange);
         }
-        if self.get_type(kind.into()).ok() != Some(CalendarTypeDescriptor::Label)
+        if self.get_type(kind.into()).ok() != Some(&CalendarTypeDescriptor::Label)
             && self.read_ram_byte(day)? != kind
         {
             return Err(MemoryError::OutOfRange);

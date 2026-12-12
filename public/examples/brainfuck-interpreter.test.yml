@@ -1,0 +1,5 @@
+max_steps: 1000000
+stdin_file: hello.bf
+stdout: "Hello World!\n"
+stderr: ""
+exit_code: 0

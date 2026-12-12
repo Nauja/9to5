@@ -70,10 +70,9 @@ pub use bytecode::{
 #[cfg(feature = "alloc")]
 pub use calendar::{
     Calendar, Calendar128, Calendar16k, Calendar1k, Calendar256, Calendar2k, Calendar32k,
-    Calendar4k, Calendar512, Calendar8k, CalendarFixedRam, CalendarFixedRom, CalendarMetadata,
-    CalendarRam, CalendarRam128, CalendarRam16k, CalendarRam1k, CalendarRam256, CalendarRam2k,
-    CalendarRam32k, CalendarRam4k, CalendarRam512, CalendarRam8k, CalendarRecordIndex, CalendarRom,
-    CalendarRomRam, CalendarVec, Label,
+    Calendar4k, Calendar512, Calendar8k, CalendarRam, CalendarRom, CalendarMetadata,
+    CalendarRam128, CalendarRam16k, CalendarRam1k, CalendarRam256, CalendarRam2k, CalendarRam32k,
+    CalendarRam4k, CalendarRam512, CalendarRam8k, CalendarRecordIndex, CalendarRomRam, Label,
 };
 #[cfg(feature = "alloc")]
 pub use memory::{Memory, MemoryError};

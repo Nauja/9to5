@@ -15,9 +15,7 @@ use zerocopy::{AsBytes, FromBytes, FromZeroes};
 pub mod ram;
 pub mod rom;
 
-pub use ram::CalendarFixedRam;
 pub use ram::CalendarRam;
-pub use rom::CalendarFixedRom;
 pub use rom::CalendarRom;
 
 /// Index of a legacy generic record in the compiler's record metadata.
@@ -49,7 +47,7 @@ pub struct Label {
     pub kind: CalendarTypeIndex,
 }
 
-/// Entry metadata stored after the ROM program in [`CalendarRom`].
+/// Entry metadata stored after the ROM program.
 #[derive(
     Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, AsBytes, FromZeroes, FromBytes,
 )]
@@ -92,101 +90,98 @@ pub struct CalendarRomRam<R: Memory, M: Memory> {
     pub ram: M,
 }
 
-/// Dynamically sized calendar using vector-backed ROM and RAM sections.
-pub type CalendarVec = CalendarRomRam<CalendarRom, CalendarRam>;
-
 /// Calendar with a 24K-byte ROM and 8K-byte RAM (32 KiB total storage).
 pub type Calendar32k = CalendarRomRam<
-    CalendarFixedRom<128, 1024, { 13_107 - (2 * 128 + 2 * 1024 + CalendarMetadata::WORD_COUNT) }>,
-    CalendarFixedRam<6_554>,
+    CalendarRom<128, 1024, { 13_107 - (2 * 128 + 2 * 1024 + CalendarMetadata::WORD_COUNT) }>,
+    CalendarRam<6_554>,
 >;
 /// Calendar with a 12K-byte ROM and 4K-byte RAM (16 KiB total storage).
 pub type Calendar16k = CalendarRomRam<
-    CalendarFixedRom<128, 1024, { 6_553 - (2 * 128 + 2 * 1024 + CalendarMetadata::WORD_COUNT) }>,
-    CalendarFixedRam<3_278>,
+    CalendarRom<128, 1024, { 6_553 - (2 * 128 + 2 * 1024 + CalendarMetadata::WORD_COUNT) }>,
+    CalendarRam<3_278>,
 >;
 /// Calendar with a 6K-byte ROM and 2K-byte RAM (8 KiB total storage).
 pub type Calendar8k = CalendarRomRam<
-    CalendarFixedRom<128, 512, { 3_276 - (2 * 128 + 2 * 512 + CalendarMetadata::WORD_COUNT) }>,
-    CalendarFixedRam<1_640>,
+    CalendarRom<128, 512, { 3_276 - (2 * 128 + 2 * 512 + CalendarMetadata::WORD_COUNT) }>,
+    CalendarRam<1_640>,
 >;
 /// Calendar with a 3K-byte ROM and 1K-byte RAM (4 KiB total storage).
 pub type Calendar4k = CalendarRomRam<
-    CalendarFixedRom<64, 256, { 1_638 - (2 * 64 + 2 * 256 + CalendarMetadata::WORD_COUNT) }>,
-    CalendarFixedRam<820>,
+    CalendarRom<64, 256, { 1_638 - (2 * 64 + 2 * 256 + CalendarMetadata::WORD_COUNT) }>,
+    CalendarRam<820>,
 >;
 
 /// RAM-heavy 8K profile: 8 KiB ROM and 8 KiB RAM (16 KiB total).
 pub type CalendarRam16k = CalendarRomRam<
-    CalendarFixedRom<128, 512, { 4_096 - (2 * 128 + 2 * 512 + CalendarMetadata::WORD_COUNT) }>,
-    CalendarFixedRam<8_192>,
+    CalendarRom<128, 512, { 4_096 - (2 * 128 + 2 * 512 + CalendarMetadata::WORD_COUNT) }>,
+    CalendarRam<8_192>,
 >;
 /// RAM-heavy 32K profile: 16 KiB ROM and 16 KiB RAM.
 pub type CalendarRam32k = CalendarRomRam<
-    CalendarFixedRom<128, 1024, { 8_192 - (2 * 128 + 2 * 1024 + CalendarMetadata::WORD_COUNT) }>,
-    CalendarFixedRam<16_384>,
+    CalendarRom<128, 1024, { 8_192 - (2 * 128 + 2 * 1024 + CalendarMetadata::WORD_COUNT) }>,
+    CalendarRam<16_384>,
 >;
 /// RAM-heavy 4K profile: 4 KiB ROM and 4 KiB RAM (8 KiB total).
 pub type CalendarRam8k = CalendarRomRam<
-    CalendarFixedRom<128, 256, { 2_048 - (2 * 128 + 2 * 256 + CalendarMetadata::WORD_COUNT) }>,
-    CalendarFixedRam<4_096>,
+    CalendarRom<128, 256, { 2_048 - (2 * 128 + 2 * 256 + CalendarMetadata::WORD_COUNT) }>,
+    CalendarRam<4_096>,
 >;
 /// RAM-heavy 2K profile: 2 KiB ROM and 2 KiB RAM (4 KiB total).
 pub type CalendarRam4k = CalendarRomRam<
-    CalendarFixedRom<64, 128, { 1_024 - (2 * 64 + 2 * 128 + CalendarMetadata::WORD_COUNT) }>,
-    CalendarFixedRam<2_048>,
+    CalendarRom<64, 128, { 1_024 - (2 * 64 + 2 * 128 + CalendarMetadata::WORD_COUNT) }>,
+    CalendarRam<2_048>,
 >;
 
 /// 128-byte profile with six type slots and two labels.
 pub type Calendar128 = CalendarRomRam<
-    CalendarFixedRom<6, 2, { 51 - (2 * 6 + 2 * 2 + CalendarMetadata::WORD_COUNT) }>,
-    CalendarFixedRam<26>,
+    CalendarRom<6, 2, { 51 - (2 * 6 + 2 * 2 + CalendarMetadata::WORD_COUNT) }>,
+    CalendarRam<26>,
 >;
 /// 128-byte RAM profile with six type slots and two labels.
 pub type CalendarRam128 = CalendarRomRam<
-    CalendarFixedRom<6, 2, { 32 - (2 * 6 + 2 * 2 + CalendarMetadata::WORD_COUNT) }>,
-    CalendarFixedRam<64>,
+    CalendarRom<6, 2, { 32 - (2 * 6 + 2 * 2 + CalendarMetadata::WORD_COUNT) }>,
+    CalendarRam<64>,
 >;
 
 /// Compact 256 profile: one custom type, eight labels.
 pub type Calendar256 = CalendarRomRam<
-    CalendarFixedRom<10, 8, { 102 - (2 * 10 + 2 * 8 + CalendarMetadata::WORD_COUNT) }>,
-    CalendarFixedRam<52>,
+    CalendarRom<10, 8, { 102 - (2 * 10 + 2 * 8 + CalendarMetadata::WORD_COUNT) }>,
+    CalendarRam<52>,
 >;
 /// Compact 512 profile: seven custom types and sixteen labels.
 pub type Calendar512 = CalendarRomRam<
-    CalendarFixedRom<16, 16, { 204 - (2 * 16 + 2 * 16 + CalendarMetadata::WORD_COUNT) }>,
-    CalendarFixedRam<104>,
+    CalendarRom<16, 16, { 204 - (2 * 16 + 2 * 16 + CalendarMetadata::WORD_COUNT) }>,
+    CalendarRam<104>,
 >;
 /// Compact 1-KiB profile: seven custom types and thirty-two labels.
 pub type Calendar1k = CalendarRomRam<
-    CalendarFixedRom<16, 32, { 409 - (2 * 16 + 2 * 32 + CalendarMetadata::WORD_COUNT) }>,
-    CalendarFixedRam<206>,
+    CalendarRom<16, 32, { 409 - (2 * 16 + 2 * 32 + CalendarMetadata::WORD_COUNT) }>,
+    CalendarRam<206>,
 >;
 /// Compact 2-KiB profile: twenty-three custom types and sixty-four labels.
 pub type Calendar2k = CalendarRomRam<
-    CalendarFixedRom<32, 64, { 819 - (2 * 32 + 2 * 64 + CalendarMetadata::WORD_COUNT) }>,
-    CalendarFixedRam<410>,
+    CalendarRom<32, 64, { 819 - (2 * 32 + 2 * 64 + CalendarMetadata::WORD_COUNT) }>,
+    CalendarRam<410>,
 >;
 /// RAM-heavy 128 profile: 128-byte ROM and 128-byte RAM.
 pub type CalendarRam256 = CalendarRomRam<
-    CalendarFixedRom<10, 2, { 64 - (2 * 10 + 2 * 2 + CalendarMetadata::WORD_COUNT) }>,
-    CalendarFixedRam<128>,
+    CalendarRom<10, 2, { 64 - (2 * 10 + 2 * 2 + CalendarMetadata::WORD_COUNT) }>,
+    CalendarRam<128>,
 >;
 /// RAM-heavy 256 profile: 256-byte ROM and 256-byte RAM.
 pub type CalendarRam512 = CalendarRomRam<
-    CalendarFixedRom<10, 8, { 128 - (2 * 10 + 2 * 8 + CalendarMetadata::WORD_COUNT) }>,
-    CalendarFixedRam<256>,
+    CalendarRom<10, 8, { 128 - (2 * 10 + 2 * 8 + CalendarMetadata::WORD_COUNT) }>,
+    CalendarRam<256>,
 >;
 /// RAM-heavy 512 profile: 512-byte ROM and 512-byte RAM.
 pub type CalendarRam1k = CalendarRomRam<
-    CalendarFixedRom<16, 16, { 256 - (2 * 16 + 2 * 16 + CalendarMetadata::WORD_COUNT) }>,
-    CalendarFixedRam<512>,
+    CalendarRom<16, 16, { 256 - (2 * 16 + 2 * 16 + CalendarMetadata::WORD_COUNT) }>,
+    CalendarRam<512>,
 >;
 /// RAM-heavy 1-KiB profile: 1-KiB ROM and 1-KiB RAM.
 pub type CalendarRam2k = CalendarRomRam<
-    CalendarFixedRom<16, 32, { 512 - (2 * 16 + 2 * 32 + CalendarMetadata::WORD_COUNT) }>,
-    CalendarFixedRam<1_024>,
+    CalendarRom<16, 32, { 512 - (2 * 16 + 2 * 32 + CalendarMetadata::WORD_COUNT) }>,
+    CalendarRam<1_024>,
 >;
 
 const _: [(); Calendar128::MEMORY_WORDS * 2 + Calendar128::RAM_CAPACITY] =
@@ -254,8 +249,8 @@ impl<
     const RAM_COUNT: usize,
 >
     CalendarRomRam<
-        CalendarFixedRom<TYPE_COUNT, LABEL_COUNT, PROGRAM_COUNT>,
-        CalendarFixedRam<RAM_COUNT>,
+        CalendarRom<TYPE_COUNT, LABEL_COUNT, PROGRAM_COUNT>,
+        CalendarRam<RAM_COUNT>,
     >
 {
     pub const TYPE_CAPACITY: usize = TYPE_COUNT;
@@ -267,19 +262,19 @@ impl<
     pub const PROGRAM_WORD_CAPACITY: usize = PROGRAM_COUNT;
     pub const METADATA_WORDS: usize = CalendarMetadata::WORD_COUNT;
     pub const TYPES_START: usize =
-        CalendarFixedRom::<TYPE_COUNT, LABEL_COUNT, PROGRAM_COUNT>::TYPES_START;
+        CalendarRom::<TYPE_COUNT, LABEL_COUNT, PROGRAM_COUNT>::TYPES_START;
     pub const LABELS_START: usize =
-        CalendarFixedRom::<TYPE_COUNT, LABEL_COUNT, PROGRAM_COUNT>::LABELS_START;
+        CalendarRom::<TYPE_COUNT, LABEL_COUNT, PROGRAM_COUNT>::LABELS_START;
     pub const LABEL_KINDS_START: usize =
-        CalendarFixedRom::<TYPE_COUNT, LABEL_COUNT, PROGRAM_COUNT>::LABEL_KINDS_START;
+        CalendarRom::<TYPE_COUNT, LABEL_COUNT, PROGRAM_COUNT>::LABEL_KINDS_START;
     pub const PROGRAM_START: usize =
-        CalendarFixedRom::<TYPE_COUNT, LABEL_COUNT, PROGRAM_COUNT>::PROGRAM_START;
+        CalendarRom::<TYPE_COUNT, LABEL_COUNT, PROGRAM_COUNT>::PROGRAM_START;
     pub const PROGRAM_END: usize =
-        CalendarFixedRom::<TYPE_COUNT, LABEL_COUNT, PROGRAM_COUNT>::PROGRAM_END;
+        CalendarRom::<TYPE_COUNT, LABEL_COUNT, PROGRAM_COUNT>::PROGRAM_END;
     pub const METADATA_START: usize =
-        CalendarFixedRom::<TYPE_COUNT, LABEL_COUNT, PROGRAM_COUNT>::METADATA_START;
+        CalendarRom::<TYPE_COUNT, LABEL_COUNT, PROGRAM_COUNT>::METADATA_START;
     pub const MEMORY_WORDS: usize =
-        CalendarFixedRom::<TYPE_COUNT, LABEL_COUNT, PROGRAM_COUNT>::MEMORY_WORDS;
+        CalendarRom::<TYPE_COUNT, LABEL_COUNT, PROGRAM_COUNT>::MEMORY_WORDS;
 }
 
 impl<
@@ -289,8 +284,8 @@ impl<
     const RAM_COUNT: usize,
 > Calendar
     for CalendarRomRam<
-        CalendarFixedRom<TYPE_COUNT, LABEL_COUNT, PROGRAM_COUNT>,
-        CalendarFixedRam<RAM_COUNT>,
+        CalendarRom<TYPE_COUNT, LABEL_COUNT, PROGRAM_COUNT>,
+        CalendarRam<RAM_COUNT>,
     >
 {
     fn types(&self) -> Vec<CalendarTypeDescriptor> {
@@ -310,43 +305,6 @@ impl<
     }
     fn as_u14_words_mut(&mut self) -> &mut [u14] {
         self.rom.as_u14_words_mut()
-    }
-}
-
-impl Calendar for CalendarRomRam<CalendarRom, CalendarRam> {
-    fn metadata(&self) -> &CalendarMetadata {
-        let start = self.rom.metadata_start();
-        CalendarMetadata::ref_from(
-            self.rom.words[start..start + CalendarMetadata::WORD_COUNT].as_bytes(),
-        )
-        .expect("calendar metadata words have their declared representation")
-    }
-
-    fn types(&self) -> Vec<CalendarTypeDescriptor> {
-        (0..self.rom.type_capacity())
-            .map(|index| {
-                self.rom
-                    .get_type(index as u7)
-                    .unwrap_or(CalendarTypeDescriptor::Empty)
-            })
-            .collect()
-    }
-
-    fn program_words(&self) -> &[u14] {
-        let start = self.rom.program_start();
-        &self.rom.words[start..start + self.rom.program_capacity()]
-    }
-
-    fn ram_bytes_mut(&mut self) -> &mut [u7] {
-        &mut self.ram.bytes
-    }
-
-    fn as_u14_words(&self) -> &[u14] {
-        &self.rom.words
-    }
-
-    fn as_u14_words_mut(&mut self) -> &mut [u14] {
-        &mut self.rom.words
     }
 }
 
@@ -383,7 +341,7 @@ impl<R: Memory, M: Memory> Memory for CalendarRomRam<R, M> {
         self.ram.clear_ram_range(start, count)
     }
 
-    fn get_type(&self, index: CalendarTypeIndex) -> Result<CalendarTypeDescriptor, MemoryError> {
+    fn get_type(&self, index: CalendarTypeIndex) -> Result<&CalendarTypeDescriptor, MemoryError> {
         self.rom.get_type(index)
     }
 
