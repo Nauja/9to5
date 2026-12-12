@@ -4,10 +4,8 @@ use std::fs;
 use std::path::Path;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use nineto5_ast::SourceScheduleHeader;
-use nineto5_core::date::UNIX_EPOCH_DAY_INDEX;
-
 use super::{MemPacker, Packer, PackerError};
+use nineto5_ast::SourceScheduleHeader;
 
 /// Converts a Brainfuck source file into 9to5 schedules when constructed, then
 /// serves those generated schedules through the [`Packer`] interface.
@@ -113,6 +111,5 @@ fn today_day() -> Result<i32, PackerError> {
         .map_err(|error| PackerError::SourceDecode(format!("system clock: {error}")))?;
     let days = i64::try_from(elapsed.as_secs() / 86_400)
         .map_err(|_| PackerError::SourceDecode("system date is out of range".into()))?;
-    i32::try_from(UNIX_EPOCH_DAY_INDEX + days)
-        .map_err(|_| PackerError::SourceDecode("system date is out of range".into()))
+    i32::try_from(days).map_err(|_| PackerError::SourceDecode("system date is out of range".into()))
 }

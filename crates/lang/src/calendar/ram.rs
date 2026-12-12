@@ -1,9 +1,9 @@
 //! Fixed-capacity RAM calendar image and its memory implementation.
 
-use crate::calendar::{CalendarValueType, Label};
+use crate::calendar::Label;
 use crate::memory::{Memory, MemoryError};
 use crate::std::vec::Vec;
-use nineto5_core::{U14, U14_MAX, U7, U7_MAX};
+use nineto5_core::{U7_MAX, U14_MAX, u7, u14};
 use serde::{Deserialize, Serialize};
 use zerocopy::{FromBytes, FromZeroes};
 
@@ -13,14 +13,14 @@ use zerocopy::{FromBytes, FromZeroes};
 pub struct CalendarFixedRam<const RAM_COUNT: usize = { U14_MAX as usize + 1 }> {
     /// Dedicated RAM bytes addressed from zero.
     #[serde(with = "calendar_ram_serde")]
-    pub bytes: [U7; RAM_COUNT],
+    pub bytes: [u7; RAM_COUNT],
 }
 
-/// Dynamically sized RAM image stored as a vector of U7 bytes.
+/// Dynamically sized RAM image stored as a vector of u7 bytes.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct CalendarRam {
     /// Dedicated RAM bytes addressed from zero.
-    pub bytes: Vec<U7>,
+    pub bytes: Vec<u7>,
 }
 
 impl CalendarRam {
@@ -37,38 +37,37 @@ impl CalendarRam {
 }
 
 impl Memory for CalendarRam {
-    fn start_address(&self) -> U14 {
+    fn start_address(&self) -> u14 {
         0
     }
 
-    fn stack_pointer_start(&self) -> U14 {
-        self.bytes.len().min(usize::from(U14_MAX)) as U14
+    fn stack_pointer_start(&self) -> u14 {
+        self.bytes.len().min(usize::from(U14_MAX)) as u14
     }
 
-    fn get_type(&self, _index: U14) -> Result<CalendarValueType, MemoryError> {
+    fn get_type(
+        &self,
+        _index: crate::CalendarTypeIndex,
+    ) -> Result<crate::CalendarTypeDescriptor, MemoryError> {
         Err(MemoryError::OutOfRange)
     }
 
-    fn get_type_span(&self, _index: U14) -> Result<U14, MemoryError> {
+    fn get_label(&self, _index: u14) -> Result<Label, MemoryError> {
         Err(MemoryError::OutOfRange)
     }
 
-    fn get_label(&self, _index: U14) -> Result<Label, MemoryError> {
+    fn read_rom_word(&self, _index: u14) -> Result<u14, MemoryError> {
         Err(MemoryError::OutOfRange)
     }
 
-    fn read_rom_word(&self, _index: U14) -> Result<U14, MemoryError> {
-        Err(MemoryError::OutOfRange)
-    }
-
-    fn read_ram_byte(&self, address: U14) -> Result<U7, MemoryError> {
+    fn read_ram_byte(&self, address: u14) -> Result<u7, MemoryError> {
         self.bytes
             .get(usize::from(address))
             .copied()
             .ok_or(MemoryError::OutOfRange)
     }
 
-    fn write_ram_byte(&mut self, address: U14, value: U7) -> Result<(), MemoryError> {
+    fn write_ram_byte(&mut self, address: u14, value: u7) -> Result<(), MemoryError> {
         *self
             .bytes
             .get_mut(usize::from(address))
@@ -76,7 +75,7 @@ impl Memory for CalendarRam {
         Ok(())
     }
 
-    fn read_ram_bytes(&self, start: U14, output: &mut [U7]) -> Result<(), MemoryError> {
+    fn read_ram_bytes(&self, start: u14, output: &mut [u7]) -> Result<(), MemoryError> {
         let start = usize::from(start);
         let end = start
             .checked_add(output.len())
@@ -86,7 +85,7 @@ impl Memory for CalendarRam {
         Ok(())
     }
 
-    fn write_ram_bytes(&mut self, start: U14, values: &[U7]) -> Result<(), MemoryError> {
+    fn write_ram_bytes(&mut self, start: u14, values: &[u7]) -> Result<(), MemoryError> {
         let start = usize::from(start);
         let end = start
             .checked_add(values.len())
@@ -102,7 +101,7 @@ impl Memory for CalendarRam {
         Ok(())
     }
 
-    fn clear_ram_range(&mut self, start: U14, count: usize) -> Result<(), MemoryError> {
+    fn clear_ram_range(&mut self, start: u14, count: usize) -> Result<(), MemoryError> {
         let start = usize::from(start);
         let end = start
             .checked_add(count)
@@ -115,7 +114,7 @@ impl Memory for CalendarRam {
         Ok(())
     }
 
-    fn clear_ram_bits(&mut self, start: U14, masks: &[U7]) -> Result<(), MemoryError> {
+    fn clear_ram_bits(&mut self, start: u14, masks: &[u7]) -> Result<(), MemoryError> {
         let start = usize::from(start);
         let end = start
             .checked_add(masks.len())
@@ -141,38 +140,37 @@ impl<const RAM_COUNT: usize> Default for CalendarFixedRam<RAM_COUNT> {
 }
 
 impl<const RAM_COUNT: usize> Memory for CalendarFixedRam<RAM_COUNT> {
-    fn start_address(&self) -> U14 {
+    fn start_address(&self) -> u14 {
         0
     }
 
-    fn stack_pointer_start(&self) -> U14 {
-        RAM_COUNT.min(usize::from(U14_MAX)) as U14
+    fn stack_pointer_start(&self) -> u14 {
+        RAM_COUNT.min(usize::from(U14_MAX)) as u14
     }
 
-    fn get_type(&self, _index: U14) -> Result<CalendarValueType, MemoryError> {
+    fn get_type(
+        &self,
+        _index: crate::CalendarTypeIndex,
+    ) -> Result<crate::CalendarTypeDescriptor, MemoryError> {
         Err(MemoryError::OutOfRange)
     }
 
-    fn get_type_span(&self, _index: U14) -> Result<U14, MemoryError> {
+    fn get_label(&self, _index: u14) -> Result<Label, MemoryError> {
         Err(MemoryError::OutOfRange)
     }
 
-    fn get_label(&self, _index: U14) -> Result<Label, MemoryError> {
+    fn read_rom_word(&self, _index: u14) -> Result<u14, MemoryError> {
         Err(MemoryError::OutOfRange)
     }
 
-    fn read_rom_word(&self, _index: U14) -> Result<U14, MemoryError> {
-        Err(MemoryError::OutOfRange)
-    }
-
-    fn read_ram_byte(&self, address: U14) -> Result<U7, MemoryError> {
+    fn read_ram_byte(&self, address: u14) -> Result<u7, MemoryError> {
         self.bytes
             .get(usize::from(address))
             .copied()
             .ok_or(MemoryError::OutOfRange)
     }
 
-    fn write_ram_byte(&mut self, address: U14, value: U7) -> Result<(), MemoryError> {
+    fn write_ram_byte(&mut self, address: u14, value: u7) -> Result<(), MemoryError> {
         *self
             .bytes
             .get_mut(usize::from(address))
@@ -180,7 +178,7 @@ impl<const RAM_COUNT: usize> Memory for CalendarFixedRam<RAM_COUNT> {
         Ok(())
     }
 
-    fn read_ram_bytes(&self, start: U14, output: &mut [U7]) -> Result<(), MemoryError> {
+    fn read_ram_bytes(&self, start: u14, output: &mut [u7]) -> Result<(), MemoryError> {
         let start = usize::from(start);
         let end = start
             .checked_add(output.len())
@@ -190,7 +188,7 @@ impl<const RAM_COUNT: usize> Memory for CalendarFixedRam<RAM_COUNT> {
         Ok(())
     }
 
-    fn write_ram_bytes(&mut self, start: U14, values: &[U7]) -> Result<(), MemoryError> {
+    fn write_ram_bytes(&mut self, start: u14, values: &[u7]) -> Result<(), MemoryError> {
         let start = usize::from(start);
         let end = start
             .checked_add(values.len())
@@ -206,7 +204,7 @@ impl<const RAM_COUNT: usize> Memory for CalendarFixedRam<RAM_COUNT> {
         Ok(())
     }
 
-    fn clear_ram_range(&mut self, start: U14, count: usize) -> Result<(), MemoryError> {
+    fn clear_ram_range(&mut self, start: u14, count: usize) -> Result<(), MemoryError> {
         let start = usize::from(start);
         let end = start
             .checked_add(count)
@@ -219,7 +217,7 @@ impl<const RAM_COUNT: usize> Memory for CalendarFixedRam<RAM_COUNT> {
         Ok(())
     }
 
-    fn clear_ram_bits(&mut self, start: U14, masks: &[U7]) -> Result<(), MemoryError> {
+    fn clear_ram_bits(&mut self, start: u14, masks: &[u7]) -> Result<(), MemoryError> {
         let start = usize::from(start);
         let end = start
             .checked_add(masks.len())
@@ -238,21 +236,21 @@ impl<const RAM_COUNT: usize> Memory for CalendarFixedRam<RAM_COUNT> {
 
 mod calendar_ram_serde {
     use crate::std::vec::Vec;
-    use nineto5_core::U7;
+    use nineto5_core::u7;
     use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
-    pub fn serialize<S, const N: usize>(ram: &[U7; N], serializer: S) -> Result<S::Ok, S::Error>
+    pub fn serialize<S, const N: usize>(ram: &[u7; N], serializer: S) -> Result<S::Ok, S::Error>
     where
         S: Serializer,
     {
         ram.as_slice().serialize(serializer)
     }
 
-    pub fn deserialize<'de, D, const N: usize>(deserializer: D) -> Result<[U7; N], D::Error>
+    pub fn deserialize<'de, D, const N: usize>(deserializer: D) -> Result<[u7; N], D::Error>
     where
         D: Deserializer<'de>,
     {
-        let values = Vec::<U7>::deserialize(deserializer)?;
+        let values = Vec::<u7>::deserialize(deserializer)?;
         if values.len() != N {
             return Err(serde::de::Error::invalid_length(
                 values.len(),

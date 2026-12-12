@@ -15,13 +15,13 @@ pub mod calendar;
 #[cfg(feature = "alloc")]
 pub mod diagnostic;
 #[cfg(feature = "alloc")]
-pub mod immediate;
-#[cfg(feature = "alloc")]
 pub mod machine;
 #[cfg(feature = "alloc")]
 pub mod memory;
 #[cfg(feature = "alloc")]
 pub mod package;
+#[cfg(feature = "alloc")]
+pub mod return_stack;
 #[cfg(feature = "alloc")]
 pub mod schedule;
 #[cfg(feature = "alloc")]
@@ -29,20 +29,34 @@ pub mod source_map;
 #[cfg(feature = "embedded")]
 pub mod spi;
 #[cfg(feature = "alloc")]
-pub mod syscall;
-
+pub mod stack;
 #[cfg(feature = "alloc")]
-pub use immediate::ImmediateValue;
+pub mod syscall;
+#[cfg(feature = "alloc")]
+pub mod types;
+
 pub use nineto5_core::date;
 pub use nineto5_core::{
-    civil_from_days, day_from_iso, day_from_ymd, day_to_date, days_from_civil, monday_of,
-    weekday_of, working_hour_at, working_hour_index, CalDate, CalendarDay, DataPointer,
-    BITS_PER_DAY, F14, HOURS_PER_DAY, I14, U14, U14_MAX, U7, U7_MAX, WORKING_HOURS, WORK_END,
-    WORK_START,
+    civil_from_days, day_from_iso, day_from_ymd, day_to_date, days_from_civil, f14, monday_of,
+    weekday_of, working_hour_at, working_hour_index, CalDate, CalendarDay, DataPointer, SourceDay,
+    BITS_PER_DAY, HOURS_PER_DAY, U14_MAX, U7_MAX, WORKING_HOURS, WORK_END, WORK_START,
 };
 
 #[cfg(feature = "alloc")]
 pub use nineto5_core::day_to_iso;
+
+/// Native Rust alias for a signed seven-bit language integer.
+#[allow(non_camel_case_types)]
+pub type i7 = nineto5_core::i7;
+/// Native Rust alias for an unsigned seven-bit language integer.
+#[allow(non_camel_case_types)]
+pub type u7 = nineto5_core::u7;
+/// Native Rust alias for a signed fourteen-bit language integer.
+#[allow(non_camel_case_types)]
+pub type i14 = nineto5_core::i14;
+/// Native Rust alias for an unsigned fourteen-bit language integer.
+#[allow(non_camel_case_types)]
+pub type u14 = nineto5_core::u14;
 
 /// Alloc/std shim — re-exported from [`nineto5_core::std`].
 #[cfg(feature = "alloc")]
@@ -58,13 +72,15 @@ pub use calendar::{
     Calendar, Calendar128, Calendar16k, Calendar1k, Calendar256, Calendar2k, Calendar32k,
     Calendar4k, Calendar512, Calendar8k, CalendarFixedRam, CalendarFixedRom, CalendarMetadata,
     CalendarRam, CalendarRam128, CalendarRam16k, CalendarRam1k, CalendarRam256, CalendarRam2k,
-    CalendarRam32k, CalendarRam4k, CalendarRam512, CalendarRam8k, CalendarRom, CalendarRomRam,
-    CalendarTypeIndex, CalendarValueType, CalendarVec, Label,
+    CalendarRam32k, CalendarRam4k, CalendarRam512, CalendarRam8k, CalendarRecordIndex, CalendarRom,
+    CalendarRomRam, CalendarVec, Label,
 };
 #[cfg(feature = "alloc")]
 pub use memory::{Memory, MemoryError};
 #[cfg(feature = "alloc")]
-pub use package::{CalendarType, Package, PackageDecodeError};
+pub use package::{MemoryType, Package, PackageDecodeError};
+#[cfg(feature = "alloc")]
+pub use return_stack::ReturnStack;
 #[cfg(feature = "alloc")]
 pub use schedule::{InstructionRef, Schedule, ScheduleHeader, ScheduleHeaderValue};
 #[cfg(feature = "alloc")]
@@ -75,6 +91,16 @@ pub use source_map::{
 };
 #[cfg(feature = "embedded")]
 pub use spi::{SdBlockDevice, SdMemory, SpiMemory, SpiZeroMemory, SD_BLOCK_SIZE};
+#[cfg(feature = "alloc")]
+pub use stack::Stack;
+#[cfg(feature = "alloc")]
+pub use types::{
+    Array, ArrayType, Bcd, BcdType, BoolType, CalendarCustomTypeRegistry, CalendarPrimitiveType,
+    CalendarRecordType, CalendarType, CalendarTypeDescriptor, CalendarTypeIndex, CalendarValue,
+    CharType, DecodeCalendarValue, EmptyCalendarCustomTypeRegistry, F14Type, GenericRecordType,
+    I14Type, I7Type, LabelType, Numeric, NumericType, Ptr, PtrType, Record, TypeType, U14Type,
+    U7Type,
+};
 
 #[cfg(feature = "alloc")]
 pub use diagnostic::{

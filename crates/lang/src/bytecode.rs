@@ -1,7 +1,7 @@
 //! Calendar bytecode: executable instructions stored in calendar slots.
 
-use crate::ImmediateValue;
-use nineto5_core::{Char, F14, I14, I7, U14, U7, U7_MAX};
+use crate::types::Numeric;
+use nineto5_core::{asciichar, decode_i14, decode_i7, f14, u14, u7, U7_MAX};
 use num_enum::{IntoPrimitive, TryFromPrimitive};
 use serde::ser::SerializeTuple;
 use serde::{Deserialize, Serialize};
@@ -39,12 +39,12 @@ pub enum MergeMode {
 /// This is stored as its own typed program word, before any record-path steps.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub enum BranchExpression {
-    Equal(ImmediateValue),
-    NotEqual(ImmediateValue),
-    Less(ImmediateValue),
-    Greater(ImmediateValue),
-    LessEqual(ImmediateValue),
-    GreaterEqual(ImmediateValue),
+    Equal(Numeric),
+    NotEqual(Numeric),
+    Less(Numeric),
+    Greater(Numeric),
+    LessEqual(Numeric),
+    GreaterEqual(Numeric),
     EqualLabel(LabelBase),
     NotEqualLabel(LabelBase),
     LessLabel(LabelBase),
@@ -89,43 +89,43 @@ impl BranchExpression {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[repr(C, packed)]
 pub struct LabelBase {
-    index: U14,
+    index: u14,
 }
 
 impl LabelBase {
     #[inline]
-    pub const fn new(bits: U14) -> Self {
+    pub const fn new(bits: u14) -> Self {
         Self { index: bits }
     }
 
     #[inline]
-    pub const fn from_fields(index: U14) -> Self {
+    pub const fn from_fields(index: u14) -> Self {
         Self { index }
     }
 
     #[inline]
-    pub const fn get(self) -> U14 {
+    pub const fn get(self) -> u14 {
         self.index
     }
 
     #[inline]
-    pub const fn index(&self) -> U14 {
+    pub const fn index(&self) -> u14 {
         self.index
     }
 
     #[inline]
-    pub fn set_index(&mut self, index: U14) {
+    pub fn set_index(&mut self, index: u14) {
         self.index = index;
     }
 }
 
-impl From<U14> for LabelBase {
-    fn from(bits: U14) -> Self {
+impl From<u14> for LabelBase {
+    fn from(bits: u14) -> Self {
         Self::new(bits)
     }
 }
 
-impl From<LabelBase> for U14 {
+impl From<LabelBase> for u14 {
     fn from(base: LabelBase) -> Self {
         base.get()
     }
@@ -155,7 +155,7 @@ impl<'de> Deserialize<'de> for LabelBase {
             type Value = LabelBase;
 
             fn expecting(&self, formatter: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
-                formatter.write_str("a label base (U14 index)")
+                formatter.write_str("a label base (u14 index)")
             }
 
             fn visit_seq<A>(self, mut seq: A) -> Result<Self::Value, A::Error>
@@ -183,8 +183,8 @@ impl<'de> Deserialize<'de> for LabelBase {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[repr(u8)]
 pub enum Offset {
-    DayValue(U7),
-    DayLabel(U7),
+    DayValue(u7),
+    DayLabel(u7),
 }
 
 impl Offset {
@@ -198,10 +198,10 @@ impl Offset {
 )]
 #[repr(u8)]
 pub enum RecordPathStep {
-    /// Add a precomputed day offset to the current base address. Payload is U14.
+    /// Add a precomputed day offset to the current base address. Payload is u14.
     Offset,
     /// Read a numeric array index from the referenced label, multiply by the
-    /// following U14 stride, and add it to the current base address.
+    /// following u14 stride, and add it to the current base address.
     IndexLabel,
     /// Follow a pointer at the current path location.
     Dereference,
@@ -219,11 +219,11 @@ pub enum RecordPathStep {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RecordPathItem {
     pub step: RecordPathStep,
-    pub operand: Option<U14>,
+    pub operand: Option<u14>,
     /// Element stride paired with `IndexLabel`.
-    pub scale: Option<U14>,
+    pub scale: Option<u14>,
     /// Array length paired with `IndexLabel` for runtime bounds checking.
-    pub limit: Option<U14>,
+    pub limit: Option<u14>,
 }
 
 impl RecordPathItem {
@@ -236,7 +236,7 @@ impl RecordPathItem {
         }
     }
 
-    pub const fn payload(step: RecordPathStep, operand: U14) -> Self {
+    pub const fn payload(step: RecordPathStep, operand: u14) -> Self {
         Self {
             step,
             operand: Some(operand),
@@ -245,7 +245,7 @@ impl RecordPathItem {
         }
     }
 
-    pub const fn index_label(label_index: U14, stride: U14, length: U14) -> Self {
+    pub const fn index_label(label_index: u14, stride: u14, length: u14) -> Self {
         Self {
             step: RecordPathStep::IndexLabel,
             operand: Some(label_index),
@@ -258,12 +258,12 @@ impl RecordPathItem {
 const _: [(); 1] = [(); core::mem::size_of::<RecordPathStep>()];
 
 /// Decode a record-path step stored as its direct program opcode.
-pub fn decode_record_path_step(word: U14) -> Option<RecordPathStep> {
+pub fn decode_record_path_step(word: u14) -> Option<RecordPathStep> {
     RecordPathStep::try_from(u8::try_from(word).ok()?).ok()
 }
 
 /// Number of operand words following a direct branch-expression ID.
-pub fn branch_expression_operand_words(id: U14) -> Option<usize> {
+pub fn branch_expression_operand_words(id: u14) -> Option<usize> {
     match id {
         0..=5 => Some(2),
         6..=17 => Some(1),
@@ -273,7 +273,7 @@ pub fn branch_expression_operand_words(id: U14) -> Option<usize> {
 
 /// Decode a direct branch-expression ID and its operand words, returning the
 /// expression and total number of words consumed.
-pub fn decode_branch_expression(words: &[U14]) -> Option<(BranchExpression, usize)> {
+pub fn decode_branch_expression(words: &[u14]) -> Option<(BranchExpression, usize)> {
     use BranchExpression as E;
     let id = *words.first()?;
     let operand = match id {
@@ -281,13 +281,22 @@ pub fn decode_branch_expression(words: &[U14]) -> Option<(BranchExpression, usiz
             let kind = *words.get(1)?;
             let bits = *words.get(2)?;
             let value = match kind {
-                0 if bits <= U7::MAX.into() => ImmediateValue::U7(bits as U7),
-                1 if bits <= U7::MAX.into() => ImmediateValue::I7(I7::from_bits(bits as u8)),
-                2 => ImmediateValue::U14(bits),
-                3 => ImmediateValue::Type(bits),
-                4 => ImmediateValue::I14(I14::from_bits(bits)),
-                5 => ImmediateValue::F14(F14::from_bits(bits)),
-                6 if bits <= U7::MAX.into() => ImmediateValue::Char(bits as Char),
+                0 if bits <= u7::MAX.into() => Numeric::U7(crate::types::U7 { value: bits as u7 }),
+                1 if bits <= u7::MAX.into() => Numeric::I7(crate::types::I7 {
+                    value: decode_i7(bits as u8),
+                }),
+                2 => Numeric::U14(crate::types::U14 { value: bits }),
+                3 => Numeric::Label(crate::types::Label { value: bits }),
+                4 => Numeric::I14(crate::types::I14 {
+                    value: decode_i14(bits),
+                }),
+                5 => Numeric::F14(crate::types::F14 {
+                    value: f14::from_bits(bits),
+                }),
+                6 if bits <= u7::MAX.into() => Numeric::Char(crate::types::Char {
+                    value: bits as asciichar,
+                }),
+                7 if bits <= 1 => Numeric::Bool(crate::types::Bool { value: bits != 0 }),
                 _ => return None,
             };
             (Some(value), None)
@@ -320,136 +329,136 @@ pub fn decode_branch_expression(words: &[U14]) -> Option<(BranchExpression, usiz
 }
 
 /// Program opcode. Its ID and any small enum/character argument are stored in
-/// separate U14 program words; the in-memory representation is exactly two bytes.
+/// separate u14 program words; the in-memory representation is exactly two bytes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[repr(u8)]
 pub enum Bytecode {
     Halt(BranchCondition) = 0,
     Return(BranchCondition) = 1,
     OnImmediate(ImmediateArgKind) = 2,
-    OnLabel(U7) = 3,
+    OnLabel(u7) = 3,
     OnExtended(ExtendedArgKind) = 4,
     IncImmediate(ImmediateArgKind) = 5,
-    IncLabel(U7) = 6,
+    IncLabel(u7) = 6,
     IncExtended(ExtendedArgKind) = 7,
     DecImmediate(ImmediateArgKind) = 8,
-    DecLabel(U7) = 9,
+    DecLabel(u7) = 9,
     DecExtended(ExtendedArgKind) = 10,
     BookData = 11,
-    BookChar(Char) = 12,
+    BookChar(asciichar) = 12,
     BookImmediate(ImmediateArgKind) = 13,
-    BookLabel(U7) = 14,
+    BookLabel(u7) = 14,
     BookExtended(ExtendedArgKind) = 15,
     BookNotData = 16,
-    BookNotChar(Char) = 17,
+    BookNotChar(asciichar) = 17,
     BookNotImmediate(ImmediateArgKind) = 18,
-    BookNotLabel(U7) = 19,
+    BookNotLabel(u7) = 19,
     BookNotExtended(ExtendedArgKind) = 20,
     BookFlipData = 21,
-    BookFlipChar(Char) = 22,
+    BookFlipChar(asciichar) = 22,
     BookFlipImmediate(ImmediateArgKind) = 23,
-    BookFlipLabel(U7) = 24,
+    BookFlipLabel(u7) = 24,
     BookFlipExtended(ExtendedArgKind) = 25,
-    FreeChar(Char) = 26,
+    FreeChar(asciichar) = 26,
     FreeImmediate(ImmediateArgKind) = 27,
-    FreeLabel(U7) = 28,
+    FreeLabel(u7) = 28,
     FreeExtended(ExtendedArgKind) = 29,
-    MergeChar(Char) = 30,
+    MergeChar(asciichar) = 30,
     MergeImmediate(ImmediateArgKind) = 31,
-    MergeLabel(U7) = 32,
+    MergeLabel(u7) = 32,
     MergeExtended(ExtendedArgKind) = 33,
-    MergeOnlyOrChar(Char) = 34,
+    MergeOnlyOrChar(asciichar) = 34,
     MergeOnlyOrImmediate(ImmediateArgKind) = 35,
-    MergeOnlyOrLabel(U7) = 36,
+    MergeOnlyOrLabel(u7) = 36,
     MergeOnlyOrExtended(ExtendedArgKind) = 37,
-    MergeOnlyAndChar(Char) = 38,
+    MergeOnlyAndChar(asciichar) = 38,
     MergeOnlyAndImmediate(ImmediateArgKind) = 39,
-    MergeOnlyAndLabel(U7) = 40,
+    MergeOnlyAndLabel(u7) = 40,
     MergeOnlyAndExtended(ExtendedArgKind) = 41,
     SwapImmediate(ImmediateArgKind) = 42,
-    SwapLabel(U7) = 43,
+    SwapLabel(u7) = 43,
     SwapExtended(ExtendedArgKind) = 44,
-    OverbookChar(Char) = 45,
+    OverbookChar(asciichar) = 45,
     OverbookImmediate(ImmediateArgKind) = 46,
-    OverbookLabel(U7) = 47,
+    OverbookLabel(u7) = 47,
     OverbookExtended(ExtendedArgKind) = 48,
-    UnderbookChar(Char) = 49,
+    UnderbookChar(asciichar) = 49,
     UnderbookImmediate(ImmediateArgKind) = 50,
-    UnderbookLabel(U7) = 51,
+    UnderbookLabel(u7) = 51,
     UnderbookExtended(ExtendedArgKind) = 52,
-    RecurChar(Char) = 53,
+    RecurChar(asciichar) = 53,
     RecurImmediate(ImmediateArgKind) = 54,
-    RecurLabel(U7) = 55,
+    RecurLabel(u7) = 55,
     RecurExtended(ExtendedArgKind) = 56,
     Settle = 57,
     SettleImmediate(ImmediateArgKind) = 58,
-    SettleLabel(U7) = 59,
+    SettleLabel(u7) = 59,
     SettleExtended(ExtendedArgKind) = 60,
-    ShiftChar(Char) = 61,
+    ShiftChar(asciichar) = 61,
     ShiftImmediate(ImmediateArgKind) = 62,
-    ShiftLabel(U7) = 63,
+    ShiftLabel(u7) = 63,
     ShiftExtended(ExtendedArgKind) = 64,
-    ShiftRollChar(Char) = 65,
+    ShiftRollChar(asciichar) = 65,
     ShiftRollImmediate(ImmediateArgKind) = 66,
-    ShiftRollLabel(U7) = 67,
+    ShiftRollLabel(u7) = 67,
     ShiftRollExtended(ExtendedArgKind) = 68,
-    CompareChar(Char) = 69,
+    CompareChar(asciichar) = 69,
     CompareImmediate(ImmediateArgKind) = 70,
-    CompareLabel(U7) = 71,
+    CompareLabel(u7) = 71,
     CompareExtended(ExtendedArgKind) = 72,
     Handoff(BranchArgKind) = 73,
-    HandoffLabel(U7) = 74,
+    HandoffLabel(u7) = 74,
     HandoffEq(BranchArgKind) = 75,
-    HandoffEqLabel(U7) = 76,
+    HandoffEqLabel(u7) = 76,
     HandoffNe(BranchArgKind) = 77,
-    HandoffNeLabel(U7) = 78,
+    HandoffNeLabel(u7) = 78,
     HandoffLt(BranchArgKind) = 79,
-    HandoffLtLabel(U7) = 80,
+    HandoffLtLabel(u7) = 80,
     HandoffGt(BranchArgKind) = 81,
-    HandoffGtLabel(U7) = 82,
+    HandoffGtLabel(u7) = 82,
     HandoffLe(BranchArgKind) = 83,
-    HandoffLeLabel(U7) = 84,
+    HandoffLeLabel(u7) = 84,
     HandoffGe(BranchArgKind) = 85,
-    HandoffGeLabel(U7) = 86,
+    HandoffGeLabel(u7) = 86,
     HandoffTrue(BranchArgKind) = 87,
-    HandoffTrueLabel(U7) = 88,
+    HandoffTrueLabel(u7) = 88,
     HandoffFalse(BranchArgKind) = 89,
-    HandoffFalseLabel(U7) = 90,
+    HandoffFalseLabel(u7) = 90,
     HandoffExpr(BranchArgKind) = 91,
     Consult(BranchArgKind) = 92,
-    ConsultLabel(U7) = 93,
+    ConsultLabel(u7) = 93,
     ConsultEq(BranchArgKind) = 94,
-    ConsultEqLabel(U7) = 95,
+    ConsultEqLabel(u7) = 95,
     ConsultNe(BranchArgKind) = 96,
-    ConsultNeLabel(U7) = 97,
+    ConsultNeLabel(u7) = 97,
     ConsultLt(BranchArgKind) = 98,
-    ConsultLtLabel(U7) = 99,
+    ConsultLtLabel(u7) = 99,
     ConsultGt(BranchArgKind) = 100,
-    ConsultGtLabel(U7) = 101,
+    ConsultGtLabel(u7) = 101,
     ConsultLe(BranchArgKind) = 102,
-    ConsultLeLabel(U7) = 103,
+    ConsultLeLabel(u7) = 103,
     ConsultGe(BranchArgKind) = 104,
-    ConsultGeLabel(U7) = 105,
+    ConsultGeLabel(u7) = 105,
     ConsultTrue(BranchArgKind) = 106,
-    ConsultTrueLabel(U7) = 107,
+    ConsultTrueLabel(u7) = 107,
     ConsultFalse(BranchArgKind) = 108,
-    ConsultFalseLabel(U7) = 109,
+    ConsultFalseLabel(u7) = 109,
     ConsultExpr(BranchArgKind) = 110,
     ShelveData = 111,
-    ShelveChar(Char) = 112,
+    ShelveChar(asciichar) = 112,
     ShelveImmediate(ImmediateArgKind) = 113,
-    ShelveLabel(U7) = 114,
+    ShelveLabel(u7) = 114,
     ShelveExtended(ExtendedArgKind) = 115,
     UnshelveData(bool) = 116,
     UnshelveImmediate(ImmediateArgKind) = 117,
-    UnshelveLabel(U7) = 118,
+    UnshelveLabel(u7) = 118,
     UnshelveExtended(ExtendedArgKind) = 119,
-    DispatchSyscall(U7) = 120,
+    DispatchSyscall(u7) = 120,
     DispatchImmediate(ImmediateArgKind) = 121,
-    DispatchLabel(U7) = 122,
+    DispatchLabel(u7) = 122,
     DispatchExtended(ExtendedArgKind) = 123,
     UnshelveAsImmediate(ImmediateArgKind) = 124,
-    UnshelveAsLabel(U7) = 125,
+    UnshelveAsLabel(u7) = 125,
     UnshelveAsExtended(ExtendedArgKind) = 126,
     /// Unshelve by interpreting the stack payload as the data-pointer type.
     UnshelveAsData = 127,
@@ -489,22 +498,22 @@ const _: [(); 2] = [(); core::mem::size_of::<Bytecode>()];
 impl Bytecode {
     /// Read the explicit `repr(u8)` discriminant. The payload types are all
     /// one-byte values, and the size assertion below guarantees this layout.
-    pub fn opcode_id(self) -> U14 {
+    pub fn opcode_id(self) -> u14 {
         // SAFETY: `Bytecode` is `repr(u8)`, so its discriminant is the first
         // byte. The value is initialized because `self` is a valid enum.
-        unsafe { core::ptr::addr_of!(self).cast::<u8>().read() as U14 }
+        unsafe { core::ptr::addr_of!(self).cast::<u8>().read() as u14 }
     }
 
     /// Return the enum/character argument stored after this opcode, if any.
-    pub fn opcode_argument(self) -> Option<U14> {
+    pub fn opcode_argument(self) -> Option<u14> {
         Self::opcode_has_argument(self.opcode_id()).then(|| {
             // SAFETY: every argument-bearing variant has one initialized
             // `u8`-sized payload immediately after the `repr(u8)` tag.
-            unsafe { core::ptr::addr_of!(self).cast::<u8>().add(1).read() as U14 }
+            unsafe { core::ptr::addr_of!(self).cast::<u8>().add(1).read() as u14 }
         })
     }
 
-    pub fn opcode_has_argument(id: U14) -> bool {
+    pub fn opcode_has_argument(id: u14) -> bool {
         matches!(
             id,
             0..=10
@@ -516,8 +525,8 @@ impl Bytecode {
         )
     }
 
-    /// Rebuild an opcode from its direct U14 ID and optional separate argument.
-    pub fn from_opcode_words(id: U14, argument: Option<U14>) -> Option<Self> {
+    /// Rebuild an opcode from its direct u14 ID and optional separate argument.
+    pub fn from_opcode_words(id: u14, argument: Option<u14>) -> Option<Self> {
         let tag = u8::try_from(id).ok()?;
         let has_argument = Self::opcode_has_argument(id);
         let value = match (has_argument, argument) {
@@ -646,7 +655,7 @@ impl Bytecode {
     }
 
     /// Return the label index encoded directly in a compact label opcode.
-    pub fn small_label_index(self) -> Option<U7> {
+    pub fn small_label_index(self) -> Option<u7> {
         use Bytecode::*;
         match self {
             OnLabel(index)
@@ -727,7 +736,7 @@ impl Bytecode {
     }
 
     /// Convert an immediate-label instruction to its compact opcode form.
-    pub fn with_small_label(self, index: U7) -> Option<Self> {
+    pub fn with_small_label(self, index: u7) -> Option<Self> {
         use Bytecode::*;
         Some(match self {
             OnImmediate(ImmediateArgKind::Label) => OnLabel(index),
@@ -757,7 +766,7 @@ impl Bytecode {
     }
 
     /// Convert a full direct-label branch to its 7-bit compact opcode form.
-    pub fn with_compact_branch_label(self, index: U7) -> Option<Self> {
+    pub fn with_compact_branch_label(self, index: u7) -> Option<Self> {
         use Bytecode::*;
         Some(match self {
             Handoff(_) => HandoffLabel(index),

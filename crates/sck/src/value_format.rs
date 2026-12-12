@@ -1,28 +1,29 @@
 //! Host-side formatting for values printed from calendar memory.
 
-use nineto5_core::U14;
-use nineto5_lang::{day_to_iso, CalendarValueType, MachineError, Memory, RecordType};
+use nineto5_core::u14;
+use nineto5_lang::{
+    CalendarType, CalendarTypeDescriptor, CalendarTypeIndex, MachineError, Memory, RecordType,
+    day_to_iso,
+};
 
 pub fn format_value_at(
-    day: U14,
-    type_index: U14,
+    day: u14,
+    type_index: CalendarTypeIndex,
     memory: &dyn Memory,
     records: &[RecordType],
 ) -> Result<String, MachineError> {
-    get_kind(type_index, memory).ok_or_else(|| MachineError::Runtime)?;
-    let span = memory
-        .get_type_span(type_index)
-        .map_err(|_| MachineError::Runtime)?;
+    let kind = get_kind(type_index, memory).ok_or_else(|| MachineError::Runtime)?;
+    let span = kind.type_span();
     let payload_start = day.checked_add(1).ok_or_else(|| MachineError::Runtime)?;
     let bytes = read_bytes(payload_start, span, memory)?;
     Ok(format_value(type_index, &bytes, memory, records, 0))
 }
 
-fn get_kind(index: U14, memory: &dyn Memory) -> Option<CalendarValueType> {
-    CalendarValueType::from_table(index, &mut |type_index| memory.get_type(type_index).ok())
+fn get_kind(index: CalendarTypeIndex, memory: &dyn Memory) -> Option<CalendarTypeDescriptor> {
+    memory.get_type(index).ok()
 }
 
-fn read_bytes(day: U14, span: U14, memory: &dyn Memory) -> Result<Vec<u8>, MachineError> {
+fn read_bytes(day: u14, span: u14, memory: &dyn Memory) -> Result<Vec<u8>, MachineError> {
     let mut bytes = vec![0; usize::from(span)];
     memory
         .read_ram_bytes(day, &mut bytes)
@@ -31,7 +32,7 @@ fn read_bytes(day: U14, span: U14, memory: &dyn Memory) -> Result<Vec<u8>, Machi
 }
 
 fn format_value(
-    type_index: U14,
+    type_index: CalendarTypeIndex,
     bytes: &[u8],
     memory: &dyn Memory,
     records: &[RecordType],
@@ -44,37 +45,41 @@ fn format_value(
         return "<?>".to_owned();
     };
     if let Some(target_type) = kind.pointer_target() {
-        let day = decode_unsigned(bytes, 14) as U14;
-        let actual_type = U14::from(target_type);
+        let day = decode_unsigned(bytes, 14) as u14;
+        let actual_type = target_type;
         let Some(target_kind) = get_kind(actual_type, memory) else {
-            return day_to_iso(i32::from(day));
+            return day_to_iso(u32::from(day));
         };
-        if target_kind == CalendarValueType::Label {
-            return day_to_iso(i32::from(day));
+        if target_kind == CalendarTypeDescriptor::Label {
+            return day_to_iso(u32::from(day));
         }
-        let Ok(target_span) = memory.get_type_span(actual_type) else {
-            return day_to_iso(i32::from(day));
-        };
+        let target_span = target_kind.type_span();
+        if target_span == 0 {
+            return day_to_iso(u32::from(day));
+        }
         let Ok(target_bytes) = read_bytes(day, target_span, memory) else {
-            return day_to_iso(i32::from(day));
+            return day_to_iso(u32::from(day));
         };
         if target_kind.is_pointer() {
             return format_pointer(&target_bytes);
         }
         return format_value(actual_type, &target_bytes, memory, records, depth + 1);
     }
-    if kind == CalendarValueType::Type {
-        return format_type_name(decode_unsigned(bytes, 14) as U14, memory, records, 0);
+    if kind == CalendarTypeDescriptor::Type {
+        let type_index = CalendarTypeIndex::try_from(decode_unsigned(bytes, 14) as u14).ok();
+        return type_index
+            .map(|index| format_type_name(index, memory, records, 0))
+            .unwrap_or_else(|| "<?>".to_owned());
     }
     if let Some(element_type) = kind.array_element() {
-        let element_type = U14::from(element_type);
+        let element_type = element_type;
         let Some(element_kind) = get_kind(element_type, memory) else {
             return "[]".to_owned();
         };
-        let total = memory.get_type_span(type_index).unwrap_or(0);
-        let stride = memory.get_type_span(element_type).unwrap_or(0).max(1);
-        let count = usize::from(total / stride as U14);
-        if element_kind == CalendarValueType::Char {
+        let total = kind.type_span();
+        let stride = element_kind.type_span().max(1);
+        let count = usize::from(total / stride as u14);
+        if element_kind == CalendarTypeDescriptor::Char {
             let length = count.min(bytes.len());
             let end = bytes[..length]
                 .iter()
@@ -93,14 +98,14 @@ fn format_value(
             .collect::<Vec<_>>();
         return format!("[{}]", values.join(", "));
     }
-    if let Some(record_id) = kind.record_index() {
-        return format_record(U14::from(record_id), bytes, memory, records, depth + 1);
+    if let Some(record) = record_for_kind(type_index, kind, records) {
+        return format_record(record, bytes, memory, records, depth + 1);
     }
     format_scalar(kind, bytes)
 }
 
 fn format_type_name(
-    type_index: U14,
+    type_index: CalendarTypeIndex,
     memory: &dyn Memory,
     records: &[RecordType],
     depth: usize,
@@ -109,91 +114,107 @@ fn format_type_name(
         return "…".to_owned();
     }
     match get_kind(type_index, memory) {
-        Some(CalendarValueType::Label) => "label".to_owned(),
-        Some(CalendarValueType::Bool) => "bool".to_owned(),
-        Some(CalendarValueType::Char) => "char".to_owned(),
-        Some(CalendarValueType::U7) => "u7".to_owned(),
-        Some(CalendarValueType::I7) => "i7".to_owned(),
-        Some(CalendarValueType::U14) => "u14".to_owned(),
-        Some(CalendarValueType::I14) => "i14".to_owned(),
-        Some(CalendarValueType::F14) => "f14".to_owned(),
-        Some(CalendarValueType::Type) => "type".to_owned(),
+        Some(CalendarTypeDescriptor::Label) => "label".to_owned(),
+        Some(CalendarTypeDescriptor::Bool) => "bool".to_owned(),
+        Some(CalendarTypeDescriptor::Char) => "char".to_owned(),
+        Some(CalendarTypeDescriptor::U7) => "u7".to_owned(),
+        Some(CalendarTypeDescriptor::I7) => "i7".to_owned(),
+        Some(CalendarTypeDescriptor::U14) => "u14".to_owned(),
+        Some(CalendarTypeDescriptor::I14) => "i14".to_owned(),
+        Some(CalendarTypeDescriptor::F14) => "f14".to_owned(),
+        Some(CalendarTypeDescriptor::Type) => "type".to_owned(),
         Some(kind) if kind.is_array() => {
             let element = kind.array_element().unwrap_or_default();
             format!(
                 "{}[{length}]",
-                format_type_name(U14::from(element), memory, records, depth + 1),
+                format_type_name(element, memory, records, depth + 1),
                 length = {
-                    let total = memory.get_type_span(type_index).unwrap_or(0);
-                    let stride = memory.get_type_span(U14::from(element)).unwrap_or(0).max(1);
+                    let total = kind.type_span();
+                    let stride = get_kind(element, memory)
+                        .map(|kind| kind.type_span())
+                        .unwrap_or(0)
+                        .max(1);
                     total / stride
                 }
             )
         }
         Some(kind) if kind.is_pointer() => {
             let target = kind.pointer_target().unwrap_or_default();
-            format!(
-                "{}*",
-                format_type_name(U14::from(target), memory, records, depth + 1)
-            )
+            format!("{}*", format_type_name(target, memory, records, depth + 1))
         }
-        Some(kind) if kind.is_record() => records
-            .get(usize::from(kind.record_index().unwrap_or_default()))
+        Some(kind) if kind.is_record() => record_for_kind(type_index, kind, records)
             .map(|record| record.name.clone())
             .unwrap_or_else(|| "<?>".to_owned()),
         Some(_) | None => "<?>".to_owned(),
     }
 }
 
+fn record_for_kind<'a>(
+    type_index: CalendarTypeIndex,
+    kind: CalendarTypeDescriptor,
+    records: &'a [RecordType],
+) -> Option<&'a RecordType> {
+    if kind.is_generic_record() {
+        records.get(usize::from(type_index))
+    } else {
+        records
+            .iter()
+            .find(|record| record.host_tag == Some(kind.tag().into()))
+    }
+}
+
 fn format_record(
-    record_id: U14,
+    record: &RecordType,
     bytes: &[u8],
     memory: &dyn Memory,
     records: &[RecordType],
     depth: usize,
 ) -> String {
-    let Some(record) = records.get(usize::from(record_id)) else {
-        return "<?>".to_owned();
-    };
     let fields = record
         .fields
         .iter()
         .map(|field| {
             let start = usize::from(field.offset);
-            let length = memory
-                .get_type_span(field.kind)
-                .map(usize::from)
+            let length = CalendarTypeIndex::try_from(field.kind)
+                .ok()
+                .and_then(|kind| get_kind(kind, memory))
+                .map(|kind| usize::from(kind.type_span()))
                 .unwrap_or(1);
             let end = start.saturating_add(length).min(bytes.len());
             let field_bytes = bytes.get(start..end).unwrap_or_default();
             format!(
                 "{}={}",
                 field.name,
-                format_value(field.kind, field_bytes, memory, records, depth + 1)
+                CalendarTypeIndex::try_from(field.kind)
+                    .ok()
+                    .map(|kind| format_value(kind, field_bytes, memory, records, depth + 1))
+                    .unwrap_or_else(|| "<?>".to_owned())
             )
         })
         .collect::<Vec<_>>();
     format!("{}({})", record.name, fields.join(", "))
 }
 
-fn format_scalar(kind: CalendarValueType, bytes: &[u8]) -> String {
+fn format_scalar(kind: CalendarTypeDescriptor, bytes: &[u8]) -> String {
     let bits = kind.width_bits().unwrap_or(14);
     let raw = decode_unsigned(bytes, bits);
     match kind {
-        CalendarValueType::Bool => if raw != 0 { "True" } else { "False" }.to_owned(),
-        CalendarValueType::Char => char::from(raw as u8).to_string(),
-        CalendarValueType::F14 => format!("{:+}", f14_to_f32(raw as U14)),
-        CalendarValueType::I7 | CalendarValueType::I14 => format!("{:+}", sign_extend(raw, bits)),
-        CalendarValueType::Label | CalendarValueType::U7 | CalendarValueType::U14 => {
-            raw.to_string()
+        CalendarTypeDescriptor::Bool => if raw != 0 { "True" } else { "False" }.to_owned(),
+        CalendarTypeDescriptor::Char => char::from(raw as u8).to_string(),
+        CalendarTypeDescriptor::F14 => format!("{:+}", f14_to_f32(raw as u14)),
+        CalendarTypeDescriptor::I7 | CalendarTypeDescriptor::I14 => {
+            format!("{:+}", sign_extend(raw, bits))
         }
-        CalendarValueType::Type => "type".to_owned(),
+        CalendarTypeDescriptor::Label
+        | CalendarTypeDescriptor::U7
+        | CalendarTypeDescriptor::U14 => raw.to_string(),
+        CalendarTypeDescriptor::Type => "type".to_owned(),
         _ => "<?>".to_owned(),
     }
 }
 
 fn format_pointer(bytes: &[u8]) -> String {
-    day_to_iso(decode_unsigned(bytes, 14) as i32)
+    day_to_iso(decode_unsigned(bytes, 14))
 }
 
 fn decode_unsigned(bytes: &[u8], bits: u8) -> u32 {
@@ -213,7 +234,7 @@ fn sign_extend(value: u32, bits: u8) -> i32 {
     ((value << shift) as i32) >> shift
 }
 
-fn f14_to_f32(value: U14) -> f32 {
+fn f14_to_f32(value: u14) -> f32 {
     let half = u16::from(value) << 2;
     f32::from_bits(half_to_f32_bits(half))
 }

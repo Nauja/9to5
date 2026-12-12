@@ -5,7 +5,7 @@ use hashbrown::HashMap;
 use nineto5_core::std::boxed::Box;
 use nineto5_core::std::string::String;
 use nineto5_core::std::vec::Vec;
-use nineto5_core::{F14, I14, U14, U7};
+use nineto5_core::{f14, i14, u14, u7};
 use serde::{Deserialize, Serialize};
 
 /// Marks a type as a 9to5 AST node that parses from text
@@ -197,13 +197,13 @@ pub struct RecordFieldDecl {
 pub enum ValueExpr {
     Bool(bool),
     /// `'x'` — ASCII char literal.
-    Char(U7),
+    Char(u7),
     /// Unsigned integer literal without an explicit sign.
-    Int(U14),
+    Int(u14),
     /// Signed integer literal with an explicit sign.
-    SignedInt(I14),
+    SignedInt(i14),
     /// Floating-point literal. The language layer encodes this as F14.
-    Float(F14),
+    Float(f14),
     /// Syscall name retained as source text; the compiler resolves it to an ID.
     Syscall(String),
     /// `typeof(record-field-type)` — the SCK resolves and interns this type.
@@ -217,7 +217,7 @@ pub enum ValueExpr {
     AddrValue {
         addr: AddressExpr,
     },
-    /// `&address` — the global day number of the resolved address as U14.
+    /// `&address` — the global day number of the resolved address as u14.
     LabelReference {
         addr: AddressExpr,
     },
@@ -262,7 +262,7 @@ impl ValueExpr {
             ValueExpr::Bool(b) => *b as i64,
             ValueExpr::Char(c) => i64::from(*c),
             ValueExpr::Int(v) => i64::from(*v),
-            ValueExpr::SignedInt(v) => i64::from(v.get()),
+            ValueExpr::SignedInt(v) => i64::from(*v),
             _ => return None,
         })
     }
@@ -642,12 +642,12 @@ pub enum HeaderValue {
     /// Raw string content between the quotes — escape sequences, if any, are
     /// still literal (same convention as day-header string values).
     String(String),
-    Char(U7),
+    Char(u7),
     /// `u7` / unsuffixed unsigned digits.
-    Byte(U7),
+    Byte(u7),
     /// `i7` / explicitly signed digits without a suffix.
     SignedByte(i8),
-    U14(U14),
+    U14(u14),
     I14(i16),
     /// Decimal float — IEEE-754 half precision stored in two seven-bit cells.
     F14(f32),
@@ -685,7 +685,7 @@ pub struct HeaderRecordField {
 /// against prior headers (that is the compiler's job).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum DayRef {
-    /// `Mon 13 Apr 1970` — day index from the 0001-01-01 origin.
+    /// `Mon 13 Apr 1970` — day index from the 1970-01-01 epoch.
     Absolute(i32),
     /// A label-only header — next available day, or day zero when it is first.
     Next,

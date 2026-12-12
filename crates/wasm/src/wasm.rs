@@ -7,14 +7,16 @@
 //! Schedules are supplied in-memory via [`MemPacker`]. PNG calendar
 //! embed/extract is provided by the Rust PNG codec; rendering stays native.
 
+use nineto5_core::u14;
+use nineto5_lang::types::CalendarPrimitiveValue;
 use nineto5_lang::{
-    Calendar, IoReadError, Machine, MachineError, MachineOptions, MachineStatus, Memory,
-    NullGpioService, PrintService, ReadService, RecordType, Syscall, SyscallFlow, SyscallHandler,
-    SyscallHandlerBuilder, TimeService, U14,
+    CalendarType, CalendarTypeDescriptor, IoReadError, Machine, MachineError, MachineOptions,
+    MachineStatus, Memory, NullGpioService, PrintService, ReadService, RecordType, Stack, Syscall,
+    SyscallFlow, SyscallHandler, SyscallHandlerBuilder, TimeService,
 };
-use nineto5_sck::{compile_packer, MemPacker, Package};
-use serde::de::DeserializeOwned;
+use nineto5_sck::{MemPacker, Package, compile_packer};
 use serde::Serialize;
+use serde::de::DeserializeOwned;
 use std::collections::BTreeMap;
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex};
@@ -170,7 +172,7 @@ extern "C" {
 struct BrowserTimeService;
 
 impl TimeService for BrowserTimeService {
-    fn sleep_ms(&self, _millis: U14) {
+    fn sleep_ms(&self, _millis: u14) {
         // Browser execution remains synchronous; the null behavior is the
         // compatible choice for `sleep` in this host.
     }
@@ -212,7 +214,7 @@ impl BrowserSyscallHandler {
 
     fn dispatch<M: Memory>(
         &self,
-        id: nineto5_core::U14,
+        id: nineto5_core::u14,
         machine: &mut Machine<M>,
     ) -> Result<Option<SyscallFlow>, MachineError> {
         if let Some(result) = self.dispatch_extra(id, machine)? {
@@ -223,7 +225,7 @@ impl BrowserSyscallHandler {
 
     fn dispatch_extra<M: Memory>(
         &self,
-        _id: nineto5_core::U14,
+        _id: nineto5_core::u14,
         _machine: &mut Machine<M>,
     ) -> Result<Option<SyscallFlow>, MachineError> {
         Ok(None)
@@ -233,17 +235,21 @@ impl BrowserSyscallHandler {
 impl PrintService for BrowserIo {
     fn print_value(
         &self,
-        day_index: nineto5_core::U14,
-        type_index: U14,
+        value_address: nineto5_core::u14,
         memory: &dyn Memory,
+        calendar_type: nineto5_lang::CalendarTypeDescriptor,
         newline: bool,
     ) -> Result<(), MachineError> {
-        let mut text = crate::value_format::format_value_at(
-            day_index,
-            type_index,
-            memory,
-            &self.record_types,
-        )?;
+        let mut text = String::new();
+        calendar_type
+            .write_value_to(
+                &mut text,
+                memory,
+                value_address,
+                None,
+                self.custom_type_registry(),
+            )
+            .map_err(|_| MachineError::Runtime)?;
         if newline {
             text.push('\n');
         }
@@ -254,7 +260,7 @@ impl PrintService for BrowserIo {
         Ok(())
     }
 
-    fn print_trace(&self, _instruction_pointers: &[U14]) {}
+    fn print_trace(&self, _instruction_pointers: &[u14]) {}
     fn flush(&self) {}
 }
 
@@ -352,11 +358,16 @@ impl WasmMachine {
     }
 
     #[wasm_bindgen(js_name = pendingSleepMillis)]
-    pub fn pending_sleep_millis(&self) -> Result<Option<u32>, JsValue> {
+    pub fn pending_sleep_millis(&mut self) -> Result<Option<u32>, JsValue> {
         match self.machine.status {
             MachineStatus::DispatchRequired(id) if id == Syscall::Sleep.id() => self
                 .machine
-                .peek_stack_integer_width(14)
+                .peek_numeric()
+                .and_then(|value| {
+                    value
+                        .cast_to_numeric(&CalendarTypeDescriptor::U14)
+                        .map(|value| u32::from(u14::from(value)))
+                })
                 .map(Some)
                 .map_err(|error| err_js(machine_error_message(error))),
             _ => Ok(None),
@@ -435,19 +446,16 @@ impl WasmMachine {
                     "global": source.is_some_and(|label| label.global),
                     "day": target.day,
                     "kind": target.kind,
-                    "span": nineto5_lang::CalendarValueType::span_at(
-                        u16::from(target.kind),
-                        self.package.type_spans(),
-                    )
-                    .unwrap_or(1),
+                    "span": self.package.get_type(target.kind).map(|kind| kind.type_span()).unwrap_or(1),
                 }))
             })
             .collect();
         let mut day_bytes = BTreeMap::new();
         for day in self.package.source_map.days.keys() {
-            let in_schedule = self.package.source_map.schedules.iter().any(|schedule| {
-                *day >= schedule.start && u32::from(*day - schedule.start) < schedule.span
-            });
+            let in_schedule =
+                self.package.source_map.schedules.iter().any(|schedule| {
+                    *day >= schedule.start && (*day - schedule.start) < schedule.span
+                });
             if in_schedule {
                 day_bytes.insert(
                     day.to_string(),
@@ -460,7 +468,7 @@ impl WasmMachine {
                             day.checked_sub(self.package.source_map.program_map_size)
                                 .filter(|_| *day >= self.package.source_map.program_map_size)
                                 .and_then(|offset| Some(offset))
-                                .and_then(|address| self.machine.memory.read_ram_byte(address).ok())
+                                .and_then(|address| self.machine.read_ram_byte(address).ok())
                                 .unwrap_or(0)
                         }),
                 );
@@ -473,14 +481,14 @@ impl WasmMachine {
             .iter()
             .filter_map(|(index, _)| self.package.get_label(*index).ok())
             .filter(|label| {
-                self.package.get_type(U14::from(label.kind)).ok()
-                    != Some(nineto5_lang::CalendarValueType::Label)
+                self.package.get_type(label.kind).ok()
+                    != Some(nineto5_lang::CalendarTypeDescriptor::Label)
             })
             .filter_map(|label| {
                 self.package
-                    .get_type_span(U14::from(label.kind))
+                    .get_type(label.kind)
                     .ok()
-                    .map(|span| usize::from(label.day) + 1 + usize::from(span))
+                    .map(|kind| usize::from(label.day) + 1 + usize::from(kind.type_span()))
             })
             .max()
             .unwrap_or(0)
@@ -491,8 +499,7 @@ impl WasmMachine {
                 day_bytes.insert(
                     day.to_string(),
                     self.machine
-                        .memory
-                        .read_ram_byte(address as nineto5_core::U14)
+                        .read_ram_byte(address as nineto5_core::u14)
                         .unwrap_or(0),
                 );
             }
@@ -510,7 +517,9 @@ impl WasmMachine {
             "dataCursor": { "day": self.machine.data_pointer, "hour": 0 },
             "flags": 0,
             "width": self.machine.int_width(),
-            "entry": self.package.source_map.schedules.get(self.package.source_map.entry as usize)
+            "entry": self.package.source_map.schedules.get(
+                usize::try_from(self.package.source_map.entry).unwrap_or(usize::MAX)
+            )
                 .and_then(|schedule| schedule.source.as_deref()).unwrap_or("Schedule"),
             "calendar": labels,
             "dayBytes": day_bytes,

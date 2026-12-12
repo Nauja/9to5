@@ -7,7 +7,7 @@ use anyhow::{Context, Result};
 use nineto5_lang::Package;
 
 use crate::{
-    compile_packer_with_setup, compile_path_with_source_options, loader, Compiler, SyscallMapping,
+    Compiler, SyscallMapping, compile_packer_with_setup, compile_path_with_source_options, loader,
 };
 
 /// Compile sources at `input_path` and serialize the fixed U14 calendar image
@@ -255,18 +255,18 @@ pub fn write_pack_with_source_options_and_png_month_limit_and_setup(
 
 #[cfg(feature = "packer")]
 fn ensure_selected_profile_fits(package: &Package) -> Result<()> {
-    if package.calendar_type != nineto5_lang::CalendarType::Vec {
+    if package.calendar_type != nineto5_lang::MemoryType::Vec {
         return Ok(());
     }
     let requested = package
         .source_map
         .schedules
-        .get(package.source_map.entry as usize)
+        .get(usize::try_from(package.source_map.entry).unwrap_or(usize::MAX))
         .and_then(|schedule| schedule.header.calendar_type);
-    if requested == Some(nineto5_lang::CalendarType::Vec) {
+    if requested == Some(nineto5_lang::MemoryType::Vec) {
         return Ok(());
     }
-    let target = requested.unwrap_or(nineto5_lang::CalendarType::Calendar32k);
+    let target = requested.unwrap_or(nineto5_lang::MemoryType::Calendar32k);
     crate::print_calendar_metadata_with_limits(package, crate::CalendarLimits::for_type(target));
     println!();
     let reason = if requested.is_some() {

@@ -65,7 +65,7 @@ pub fn week_of_label(monday: i64) -> String {
 
 /// Proleptic-Gregorian (year, month 1-based, day) for a day index from 0001-01-01.
 pub fn civil_from_days(z: i64) -> (i64, i64, i64) {
-    let (year, month, day) = nineto5_core::date::civil_from_days(z as i32);
+    let (year, month, day) = nineto5_core::date::civil_from_days(z.max(0) as u32);
     (i64::from(year), i64::from(month), i64::from(day))
 }
 

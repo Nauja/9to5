@@ -1,12 +1,12 @@
 //! Display-oriented helpers for compiled packages.
 
-use nineto5_core::{CalendarDay, U14, U7, U7_MAX};
+use nineto5_core::{CalendarDay, U7_MAX, u7, u14};
 use nineto5_lang::{Label, Memory, Package};
 
 /// Convenience operations used by SCK metadata views and diagnostics.
 pub trait PackageDisplay {
-    fn get_byte(&self, day: i32) -> U7;
-    fn get_day(&self, day: i32) -> Option<U14>;
+    fn get_byte(&self, day: i32) -> u7;
+    fn get_day(&self, day: i32) -> Option<u14>;
     fn schedule(&self) -> &nineto5_lang::Schedule;
     fn schedule_named(&self, name: &str) -> Option<&nineto5_lang::Schedule>;
     fn label_index(&self, qualified_name: &str) -> Option<CalendarDay>;
@@ -16,7 +16,7 @@ pub trait PackageDisplay {
 }
 
 impl PackageDisplay for Package {
-    fn get_byte(&self, day: i32) -> U7 {
+    fn get_byte(&self, day: i32) -> u7 {
         if day < 0 {
             return 0;
         }
@@ -30,18 +30,18 @@ impl PackageDisplay for Package {
         }
         self.rom
             .get(day)
-            .map(|word| (word & U14::from(U7_MAX)) as U7)
+            .map(|word| (word & u14::from(U7_MAX)) as u7)
             .unwrap_or(0)
     }
 
-    fn get_day(&self, _day: i32) -> Option<U14> {
+    fn get_day(&self, _day: i32) -> Option<u14> {
         None
     }
 
     fn schedule(&self) -> &nineto5_lang::Schedule {
         self.source_map
             .schedules
-            .get(self.source_map.entry as usize)
+            .get(usize::try_from(self.source_map.entry).unwrap_or(usize::MAX))
             .expect("entry schedule is not loaded")
     }
 

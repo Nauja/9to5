@@ -51,7 +51,10 @@ fn main() {
     println!("{INSTRUCTION_COUNT} BookData instructions per run, {RUNS_PER_SAMPLE} runs/sample");
     println!("median sample: {}", format_duration(median));
     println!("{ns_per_instruction:.1} ns/instruction");
-    println!("{:.2} million instructions/second", instructions_per_second / 1_000_000.0);
+    println!(
+        "{:.2} million instructions/second",
+        instructions_per_second / 1_000_000.0
+    );
 }
 
 fn format_duration(duration: Duration) -> String {

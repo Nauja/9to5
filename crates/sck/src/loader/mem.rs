@@ -4,11 +4,11 @@ use std::collections::BTreeMap;
 use std::io::Cursor;
 use std::path::Path;
 
-use nineto5_ast::{parse_schedule, AstNode, SourceSchedule, SourceScheduleHeader};
+use nineto5_ast::{AstNode, SourceSchedule, SourceScheduleHeader, parse_schedule};
 
-use crate::loader::error::PackerError;
-use crate::loader::schedule::{default_schedule_loader, HomeScheduleLoader, ScheduleLoader};
 use crate::loader::Packer;
+use crate::loader::error::PackerError;
+use crate::loader::schedule::{HomeScheduleLoader, ScheduleLoader, default_schedule_loader};
 
 /// SourceSchedule source plus an optional map of `schedules:` dependency sources.
 ///

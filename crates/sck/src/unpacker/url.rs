@@ -4,9 +4,9 @@ use std::io::Read;
 
 use nineto5_lang::Package;
 
-use crate::unpacker::decode::{calendar_from_bytes, PackageKind};
-use crate::unpacker::error::UnpackError;
 use crate::unpacker::Unpacker;
+use crate::unpacker::decode::{PackageKind, calendar_from_bytes};
+use crate::unpacker::error::UnpackError;
 
 /// Unpacker whose package is fetched from an `http(s)` URL.
 #[derive(Debug, Clone)]

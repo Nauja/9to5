@@ -337,7 +337,6 @@ fn b64_value(c: u8) -> Option<u8> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use nineto5_lang::{Calendar, Calendar32k, SourceMap};
 
     fn minimal_png() -> Vec<u8> {
         // 1Ã—1 transparent PNG (valid PNG with IHDR, IDAT, IEND)
@@ -364,25 +363,13 @@ mod tests {
     #[test]
     fn embed_no_iend_returns_error() {
         let png = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
-        assert!(embed_calendar_buffer(
-            &png,
-            &Package::new(
-                nineto5_lang::CalendarType::Calendar32k,
-                Calendar32k::default().as_u14_words().to_vec(),
-                SourceMap::default()
-            )
-        )
-        .is_err());
+        assert!(embed_calendar_buffer(&png, &Package::default()).is_err());
     }
 
     #[test]
     fn embed_calendar_buffer_roundtrips_calendar_bytes() {
         let png = minimal_png();
-        let package = Package::new(
-            nineto5_lang::CalendarType::Calendar32k,
-            Calendar32k::default().as_u14_words().to_vec(),
-            SourceMap::default(),
-        );
+        let package = Package::default();
         let embedded = embed_calendar_buffer(&png, &package).unwrap();
         let recovered = load_calendar_buffer(&embedded).unwrap();
         assert_eq!(recovered.to_bytes().unwrap(), package.to_bytes().unwrap());

@@ -24,7 +24,7 @@ machine executes the linear instruction stream from its entry address; branch
 and call instructions jump directly to code-label addresses. Source dates and
 hour slots do not control run-time stepping.
 
-The SCK lays out the type descriptors and spans, label table, and program in the
+The SCK lays out the type descriptors, label table, and program in the
 calendar image. The program contains the instruction stream, while writable
 data and the stack occupy separate RAM. Labels resolve to either instruction
 addresses or writable data addresses. Source maps retain optional source

@@ -138,8 +138,14 @@ where
         .ignore_then(field.clone())
         .map(|field| vec![RecordPathStep::Field(field)]);
     let pointer_field_step = just(b"->".as_slice())
-        .ignore_then(field)
-        .map(|field| vec![RecordPathStep::Dereference, RecordPathStep::Field(field)]);
+        .ignore_then(field.or_not())
+        .map(|field| {
+            let mut steps = vec![RecordPathStep::Dereference];
+            if let Some(field) = field {
+                steps.push(RecordPathStep::Field(field));
+            }
+            steps
+        });
     let path_step = choice((pointer_field_step, index.map(|step| vec![step]), field_step));
     let type_name = any()
         .filter(|c: &u8| c.is_ascii_alphanumeric() || *c == b'_')

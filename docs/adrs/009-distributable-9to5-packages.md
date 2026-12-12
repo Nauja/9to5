@@ -44,9 +44,7 @@ to the named side. The ROM image contains:
 ```text
 lower addresses
 ┌───────────────────────────────────┐
-│ Type descriptors                  │  profile-defined fixed capacity
-├───────────────────────────────────┤
-│ Type spans                        │  one U14 per type-table entry
+│ Type descriptors                  │  two U14 words per type slot
 ├───────────────────────────────────┤
 │ Label-to-calendar-day table       │  profile-defined fixed capacity
 ├───────────────────────────────────┤

@@ -3,7 +3,7 @@
 use crate::std::string::String;
 use crate::std::vec::Vec;
 use hashbrown::HashMap;
-use nineto5_core::{CalendarDay, U14};
+use nineto5_core::{u14, CalendarDay, SourceDay};
 use serde::{Deserialize, Serialize};
 
 /// A serializable value retained from an unmodeled schedule-header entry.
@@ -33,7 +33,7 @@ impl ScheduleHeaderValue {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[repr(C)]
 pub struct InstructionRef {
-    pub word_offset: Option<U14>,
+    pub word_offset: Option<u14>,
 }
 
 impl InstructionRef {
@@ -64,7 +64,7 @@ pub struct ScheduleHeader {
     pub version: Option<String>,
     /// Optional calendar memory profile declared by this schedule.
     #[serde(default)]
-    pub calendar_type: Option<crate::CalendarType>,
+    pub calendar_type: Option<crate::MemoryType>,
     /// Header entries retained for embedding hosts to interpret.
     #[serde(default)]
     pub extra: HashMap<String, ScheduleHeaderValue>,
@@ -83,14 +83,14 @@ pub struct Schedule {
     pub start: CalendarDay,
     /// Contiguous reserved length `[start, start + span)`.
     #[serde(default)]
-    pub span: u32,
+    pub span: u14,
     /// Full authored `.9t5` (YAML header + body), when available.
     #[serde(default)]
     pub source: Option<String>,
     /// Authored source-calendar day corresponding to the first compiled day.
     /// Kept last so older serialized schedules can omit this metadata.
     #[serde(default)]
-    pub source_start_day: u32,
+    pub source_start_day: SourceDay,
 }
 
 impl Schedule {
@@ -99,17 +99,17 @@ impl Schedule {
     }
 
     /// Exclusive end day of this schedule's reserved region.
-    pub fn end(&self) -> i32 {
-        self.start_day().saturating_add(self.span as i32)
+    pub fn end(&self) -> CalendarDay {
+        self.start.saturating_add(self.span)
     }
 
-    /// Compiled start address as a signed index for calendar range operations.
-    pub fn start_day(&self) -> i32 {
-        i32::from(self.start)
+    /// First compiled calendar day in this schedule's reserved region.
+    pub fn start_day(&self) -> CalendarDay {
+        self.start
     }
 
     /// Whether `day` lies in `[start, start + span)`.
-    pub fn contains_day(&self, day: i32) -> bool {
+    pub fn contains_day(&self, day: CalendarDay) -> bool {
         day >= self.start_day() && day < self.end()
     }
 }

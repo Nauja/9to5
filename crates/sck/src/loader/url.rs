@@ -3,11 +3,11 @@
 use std::io::Read;
 use std::path::Path;
 
-use nineto5_ast::{parse_schedule, SourceScheduleHeader};
+use nineto5_ast::{SourceScheduleHeader, parse_schedule};
 
-use crate::loader::error::PackerError;
-use crate::loader::schedule::{default_schedule_loader, HomeScheduleLoader, ScheduleLoader};
 use crate::loader::Packer;
+use crate::loader::error::PackerError;
+use crate::loader::schedule::{HomeScheduleLoader, ScheduleLoader, default_schedule_loader};
 use crate::loader::{normalize_schedule_lookup_name, schedule_name_from_slug};
 
 /// A loader whose entry schedule is a remote `.9t5` URL.

@@ -26,13 +26,13 @@ use hal::pac;
 #[cfg(not(feature = "embedded-calendar"))]
 use hal::spi::Spi;
 use hal::uart::{DataBits, StopBits, UartConfig, UartPeripheral};
-use nineto5_core::U7;
+use nineto5_core::u7;
 #[cfg(not(feature = "embedded-calendar"))]
 use nineto5_lang::SD_BLOCK_SIZE;
 use nineto5_lang::{
-    EmbeddedReadService, GpioService, Machine, MachineOptions, MachineStatus,
-    Memory, MemoryError, PrintService, ReadService, SdBlockDevice, SdMemory, SyscallFlow,
-    SyscallHandler, SyscallHandlerBuilder, TimeService, WritePrintServiceBuilder,
+    EmbeddedReadService, EmptyCalendarCustomTypeRegistry, GpioService, Machine, MachineOptions,
+    MachineStatus, Memory, MemoryError, PrintService, ReadService, SdBlockDevice, SdMemory,
+    SyscallFlow, SyscallHandler, SyscallHandlerBuilder, TimeService, WritePrintServiceBuilder,
 };
 use panic_halt as _;
 use rp2040_hal as hal;
@@ -114,23 +114,27 @@ struct PicoGpioService {
 
 impl PicoGpioService {
     fn new(pins: [PicoGpioPin; 30]) -> Self {
-        Self { pins: core::cell::RefCell::new(pins) }
+        Self {
+            pins: core::cell::RefCell::new(pins),
+        }
     }
 }
 
 impl GpioService for PicoGpioService {
-    fn get(&self, pin: U7) -> bool {
-        self.pins.borrow_mut().get_mut(usize::from(pin))
+    fn get(&self, pin: u7) -> bool {
+        self.pins
+            .borrow_mut()
+            .get_mut(usize::from(pin))
             .is_some_and(|pin| pin.is_high().unwrap_or(false))
     }
 
-    fn set(&self, pin: U7, high: bool) {
+    fn set(&self, pin: u7, high: bool) {
         if let Some(pin) = self.pins.borrow_mut().get_mut(usize::from(pin)) {
             pin.set_output(high);
         }
     }
 
-    fn release(&self, pin: U7) {
+    fn release(&self, pin: u7) {
         if let Some(pin) = self.pins.borrow_mut().get_mut(usize::from(pin)) {
             pin.release();
         }
@@ -519,12 +523,12 @@ impl PicoGpioPin {
         *self = match current {
             PicoGpioPin::Reserved => PicoGpioPin::Reserved,
             PicoGpioPin::Input(input) => PicoGpioPin::Input(input),
-            PicoGpioPin::Output(output) => match output
-                .try_into_function::<hal::gpio::FunctionSioInput>()
-            {
-                Ok(input) => PicoGpioPin::Input(input),
-                Err(output) => PicoGpioPin::Output(output),
-            },
+            PicoGpioPin::Output(output) => {
+                match output.try_into_function::<hal::gpio::FunctionSioInput>() {
+                    Ok(input) => PicoGpioPin::Input(input),
+                    Err(output) => PicoGpioPin::Output(output),
+                }
+            }
         };
     }
 }
@@ -550,7 +554,7 @@ impl<C: PicoClockService> TimeService for PicoTimeService<C> {
         self.clock.utc_seconds_since_midnight()
     }
 
-    fn sleep_ms(&self, millis: nineto5_core::U14) {
+    fn sleep_ms(&self, millis: nineto5_core::u14) {
         // RP2040 runs at the configured 125 MHz system clock.
         cortex_m::asm::delay(u32::from(millis).saturating_mul(125_000));
     }
@@ -577,7 +581,7 @@ impl<P: PrintService, R: ReadService, G: GpioService, T: TimeService>
 
     fn dispatch<M: Memory>(
         &self,
-        id: nineto5_core::U14,
+        id: nineto5_core::u14,
         machine: &mut Machine<M>,
     ) -> Result<Option<SyscallFlow>, nineto5_lang::MachineError> {
         if let Some(result) = self.dispatch_extra(id, machine)? {
@@ -597,7 +601,7 @@ impl<P: PrintService, R: ReadService, G: GpioService, T: TimeService>
 
     fn dispatch_extra<M: Memory>(
         &self,
-        _id: nineto5_core::U14,
+        _id: nineto5_core::u14,
         _machine: &mut Machine<M>,
     ) -> Result<Option<SyscallFlow>, nineto5_lang::MachineError> {
         Ok(None)
@@ -756,6 +760,7 @@ fn main() -> ! {
     }
     let print_service = WritePrintServiceBuilder::default()
         .writer(uart_writer)
+        .custom_type_registry(EmptyCalendarCustomTypeRegistry)
         .build()
         .expect("UART output is configured");
     let read_service = EmbeddedReadService::new(uart_reader);

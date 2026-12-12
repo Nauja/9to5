@@ -5,28 +5,24 @@ use crate::{
     syscalls::CliSyscallHandler,
     value_format::format_value_at,
 };
-use anyhow::{anyhow, bail, Context, Result};
-use nineto5_core::{CalendarDay, U14};
-use nineto5_lang::{CalendarValueType, Machine, MachineOptions, MachineStatus, Memory, Package};
+use anyhow::{Context, Result, anyhow, bail};
+use nineto5_core::CalendarDay;
+use nineto5_lang::{CalendarType, Machine, MachineOptions, MachineStatus, Memory, Package, Stack};
 use nineto5_sck::{compile_packer, packer_from_path_with_home, unpack_path};
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::{
     collections::HashSet,
     fmt::Write as FmtWrite,
     io::{self, BufRead, Write},
     path::PathBuf,
-    sync::{mpsc, Arc, Mutex},
+    sync::{Arc, Mutex, mpsc},
 };
 
-fn machine_error_message<M: Memory>(memory: &M, error: nineto5_lang::MachineError) -> String {
+fn machine_error_message(error: nineto5_lang::MachineError) -> String {
     let mut message = String::new();
-    let _ =
-        nineto5_lang::write_machine_error_with(&mut message, error, |output, index| {
-            match memory.get_type(index) {
-                Ok(kind) => write!(output, "{kind:?}"),
-                Err(_) => write!(output, "type index {index}"),
-            }
-        });
+    let _ = nineto5_lang::write_machine_error_with(&mut message, error, |output, descriptor| {
+        write!(output, "{descriptor:?}")
+    });
     message
 }
 
@@ -133,15 +129,15 @@ impl Session {
         let source_map = &package.source_map;
         let entry = source_map
             .schedules
-            .get(source_map.entry as usize)
+            .get(usize::try_from(source_map.entry).unwrap_or(usize::MAX))
             .context("The calendar has no entry schedule")?;
         let executable_lines: HashSet<_> = source_map
             .days
             .iter()
-            .filter(|(day, _)| (entry.start_day()..entry.end()).contains(&i32::from(**day)))
+            .filter(|(day, _)| entry.contains_day(**day))
             .flat_map(|(_, day)| &day.slots)
             .filter(|slot| slot.instruction != 0 && slot.source.line_no != 0)
-            .map(|slot| u64::from(slot.source.line_no))
+            .map(|slot| u64::try_from(slot.source.line_no).unwrap_or(u64::MAX))
             .collect();
         let package_source = if is_package {
             if entry.source.is_none() {
@@ -150,7 +146,9 @@ impl Session {
                 );
             }
             if executable_lines.is_empty() {
-                bail!("This package has no executable source locations. Pack it with a source map to debug it.");
+                bail!(
+                    "This package has no executable source locations. Pack it with a source map to debug it."
+                );
             }
             Some(
                 args["packageSourceUri"]
@@ -227,9 +225,10 @@ impl Session {
         let map = &self.machine.memory.source_map;
         let (day, hour) = slot_for_program_counter(map, pc)?;
         let instruction = map.source_for_slot(day, hour)?;
-        let index = map.schedules.iter().position(|schedule| {
-            (schedule.start_day()..schedule.end()).contains(&i32::from(day))
-        })?;
+        let index = map
+            .schedules
+            .iter()
+            .position(|schedule| schedule.contains_day(day))?;
         Some((index, instruction.line_no, instruction.raw.as_str()))
     }
 
@@ -244,7 +243,7 @@ impl Session {
                     frame["name"] = json!(raw);
                     frame["line"] = json!(line);
                     frame["column"] = json!(1);
-                    frame["source"] = if schedule == map.entry as usize {
+                    frame["source"] = if u32::try_from(schedule).ok() == Some(map.entry) {
                         self.package_source.as_ref().map_or_else(
                             || json!({"name":self.program.file_name(), "path":self.program}),
                             |source| json!({"name":self.program.file_name(), "path":source}),
@@ -295,7 +294,7 @@ impl Session {
                     protocol.event("terminated", json!({}))?;
                     return Ok(true);
                 }
-                let message = machine_error_message(&self.machine.memory, *error);
+                let message = machine_error_message(*error);
                 self.execution = None;
                 self.stopped_on_error = true;
                 protocol.event("stopped", json!({"reason":"exception", "text":message, "threadId":1, "allThreadsStopped":true}))?;
@@ -307,8 +306,8 @@ impl Session {
             }
             let at_breakpoint = self.location(self.machine.instruction_pointer).is_some_and(
                 |(schedule, line, _)| {
-                    schedule == self.machine.memory.source_map.entry as usize
-                        && self.breakpoints.contains(&u64::from(line))
+                    u32::try_from(schedule).ok() == Some(self.machine.memory.source_map.entry)
+                        && u64::try_from(line).is_ok_and(|line| self.breakpoints.contains(&line))
                 },
             );
             if at_breakpoint && !std::mem::take(&mut self.skip_breakpoint) {
@@ -345,13 +344,12 @@ impl Session {
     }
 
     fn data_labels(&self) -> Vec<Value> {
-        let memory = &self.machine.memory;
-        let map = &memory.source_map;
+        let map = &self.machine.memory.source_map;
         let mut labels: Vec<_> = map
             .labels
             .iter()
             .filter_map(|(&index, metadata)| {
-                let label = memory.get_label(index).ok()?;
+                let label = self.machine.get_label(index).ok()?;
                 metadata.is_data.then_some((metadata, label))
             })
             .collect();
@@ -366,7 +364,7 @@ impl Session {
                 };
                 json!({
                     "name":name,
-                    "value":self.format_stored_value(label.day, label.kind.into()),
+                    "value":self.format_stored_value(label.day, label.kind),
                     "evaluateName":metadata.name,
                     "variablesReference":0
                 })
@@ -374,30 +372,63 @@ impl Session {
             .collect()
     }
 
-    fn format_stored_value(&self, address: CalendarDay, type_index: U14) -> String {
-        let memory = &self.machine.memory;
-        let kind = memory.get_type(type_index).ok();
-        let is_text = kind == Some(CalendarValueType::Char)
+    fn format_stored_value(
+        &self,
+        address: CalendarDay,
+        type_index: nineto5_lang::CalendarTypeIndex,
+    ) -> String {
+        let source_map = &self.machine.memory.source_map;
+        let kind = self.machine.get_type(type_index).ok();
+        let is_text = kind.is_some_and(|kind| kind.is_char())
             || kind
-                .and_then(CalendarValueType::array_element)
-                .and_then(|element| memory.get_type(element.into()).ok())
-                == Some(CalendarValueType::Char);
-        match format_value_at(address, type_index, memory, &memory.source_map.record_types) {
+                .and_then(|kind| kind.array_element())
+                .and_then(|element| self.machine.get_type(element).ok())
+                .is_some_and(|kind| kind.is_char());
+        match format_value_at(address, type_index, &self.machine, &source_map.record_types) {
             Ok(value) if is_text => format!("{value:?}"),
             Ok(value) => value,
-            Err(error) => format!("<{}>", machine_error_message(memory, error)),
+            Err(error) => format!("<{}>", machine_error_message(error)),
         }
     }
 
     fn operand_stack(&self) -> Result<Value> {
-        let entries = self
-            .machine
-            .operand_stack_entries()
-            .map_err(|error| anyhow!(machine_error_message(&self.machine.memory, error)))?;
-        let used = self.machine.memory.stack_pointer_start() - self.machine.stack_pointer;
+        let end = self.machine.stack_pointer_start();
+        let mut payload = self.machine.position();
+        if payload > end {
+            bail!("invalid operand stack position");
+        }
+        let mut entries = Vec::new();
+        while payload < end {
+            let address = payload
+                .checked_sub(1)
+                .ok_or_else(|| anyhow!("invalid operand stack position"))?;
+            let type_index = self
+                .machine
+                .read_ram_byte(address)
+                .map_err(|error| anyhow!("{error:?}"))?;
+            let kind = self
+                .machine
+                .get_type(type_index)
+                .map_err(|error| anyhow!("{error:?}"))?;
+            let next = usize::from(address) + usize::from(kind.value_span().max(1)) + 1;
+            if next > usize::from(end) {
+                bail!("invalid operand stack value span");
+            }
+            entries.push((address, type_index));
+            if next == usize::from(end) {
+                break;
+            }
+            payload = CalendarDay::try_from(next + 1)
+                .map_err(|_| anyhow!("invalid operand stack position"))?;
+        }
+        let used = if entries.is_empty() {
+            0
+        } else {
+            self.machine.stack_pointer_start() - self.machine.position() + 1
+        };
         let mut variables = vec![
             json!({"name":"Value count", "value":entries.len().to_string(), "variablesReference":0}),
-            json!({"name":"Size", "value":format!("{used} U7 bytes"), "variablesReference":0}),
+            json!({"name":"Size", "value":format!("{used} u7 bytes"), "variablesReference":0}),
         ];
         variables.extend(
             entries
@@ -418,8 +449,7 @@ impl Session {
         let expression = args["expression"].as_str().unwrap_or("").trim();
         let address_expression = expression.strip_prefix('&').map(str::trim);
         let path = address_expression.unwrap_or(expression);
-        let memory = &self.machine.memory;
-        let map = &memory.source_map;
+        let map = &self.machine.memory.source_map;
         let parts: Vec<_> = path.split('.').collect();
         let (mut label, mut consumed) = (None, 0);
         for prefix_len in (1..=parts.len()).rev() {
@@ -434,7 +464,7 @@ impl Session {
                     })
                 })
                 .map(|(&index, _)| index);
-            if let Some(found) = index.and_then(|index| memory.get_label(index).ok()) {
+            if let Some(found) = index.and_then(|index| self.machine.get_label(index).ok()) {
                 if address_expression.is_some() || found.kind != 0 {
                     label = Some(found);
                     consumed = prefix_len;
@@ -450,12 +480,19 @@ impl Session {
             }
         })?;
         let mut address = label.day;
-        let mut type_index: U14 = label.kind.into();
+        let mut type_index = label.kind;
         for field_name in &parts[consumed..] {
-            let record_id = memory
+            let record_id = self
+                .machine
                 .get_type(type_index)
                 .ok()
-                .and_then(CalendarValueType::record_index)
+                .and_then(|kind| {
+                    if kind.is_generic_record() {
+                        Some(u8::from(type_index))
+                    } else {
+                        None
+                    }
+                })
                 .context("Watch field path traverses a non-record value")?;
             let field = map
                 .record_types
@@ -465,7 +502,8 @@ impl Session {
             address = address
                 .checked_add(field.offset)
                 .context("Watch field address overflow")?;
-            type_index = field.kind;
+            type_index = nineto5_lang::CalendarTypeIndex::try_from(field.kind)
+                .context("Watch field has an invalid type index")?;
         }
         if address_expression.is_some() {
             return Ok(json!({"result":address.to_string(), "type":"u14", "variablesReference":0}));
@@ -503,7 +541,7 @@ impl Session {
                         machine.instruction_pointer.to_string(),
                     ),
                     ("Data pointer", machine.data_pointer.to_string()),
-                    ("Stack pointer", machine.stack_pointer.to_string()),
+                    ("Stack pointer", machine.position().to_string()),
                     ("Steps", machine.steps.to_string()),
                 ];
                 let variables: Vec<_> = values

@@ -6,7 +6,7 @@
 ## Context
 
 The runtime and compiler need a compact, predictable memory image. Using
-growing vectors for type descriptors, type spans, and labels would make the
+growing vectors for type descriptors and labels would make the
 image's size depend on allocation and add overhead. Const-generic capacities
 make the section sizes explicit for each calendar image. The `Calendar16k`
 layout uses 128 types and 1,024 labels. Base profiles allocate 80% of storage
@@ -17,9 +17,11 @@ where dynamic allocation and wasted space are costly.
 ## Decision
 
 Lay out the calendar in sections whose sizes follow its const parameters.
-Store type descriptors and their spans first, then parallel label-address and
-label-type tables, then the ROM program, and finally the metadata section. The
-metadata stores the entry instruction address (`start_address`). Keeping it
+Store four-byte type descriptors first, then parallel label-address and
+label-type tables, then the ROM program, and finally the metadata section. Each
+descriptor contains a one-byte tag, one-byte payload, and U14 storage span, so
+each type slot occupies two U14 words. Metadata stores the entry instruction
+address (`start_address`). Keeping it
 last allows future metadata words to be appended without shifting tables or
 code addresses.
 The program contains opcode words. The source map contains one calendar address
@@ -41,9 +43,7 @@ prefix. The stack uses the same prefix-plus-payload byte encoding.
 ```text
 low addresses
 ┌────────────────────────────────────┐
-│ Types       128 words              │  type descriptors
-├────────────────────────────────────┤
-│ Type spans  128 words              │  value size for each type
+│ Types       256 words              │  128 four-byte descriptors
 ├────────────────────────────────────┤
 │ Label addresses 1,024 words        │  label index → word or RAM byte offset
 ├────────────────────────────────────┤

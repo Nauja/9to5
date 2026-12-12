@@ -9,9 +9,7 @@ capacity evenly.
 ```text
 lower addresses
 ┌────────────────────────────────────┐
-│ Type descriptors         N words   │  one per type index
-├────────────────────────────────────┤
-│ Type spans               N words   │  one per type index
+│ Type descriptors         2N words  │  four-byte descriptor per type index
 ├────────────────────────────────────┤
 │ Label addresses          L words   │  word addresses or RAM byte offsets
 ├────────────────────────────────────┤
@@ -81,17 +79,11 @@ program beneath the ROM subsection:
 
 ## Type spans
 
-Each type index has a corresponding span word. It records how many payload
-bytes a value of that type occupies, allowing the runtime to advance across
-arrays, records, and other multi-byte values without recalculating their layouts. A
-separate table keeps this lookup direct: the type index selects both its
-descriptor and its span.
-
-The span table has exactly as many entries as the descriptor table. It cannot
-grow independently, and every available type slot consumes one word in each
-table even when that type is not used by a value. This spends a small, fixed
-amount of space so the runtime can find a value's size directly from its type
-index.
+Each descriptor is four bytes: a tag, a payload byte, and a U14 storage span.
+Thus each type slot occupies two ROM words. Primitive spans are defined by
+their type; array and record descriptors carry their payload span. The runtime
+reads the descriptor by type index and gets its span from that same entry, so
+there is no separate span table.
 
 The type listing shows each type's span, as in `Point 2B`:
 

@@ -4,14 +4,14 @@
 use core::cell::RefCell;
 #[cfg(feature = "embedded")]
 use embedded_hal::digital::{InputPin, OutputPin};
-use nineto5_core::U7;
+use nineto5_core::u7;
 
 pub trait GpioService {
-    fn get(&self, pin: U7) -> bool;
-    fn set(&self, pin: U7, high: bool);
+    fn get(&self, pin: u7) -> bool;
+    fn set(&self, pin: u7, high: bool);
 
     /// Stop driving a pin and return it to input mode, when supported.
-    fn release(&self, _pin: U7) {}
+    fn release(&self, _pin: u7) {}
 }
 
 /// Default GPIO service for hosts without GPIO support.
@@ -19,11 +19,11 @@ pub trait GpioService {
 pub struct NullGpioService;
 
 impl GpioService for NullGpioService {
-    fn get(&self, _pin: U7) -> bool {
+    fn get(&self, _pin: u7) -> bool {
         false
     }
 
-    fn set(&self, _pin: U7, _high: bool) {}
+    fn set(&self, _pin: u7, _high: bool) {}
 }
 
 /// GPIO service backed by a fixed-size array of host-provided pins.
@@ -46,14 +46,14 @@ impl<P, const N: usize> HalGpioService<P, N> {
 
 #[cfg(feature = "embedded")]
 impl<P: InputPin + OutputPin, const N: usize> GpioService for HalGpioService<P, N> {
-    fn get(&self, pin: U7) -> bool {
+    fn get(&self, pin: u7) -> bool {
         self.pins
             .borrow_mut()
             .get_mut(usize::from(pin))
             .is_some_and(|pin| pin.is_high().unwrap_or(false))
     }
 
-    fn set(&self, pin: U7, high: bool) {
+    fn set(&self, pin: u7, high: bool) {
         if let Some(pin) = self.pins.borrow_mut().get_mut(usize::from(pin)) {
             if high {
                 let _ = pin.set_high();

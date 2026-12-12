@@ -9,10 +9,10 @@ use std::sync::OnceLock;
 use nineto5_ast::{
     dump::format_schedule,
     parse_schedule,
-    parser::{is_label_name, is_record_field_type_name, parse_schedule_header, ParseError},
+    parser::{ParseError, is_label_name, is_record_field_type_name, parse_schedule_header},
 };
-use nineto5_sck::{schedule_name_from_slug, HomeScheduleLoader, SourcePacker};
-use serde_json::{json, Value};
+use nineto5_sck::{HomeScheduleLoader, SourcePacker, schedule_name_from_slug};
+use serde_json::{Value, json};
 
 #[derive(Clone)]
 struct Document {
@@ -273,9 +273,14 @@ fn publish_diagnostics(writer: &mut impl Write, uri: &str, doc: &Document) -> io
                             .as_deref()
                             .is_none_or(|schedule| diagnostic.schedule == schedule)
                     }) {
-                        let line = diagnostic.location.line_no.saturating_sub(1) as usize;
+                        let line = diagnostic.location.line_no.saturating_sub(1);
                         diagnostics.push(json!({
-                            "range":source_range(&doc.text, line, diagnostic.location.column, diagnostic.location.length),
+                            "range":source_range(
+                                &doc.text,
+                                usize::try_from(line).unwrap_or(usize::MAX),
+                                usize::try_from(diagnostic.location.column).unwrap_or(usize::MAX),
+                                usize::try_from(diagnostic.location.length).unwrap_or(usize::MAX),
+                            ),
                             "severity":1,
                             "source":"9to5",
                             "message":diagnostic.message
@@ -285,9 +290,14 @@ fn publish_diagnostics(writer: &mut impl Write, uri: &str, doc: &Document) -> io
                     error.downcast_ref::<nineto5_sck::StackVerificationError>()
                 {
                     if let Some(source) = &error.source {
-                        let line = source.line.saturating_sub(1) as usize;
+                        let line = source.line.saturating_sub(1);
                         diagnostics.push(json!({
-                            "range":source_range(&doc.text, line, source.column, source.length),
+                            "range":source_range(
+                                &doc.text,
+                                usize::try_from(line).unwrap_or(usize::MAX),
+                                usize::try_from(source.column).unwrap_or(usize::MAX),
+                                usize::try_from(source.length).unwrap_or(usize::MAX),
+                            ),
                             "severity":1,
                             "source":"9to5",
                             "message":error.message
@@ -318,11 +328,11 @@ fn scalar_column_to_utf16(line: &str, column: usize) -> usize {
     line.chars().take(column).map(char::len_utf16).sum()
 }
 
-fn source_range(text: &str, line: usize, column: u32, length: u32) -> Value {
+fn source_range(text: &str, line: usize, column: usize, length: usize) -> Value {
     let source = line_at(text, line).unwrap_or_default();
-    let column = column.saturating_sub(1) as usize;
+    let column = column.saturating_sub(1);
     let start = scalar_column_to_utf16(source, column);
-    let end = scalar_column_to_utf16(source, column.saturating_add(length.max(1) as usize));
+    let end = scalar_column_to_utf16(source, column.saturating_add(length.max(1)));
     json!({"start":{"line":line,"character":start},"end":{"line":line,"character":end}})
 }
 
@@ -777,10 +787,10 @@ fn completions(text: &str, _line: usize, _character: usize) -> Vec<Value> {
         ("char", 7),
         ("label", 7),
         ("type", 7),
-        ("u7", 7),
-        ("i7", 7),
-        ("u14", 7),
-        ("i14", 7),
+        ("U7", 7),
+        ("I7", 7),
+        ("U14", 7),
+        ("I14", 7),
         ("f14", 7),
     ];
     let mut items: Vec<Value> = WORDS
@@ -853,38 +863,72 @@ fn keyword_help(word: &str) -> Option<&'static str> {
     Some(match word {
         "halt" => "`halt [if condition]` stops execution when its condition passes.",
         "return" => "`return [if condition]` restores the caller's execution context.",
-        "on" => "`on address` selects the data pointer target, including an indexed element or record field.",
-        "book" => "`book [value | address]` writes a value or copies data to the data pointer. Bare `book` marks the target occupied. `book not` and `book flip` perform logical negation and bitwise complement.",
-        "overbook" => "`overbook [value | address]` adds to the integer at the data pointer. With no operand it adds one.",
-        "underbook" => "`underbook [value | address]` subtracts from the integer at the data pointer. With no operand it subtracts one.",
-        "recur" => "`recur value | address` multiplies the integer at the data pointer by the operand.",
-        "settle" => "`settle [address]` stores the absolute value of the integer at the data pointer or the supplied address back at the data pointer.",
-        "inc" => "`inc address` increments the integer at the address while leaving the data pointer in place.",
-        "dec" => "`dec address` decrements the integer at the address while leaving the data pointer in place.",
+        "on" => {
+            "`on address` selects the data pointer target, including an indexed element or record field."
+        }
+        "book" => {
+            "`book [value | address]` writes a value or copies data to the data pointer. Bare `book` marks the target occupied. `book not` and `book flip` perform logical negation and bitwise complement."
+        }
+        "overbook" => {
+            "`overbook [value | address]` adds to the integer at the data pointer. With no operand it adds one."
+        }
+        "underbook" => {
+            "`underbook [value | address]` subtracts from the integer at the data pointer. With no operand it subtracts one."
+        }
+        "recur" => {
+            "`recur value | address` multiplies the integer at the data pointer by the operand."
+        }
+        "settle" => {
+            "`settle [address]` stores the absolute value of the integer at the data pointer or the supplied address back at the data pointer."
+        }
+        "inc" => {
+            "`inc address` increments the integer at the address while leaving the data pointer in place."
+        }
+        "dec" => {
+            "`dec address` decrements the integer at the address while leaving the data pointer in place."
+        }
         "compare" => "`compare value | address` saves an operand for later conditional branches.",
-        "dispatch" => "`dispatch syscall | address` invokes a named syscall or reads its ID from an address.",
-        "free" => "`free [value | address]` clears a typed value or clears selected bits using a mask.",
-        "merge" => "`merge [only-or | only-and] value | address` combines bits at the data pointer using OR by default, XOR with `only-or`, or AND with `only-and`.",
+        "dispatch" => {
+            "`dispatch syscall | address` invokes a named syscall or reads its ID from an address."
+        }
+        "free" => {
+            "`free [value | address]` clears a typed value or clears selected bits using a mask."
+        }
+        "merge" => {
+            "`merge [only-or | only-and] value | address` combines bits at the data pointer using OR by default, XOR with `only-or`, or AND with `only-and`."
+        }
         "only-or" => "`only-or` selects XOR mode for `merge`.",
         "only-and" => "`only-and` selects intersection mode for `merge`.",
-        "shift" => "`shift [roll] [by value | address]` shifts bits left for positive counts and right for negative counts. Use `roll` to rotate instead. The default count is one.",
+        "shift" => {
+            "`shift [roll] [by value | address]` shifts bits left for positive counts and right for negative counts. Use `roll` to rotate instead. The default count is one."
+        }
         "roll" => "`roll` makes `shift` rotate bits within the pointed-to integer width.",
         "by" => "`by value | address` supplies the count for `shift`.",
-        "handoff" => "`handoff address [if condition]` transfers execution to the target when its condition passes.",
-        "consult" => "`consult address [if condition]` calls the target when its condition passes and saves the caller's execution context.",
-        "swap" => "`swap address` exchanges the scalar at the address with the scalar at the data pointer.",
-        "shelve" => "`shelve [value | address]` pushes a value onto the operand stack. With no operand it uses the data pointer.",
-        "unshelve" => "`unshelve [address | discard | as type]` pops a value into calendar memory or discards it. `as` overrides the type used to read the stack payload.",
+        "handoff" => {
+            "`handoff address [if condition]` transfers execution to the target when its condition passes."
+        }
+        "consult" => {
+            "`consult address [if condition]` calls the target when its condition passes and saves the caller's execution context."
+        }
+        "swap" => {
+            "`swap address` exchanges the scalar at the address with the scalar at the data pointer."
+        }
+        "shelve" => {
+            "`shelve [value | address]` pushes a value onto the operand stack. With no operand it uses the data pointer."
+        }
+        "unshelve" => {
+            "`unshelve [address | discard | as type]` pops a value into calendar memory or discards it. `as` overrides the type used to read the stack payload."
+        }
         "discard" => "`discard` discards the value popped by `unshelve`.",
         "not" => "`not` selects logical negation for `book`.",
         "flip" => "`flip` selects bitwise complement for `book`.",
         "if" => "`if condition` controls whether a halt, return, handoff, or consult is taken.",
         "as" => "`as Type` interprets a value using the specified type.",
         "record" => "`record Name:` declares a record type and its fields.",
-        "u7" => "`u7` is an unsigned 7-bit integer type.",
-        "i7" => "`i7` is a signed 7-bit integer type.",
-        "u14" => "`u14` is an unsigned 14-bit integer type.",
-        "i14" => "`i14` is a signed 14-bit integer type.",
+        "U7" => "`U7` is an unsigned 7-bit integer type.",
+        "I7" => "`I7` is a signed 7-bit integer type.",
+        "U14" => "`U14` is an unsigned 14-bit integer type.",
+        "I14" => "`I14` is a signed 14-bit integer type.",
         "f14" => "`f14` is a 14-bit floating-point type.",
         "bool" => "`bool` is a boolean type.",
         "char" => "`char` is a character type.",
@@ -961,10 +1005,12 @@ mod tests {
             let file = std::fs::read_to_string(target.uri.to_file_path().unwrap()).unwrap();
             let line = file.lines().nth(target.symbol.line).unwrap();
             assert_eq!(&line[target.symbol.start..target.symbol.end], expected);
-            assert!(target.hover(3)["contents"]["value"]
-                .as_str()
-                .unwrap()
-                .contains(expected));
+            assert!(
+                target.hover(3)["contents"]["value"]
+                    .as_str()
+                    .unwrap()
+                    .contains(expected)
+            );
         }
     }
 
@@ -986,14 +1032,18 @@ mod tests {
 
     #[test]
     fn resolves_record_types_and_schedule_labels() {
-        let text = "record Point:\n  u7 x\n\nMon 30 Nov 2026 Start:\n  on Position\nPoint Position = Point(x=2)\n";
+        let text = "record Point:\n  U7 x\n\nMon 30 Nov 2026 Start:\n  on Position\nPoint Position = Point(x=2)\n";
         let found = symbols(text);
-        assert!(found
-            .iter()
-            .any(|symbol| symbol.name == "Point" && symbol.kind == 5));
-        assert!(found
-            .iter()
-            .any(|symbol| symbol.name == "Start" && symbol.kind == 13));
+        assert!(
+            found
+                .iter()
+                .any(|symbol| symbol.name == "Point" && symbol.kind == 5)
+        );
+        assert!(
+            found
+                .iter()
+                .any(|symbol| symbol.name == "Start" && symbol.kind == 13)
+        );
         let position_line = 4;
         let position_column = text
             .lines()

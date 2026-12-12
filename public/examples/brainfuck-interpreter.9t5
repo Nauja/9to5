@@ -1,21 +1,22 @@
-name: BrainfuckInterpreter
-author: 9to5
-blurb: Interpret Brainfuck from stdin with a full calendar tape
+name: "BrainfuckInterpreter"
+author: "9to5"
+blurb: "Interpret Brainfuck from stdin with a full calendar tape"
 ---
 # When prompted, enter the Brainfuck program to interpret as the first input line.
 # The first input line is buffered in the Source byte array. Bytes after its
 # newline remain on stdin for the Brainfuck `,` instruction. Source pointers
 # are offsets into that array, so the interpreter can read any source byte
 # without treating a day address as a label-table index.
-
 # Interpreter instructions begin at address zero.
-Mon 30 Nov 2026 SourceRead:
+Mon 30 Nov 2026
+SourceRead:
   on _Src
   halt if == _SrcEnd
   on Source[_Src]
   brief
   on Source[_Src]
   unshelve
+  handoff SourceCheck
 
 SourceCheck:
   handoff SourceDone if == _LF

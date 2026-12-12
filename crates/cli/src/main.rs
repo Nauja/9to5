@@ -1,13 +1,11 @@
 use anyhow::{bail, Context, Result};
 #[cfg(feature = "clap")]
 use clap::{Parser, Subcommand};
-use nineto5_cli::{
-    format_source_slot, source_day_for_slot, stack_trace,
-};
+use nineto5_cli::{format_source_slot, source_day_for_slot, stack_trace};
 use nineto5_lang::{
-    Calendar, CalendarValueType, Machine, MachineError, MachineOptions, MachineStatus, NullGpioService,
-    Package, StdReadService, StdTimeService, StdoutWriter, SyscallHandlerBuilder,
-    WritePrintServiceBuilder,
+    Calendar, CalendarType, CalendarTypeDescriptor, EmptyCalendarCustomTypeRegistry, Machine,
+    MachineError, MachineOptions, MachineStatus, Memory, NullGpioService, Package, StdReadService,
+    StdTimeService, StdoutWriter, SyscallHandlerBuilder, WritePrintServiceBuilder,
 };
 #[cfg(feature = "sck")]
 use nineto5_sck::cli::{ConvertArgs, FormatArgs, InfoArgs, PackArgs, UnpackArgs};
@@ -124,6 +122,7 @@ fn run(schedule: &Path, home: Option<&Path>, max_steps: u64) -> Result<()> {
     let mut machine = Machine::from_bytecode_calendar(package.clone(), MachineOptions);
     let print_service = WritePrintServiceBuilder::default()
         .writer(StdoutWriter)
+        .custom_type_registry(EmptyCalendarCustomTypeRegistry)
         .source_map(Some(package.source_map.clone()))
         .build()
         .expect("CLI print service has a writer and source map");
@@ -193,47 +192,66 @@ fn run(schedule: &Path, home: Option<&Path>, max_steps: u64) -> Result<()> {
 }
 
 fn runtime_error_message(error: MachineError, package: &Package) -> String {
+    if let MachineError::UnshelveAsTypeTooLargeForStack { type_index } = error {
+        let name = nineto5_lang::CalendarTypeIndex::try_from(type_index)
+            .map(|index| calendar_type_name(package, index, 0))
+            .unwrap_or_else(|_| format!("type#{type_index}"));
+        return format!(
+            "{} is too large for the available stack in unshelve as",
+            name
+        );
+    }
     let mut message = String::new();
-    let _ = nineto5_lang::write_machine_error_with(&mut message, error, |output, index| {
-        output.write_str(&calendar_type_name(package, index, 0))
+    let _ = nineto5_lang::write_machine_error_with(&mut message, error, |output, descriptor| {
+        let index = package
+            .types()
+            .iter()
+            .position(|kind| *kind == descriptor)
+            .and_then(|index| nineto5_lang::CalendarTypeIndex::try_from(index).ok());
+        match index {
+            Some(index) => output.write_str(&calendar_type_name(package, index, 0)),
+            None => write!(output, "{descriptor:?}"),
+        }
     });
     message
 }
 
-fn calendar_type_name(package: &Package, index: u16, depth: u8) -> String {
+fn calendar_type_name(
+    package: &Package,
+    index: nineto5_lang::CalendarTypeIndex,
+    depth: u8,
+) -> String {
     if depth >= 8 {
         return format!("type#{index}");
     }
     let types = package.types();
-    match CalendarValueType::from_slice(index, types) {
-        Some(CalendarValueType::Label) => "label".into(),
-        Some(CalendarValueType::Bool) => "bool".into(),
-        Some(CalendarValueType::Char) => "char".into(),
-        Some(CalendarValueType::U7) => "u7".into(),
-        Some(CalendarValueType::I7) => "i7".into(),
-        Some(CalendarValueType::U14) => "u14".into(),
-        Some(CalendarValueType::I14) => "i14".into(),
-        Some(CalendarValueType::F14) => "f14".into(),
-        Some(CalendarValueType::Type) => "type".into(),
+    match types.get(usize::from(index)).copied() {
+        Some(CalendarTypeDescriptor::Label) => "label".into(),
+        Some(CalendarTypeDescriptor::Bool) => "bool".into(),
+        Some(CalendarTypeDescriptor::Char) => "char".into(),
+        Some(CalendarTypeDescriptor::U7) => "U7".into(),
+        Some(CalendarTypeDescriptor::I7) => "I7".into(),
+        Some(CalendarTypeDescriptor::U14) => "U14".into(),
+        Some(CalendarTypeDescriptor::I14) => "I14".into(),
+        Some(CalendarTypeDescriptor::F14) => "f14".into(),
+        Some(CalendarTypeDescriptor::Type) => "type".into(),
         Some(kind) if kind.is_pointer() => format!(
             "{}*",
             calendar_type_name(
                 package,
-                u16::from(kind.pointer_target().unwrap_or_default()),
+                kind.pointer_target().unwrap_or_default(),
                 depth + 1
             )
         ),
         Some(kind) if kind.is_array() => {
-            let element = u16::from(kind.array_element().unwrap_or_default());
+            let element = kind.array_element().unwrap_or_default();
             let span = package
-                .type_spans()
-                .get(usize::from(index))
-                .copied()
+                .get_type(index)
+                .map(|kind| kind.value_span())
                 .unwrap_or(0);
             let stride = package
-                .type_spans()
-                .get(usize::from(element))
-                .copied()
+                .get_type(element)
+                .map(|kind| kind.value_span())
                 .unwrap_or(0)
                 .max(1);
             format!(
@@ -242,15 +260,13 @@ fn calendar_type_name(package: &Package, index: u16, depth: u8) -> String {
                 span / stride
             )
         }
-        Some(kind) if kind.is_record() => {
-            let record_index = usize::from(kind.record_index().unwrap_or_default());
-            package
-                .source_map
-                .record_types
-                .get(record_index)
-                .map(|record| record.name.clone())
-                .unwrap_or_else(|| format!("record#{record_index}"))
-        }
+        Some(kind) if kind.is_record() => package
+            .source_map
+            .record_types
+            .iter()
+            .find(|record| record.type_index == Some(index))
+            .map(|record| record.name.clone())
+            .unwrap_or_else(|| format!("record#{index}")),
         _ => format!("type#{index}"),
     }
 }
@@ -322,13 +338,20 @@ mod tests {
         let package = Package::default();
         let mut package = package;
         let types_start = package.types_start();
-        package.as_u14_words_mut()[types_start + 9] = CalendarValueType::Record(0).to_word();
+        let descriptor = nineto5_lang::CalendarTypeDescriptor::Record(
+            nineto5_lang::CalendarRecordType::Generic,
+            0,
+        );
+        package.as_u14_words_mut()[types_start + 9 * 2..types_start + 9 * 2 + 2]
+            .copy_from_slice(&<[u16; 2]>::from(descriptor));
         package
             .source_map
             .record_types
             .push(nineto5_lang::RecordType {
                 name: "Point".into(),
+                type_index: Some(9),
                 schedule: "main".into(),
+                host_tag: None,
                 fields: Vec::new(),
                 span: 2,
             });
