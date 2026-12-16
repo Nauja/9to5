@@ -24,7 +24,9 @@ NINETO5_PICO_EMBEDDED_CALENDAR=public/examples/blink.9t5 \
 
 The schedule's `memory` header selects the runtime memory profile. Each
 profile name gives total ROM-plus-RAM capacity. Base profiles allocate 80% to
-ROM and 20% to RAM; `ram` profiles split capacity evenly. The build copies the compiled package into flash;
+ROM and 20% to RAM; larger `ram` profiles split capacity evenly. The `128`
+profile is rebalanced to fit the required type table. The build copies the
+compiled package into flash;
 at startup, the firmware copies its ROM image and RAM into SRAM and runs the
 mutable SRAM copy.
 

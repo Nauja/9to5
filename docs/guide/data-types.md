@@ -45,9 +45,10 @@ Header values use the declared type. `u7` and `i7` occupy one payload byte;
 `[value, value, ...]`.
 
 Record fields use the same type-first form, such as `i7 x` or `Point[8]
-nodes`. Their spans are inferred from their types: each field's payload width
-sets its byte offset in the packed record, and arrays repeat the complete
-record layout.
+nodes`. A field can declare a default with `= value`; each field's payload
+width sets its byte offset in the packed record, and arrays repeat the complete
+record layout. A record label initializer can override defaults, such as
+`Point(x=2, y=6)`. Fields without defaults start at zero.
 
 <!-- example: docs/data-types/records.9t5 -->
 

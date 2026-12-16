@@ -254,6 +254,22 @@ where
                         }
                     }
                 }
+                if let AddressExpr::RecordPath { steps, .. } = &address {
+                    let type_segment_count = steps
+                        .iter()
+                        .filter(|step| matches!(step, RecordPathStep::AsType(_)))
+                        .count();
+                    let ends_with_type_segment =
+                        matches!(steps.last(), Some(RecordPathStep::AsType(_)));
+                    if type_segment_count > 1
+                        || (type_segment_count == 1 && !ends_with_type_segment)
+                    {
+                        return Err(Rich::custom(
+                            span,
+                            "record path type override must appear once at the end",
+                        ));
+                    }
+                }
                 Ok(address)
             })
             .labelled("address")

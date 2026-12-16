@@ -6,7 +6,6 @@
 
 use crate::TypeExpr;
 use nineto5_core::u14;
-use nineto5_lang::Syscall;
 use std::collections::{HashMap, VecDeque};
 use std::fmt;
 
@@ -400,7 +399,11 @@ fn apply_effect(
         if let (StackValueType::OneOf(actual_types), StackInputType::OneOf(expected)) =
             (&actual, &input.kind)
         {
-            if !actual_types.iter().all(|kind| expected.contains(kind)) {
+            if !actual_types.iter().all(|kind| {
+                expected
+                    .iter()
+                    .any(|expected| syscall_type_matches(kind.clone(), expected.clone()))
+            }) {
                 return Err(error(
                     instruction,
                     format!(
@@ -420,6 +423,22 @@ fn apply_effect(
         .values
         .extend(instruction.effect.outputs.iter().cloned());
     Ok(())
+}
+
+fn syscall_type_matches(actual: TypeExpr, expected: TypeExpr) -> bool {
+    if actual == expected {
+        return true;
+    }
+    if actual == TypeExpr::HostRecord(11) || expected == TypeExpr::HostRecord(11) {
+        return matches!(actual, TypeExpr::Record(_)) || matches!(expected, TypeExpr::Record(_));
+    }
+    if actual.is_pointer() && expected.is_pointer() {
+        return match (actual.pointer_target(), expected.pointer_target()) {
+            (Some(actual), Some(expected)) => syscall_type_matches(actual, expected),
+            _ => false,
+        };
+    }
+    false
 }
 
 fn enqueue_address(
@@ -499,7 +518,7 @@ fn merge_value_types(left: &StackValueType, right: &StackValueType) -> StackValu
             let mut merged = a.clone();
             for kind in b {
                 if !merged.contains(kind) {
-                    merged.push(*kind);
+                    merged.push(kind.clone());
                 }
             }
             StackValueType::OneOf(merged)
@@ -513,100 +532,4 @@ fn error(instruction: &StackInstruction, message: String) -> StackVerificationEr
         source: instruction.source.clone(),
         message,
     }
-}
-
-pub(crate) fn builtin_stack_effect(id: u14) -> Option<StackEffect> {
-    use StackInput as Input;
-    use StackInputType as InputType;
-    use TypeExpr as T;
-    let syscall = Syscall::try_from(id).ok()?;
-    let input = |access, kind| StackInput { access, kind };
-    let consume =
-        |kinds: &[TypeExpr]| input(StackInputAccess::Consume, InputType::OneOf(kinds.to_vec()));
-    let peek = |kinds: &[TypeExpr]| input(StackInputAccess::Peek, InputType::OneOf(kinds.to_vec()));
-    let numeric = [T::U7, T::I7, T::U14, T::I14, T::F14];
-    let integer = [T::U7, T::I7, T::U14, T::I14];
-    let output = |kinds: &[TypeExpr]| kinds.iter().copied().map(StackValueType::known).collect();
-    let mut effect = StackEffect::none();
-    match syscall {
-        Syscall::Print | Syscall::Println => effect.inputs.push(Input::consume_any()),
-        Syscall::Brief | Syscall::Peek => effect.outputs.push(StackValueType::known(T::Char)),
-        Syscall::Type => {
-            effect.inputs.push(Input::peek_any());
-            effect.outputs.push(StackValueType::known(T::Type));
-        }
-        Syscall::Span | Syscall::Length => {
-            effect.inputs.push(consume(&[T::Type]));
-            effect.outputs.push(StackValueType::known(T::U14));
-        }
-        Syscall::IsNumeric
-        | Syscall::IsString
-        | Syscall::IsBool
-        | Syscall::IsType
-        | Syscall::IsFloat
-        | Syscall::IsSigned
-        | Syscall::IsUnsigned
-        | Syscall::IsInt
-        | Syscall::IsPointer
-        | Syscall::IsRecord
-        | Syscall::IsArray
-        | Syscall::IsChar
-        | Syscall::IsLabel => {
-            effect.inputs.push(consume(&[T::Type]));
-            effect.outputs.push(StackValueType::known(T::Bool));
-        }
-        Syscall::IsInstance => {
-            effect.inputs.push(consume(&[T::Type]));
-            effect.inputs.push(peek(&[T::Type]));
-            effect.outputs.push(StackValueType::known(T::Bool));
-        }
-        Syscall::Sleep => effect.inputs.push(consume(&[T::U14])),
-        Syscall::Time => effect.outputs = output(&[T::Record(128)]),
-        Syscall::Millis => effect.outputs = output(&[T::U14, T::U14]),
-        Syscall::DataType => effect.outputs.push(StackValueType::known(T::Type)),
-        Syscall::Div => {
-            effect.inputs.push(consume(&integer));
-            effect.inputs.push(consume(&integer));
-            effect.outputs = output(&[T::U14, T::U14]);
-        }
-        Syscall::FFrom | Syscall::FSqrt | Syscall::FFloor | Syscall::FCeil => {
-            effect.inputs.push(consume(&numeric));
-            effect.outputs.push(StackValueType::known(T::F14));
-        }
-        Syscall::FToU => {
-            effect.inputs.push(consume(&[T::F14]));
-            effect.outputs.push(StackValueType::known(T::U14));
-        }
-        Syscall::FToI => {
-            effect.inputs.push(consume(&[T::F14]));
-            effect.outputs.push(StackValueType::known(T::I14));
-        }
-        Syscall::FCmp => {
-            effect.inputs.push(consume(&numeric));
-            effect.inputs.push(consume(&numeric));
-            effect.outputs.push(StackValueType::known(T::I14));
-        }
-        Syscall::FAdd | Syscall::FSub | Syscall::FMul | Syscall::FDiv | Syscall::FMod => {
-            effect.inputs.push(consume(&numeric));
-            effect.inputs.push(consume(&numeric));
-            effect.outputs.push(StackValueType::known(T::F14));
-        }
-        Syscall::FLerp => {
-            effect.inputs.push(consume(&[T::F14]));
-            effect.inputs.push(consume(&[T::F14]));
-            effect.inputs.push(consume(&[T::F14]));
-            effect.outputs.push(StackValueType::known(T::F14));
-        }
-        Syscall::GpioGet => {
-            effect.inputs.push(consume(&[T::U7]));
-            effect.outputs.push(StackValueType::known(T::Bool));
-        }
-        Syscall::GpioSet => {
-            effect.inputs.push(consume(&[T::Bool]));
-            effect.inputs.push(consume(&[T::U7]));
-        }
-        Syscall::GpioRelease => effect.inputs.push(consume(&[T::U7])),
-        Syscall::Noop | Syscall::Break | Syscall::Flush | Syscall::Trace => {}
-    }
-    Some(effect)
 }

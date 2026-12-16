@@ -13,7 +13,7 @@ The toolchain recognizes these header fields:
 | `blurb` | Optional short description. |
 | `version` | Optional version string for this schedule. |
 | `schedules` | Dependency names to load recursively from the schedule home. |
-| `memory` | Optional memory layout: `128`, `256`, `512`, `1k`, `2k`, `ram128`, `ram256`, `ram512`, `ram1k`, `ram2k`, `4k`, `8k`, `16k`, `32k`, `ram4k`, `ram8k`, `ram16k`, `ram32k`, or `vec`. Without this field, the compiler selects the smallest fixed profile that fits. See the [memory model guide](memory-model.md#calendar-profile-limits). |
+| `memory` | Optional memory layout: `128`, `256`, `512`, `1k`, `2k`, `ram256`, `ram512`, `ram1k`, `ram2k`, `4k`, `8k`, `16k`, `32k`, `ram4k`, `ram8k`, `ram16k`, `ram32k`, or `vec`. Without this field, the compiler selects the smallest fixed profile that fits. See the [memory model guide](memory-model.md#calendar-profile-limits). |
 
 The legacy `calendar` header remains accepted as an alias for `memory`.
 Other header entries are retained as metadata for embedding hosts. The base
@@ -34,6 +34,8 @@ current schedule first, then among explicitly exported global labels; use
 Dependencies are linked with the entry schedule into one compiled calendar.
 Their labels share its address space, supporting reusable code across
 schedules.
+
+Record fields may be separated by blank lines or indented `#` comments.
 
 For a file entry schedule, the compiler first looks beside that file for
 `{name}.9t5`, then falls back to

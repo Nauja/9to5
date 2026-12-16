@@ -104,8 +104,8 @@ pub(crate) fn default_schedule_loader() -> Box<dyn ScheduleLoader> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::Packer;
     use crate::loader::MemPacker;
+    use crate::Packer;
     use std::collections::BTreeMap;
 
     struct MapScheduleLoader(BTreeMap<String, String>);

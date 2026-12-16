@@ -1,3 +1,4 @@
+use super::calendar_type::CalendarType;
 use crate::{CalendarTypeDescriptor, CalendarValue, MachineError, Memory};
 use core::ops::Not;
 use nineto5_core::{decode_i14, i14};
@@ -85,7 +86,7 @@ impl super::calendar_type::DecodeCalendarValue for I14Type {
 impl TryFrom<CalendarTypeDescriptor> for I14Type {
     type Error = MachineError;
     fn try_from(value: CalendarTypeDescriptor) -> Result<Self, Self::Error> {
-        if value == CalendarTypeDescriptor::I14 {
+        if value.is_i14() {
             Ok(Self)
         } else {
             Err(MachineError::Runtime)

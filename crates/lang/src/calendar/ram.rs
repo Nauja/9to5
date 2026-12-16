@@ -2,7 +2,7 @@
 
 use crate::calendar::Label;
 use crate::memory::{Memory, MemoryError};
-use nineto5_core::{U7_MAX, U14_MAX, u7, u14};
+use nineto5_core::{u14, u7, U14_MAX, U7_MAX};
 use serde::{Deserialize, Serialize};
 use zerocopy::{FromBytes, FromZeroes};
 

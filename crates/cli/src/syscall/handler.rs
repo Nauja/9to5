@@ -1,78 +1,24 @@
-//! Host syscall dispatch and language builtin syscall defaults.
+//! CLI-provided syscall dispatch and builtin behavior.
 
+use super::bcd::Bcd;
 use super::gpio::{GpioService, NullGpioService};
+use super::id::Syscall;
 use super::print::{DefaultPrintService, PrintService};
 use super::read::{DefaultReadService, IoReadError, ReadService};
 use super::time::{DefaultTimeService, TimeService};
-use crate::machine::{Machine, MachineError, SyscallFlow, RETURN_STACK_CAPACITY};
-use crate::types::{Bcd, CalendarType, CalendarTypeDescriptor, Type, TypeType, F14};
-use crate::{CalendarTypeIndex, Memory, ReturnStack, Stack};
 use nineto5_core::{u14, u7};
-use num_enum::{IntoPrimitive, TryFromPrimitive};
+use nineto5_lang::machine::{MachineStatus, RETURN_STACK_CAPACITY};
+use nineto5_lang::types::{CalendarType, CalendarTypeDescriptor, Type, TypeType, F14};
+use nineto5_lang::{
+    CalendarTypeIndex, Machine, MachineError, Memory, ReturnStack, Stack, SyscallFlow,
+    SyscallHandler,
+};
 
-/// System-call IDs shared by the compiler, language runtime, and host handlers.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, IntoPrimitive, TryFromPrimitive)]
-#[repr(u16)]
-pub enum Syscall {
-    Noop,
-    Break,
-    Print,
-    Brief,
-    Peek,
-    Flush,
-    Type,
-    IsInstance,
-    Span,
-    Length,
-    Println,
-    FFrom,
-    FToU,
-    FToI,
-    FCmp,
-    FAdd,
-    FSub,
-    FMul,
-    FDiv,
-    FLerp,
-    FSqrt,
-    FFloor,
-    FCeil,
-    FMod,
-    Trace,
-    IsNumeric,
-    IsString,
-    IsBool,
-    IsType,
-    IsFloat,
-    IsSigned,
-    IsUnsigned,
-    IsInt,
-    IsPointer,
-    IsRecord,
-    IsArray,
-    IsChar,
-    IsLabel,
-    GpioGet,
-    GpioSet,
-    Sleep,
-    Time,
-    Millis,
-    DataType,
-    Div,
-    GpioRelease,
-}
-
-impl Syscall {
-    pub fn id(self) -> u14 {
-        self.into()
-    }
-}
-
-/// Language builtin dispatcher. Returns `None` for IDs not defined here so a
-/// host dispatcher can try its own syscalls and then fall back to this handler.
+/// CLI builtin dispatcher. Returns `None` for IDs not handled here so a host
+/// dispatcher can handle extensions before falling back to this handler.
 #[derive(derive_builder::Builder)]
 #[builder(pattern = "owned", no_std)]
-pub struct SyscallHandler<
+pub struct BuiltinSyscallHandler<
     P: PrintService = DefaultPrintService,
     R: ReadService = DefaultReadService,
     G: GpioService = NullGpioService,
@@ -84,7 +30,9 @@ pub struct SyscallHandler<
     time_service: T,
 }
 
-impl<P: PrintService, R: ReadService, G: GpioService, T: TimeService> SyscallHandler<P, R, G, T> {
+impl<P: PrintService, R: ReadService, G: GpioService, T: TimeService>
+    BuiltinSyscallHandler<P, R, G, T>
+{
     pub fn print_service(&self) -> &P {
         &self.print_service
     }
@@ -97,7 +45,7 @@ impl<P: PrintService, R: ReadService, G: GpioService, T: TimeService> SyscallHan
         match Syscall::try_from(id) {
             Ok(Syscall::Noop) => Ok(Some(SyscallFlow::Advance)),
             Ok(Syscall::Break) => {
-                machine.set_status(crate::machine::MachineStatus::Paused);
+                machine.status = MachineStatus::Paused;
                 Ok(Some(SyscallFlow::Advance))
             }
             Ok(syscall @ (Syscall::Print | Syscall::Println)) => {
@@ -127,7 +75,7 @@ impl<P: PrintService, R: ReadService, G: GpioService, T: TimeService> SyscallHan
             }
             Ok(Syscall::Brief) => match { self.read_service.read() } {
                 Ok(character) if character.is_ascii() => {
-                    machine.push_primitive::<crate::types::Char>(character as u7)?;
+                    machine.push_primitive::<nineto5_lang::types::Char>(character as u7)?;
                     Ok(Some(SyscallFlow::Advance))
                 }
                 Ok(_) => Err(MachineError::Runtime),
@@ -137,7 +85,7 @@ impl<P: PrintService, R: ReadService, G: GpioService, T: TimeService> SyscallHan
             Ok(Syscall::Peek) => match { self.read_service.read() } {
                 Ok(character) if character.is_ascii() => {
                     self.read_service.unread(character);
-                    machine.push_primitive::<crate::types::Char>(character as u7)?;
+                    machine.push_primitive::<nineto5_lang::types::Char>(character as u7)?;
                     Ok(Some(SyscallFlow::Advance))
                 }
                 Ok(character) => {
@@ -176,12 +124,16 @@ impl<P: PrintService, R: ReadService, G: GpioService, T: TimeService> SyscallHan
                     .time_service
                     .monotonic_millis()
                     .ok_or(MachineError::Runtime)?;
-                machine.push_primitive::<crate::types::U14>(((millis >> 14) & 0x3fff) as u14)?;
-                machine.push_primitive::<crate::types::U14>((millis & 0x3fff) as u14)?;
+                machine
+                    .push_primitive::<nineto5_lang::types::U14>(((millis >> 14) & 0x3fff) as u14)?;
+                machine.push_primitive::<nineto5_lang::types::U14>((millis & 0x3fff) as u14)?;
                 Ok(Some(SyscallFlow::Advance))
             }
             Ok(Syscall::Type) => {
-                let type_index = machine.stack_value_type_index()?;
+                let type_index = machine
+                    .peek_type()?
+                    .ok_or(MachineError::StackUnderflow)?
+                    .type_index;
                 machine.push_value(&Type {
                     value: u14::from(type_index),
                 })?;
@@ -189,7 +141,7 @@ impl<P: PrintService, R: ReadService, G: GpioService, T: TimeService> SyscallHan
             }
             Ok(Syscall::DataType) => {
                 machine.push_value(&Type {
-                    value: u14::from(machine.data_type_index()),
+                    value: u14::from(machine.data_pointer_type.type_index),
                 })?;
                 Ok(Some(SyscallFlow::Advance))
             }
@@ -214,7 +166,7 @@ impl<P: PrintService, R: ReadService, G: GpioService, T: TimeService> SyscallHan
                         1
                     }
                 };
-                machine.push_primitive::<crate::types::U14>(value)?;
+                machine.push_primitive::<nineto5_lang::types::U14>(value)?;
                 Ok(Some(SyscallFlow::Advance))
             }
             Ok(Syscall::IsNumeric) => {
@@ -222,13 +174,16 @@ impl<P: PrintService, R: ReadService, G: GpioService, T: TimeService> SyscallHan
             }
             Ok(Syscall::IsString) => type_predicate(machine, Syscall::IsString, |machine, kind| {
                 Ok(kind.is_array()
-                    && kind.array_element().and_then(|element| {
-                        u7::try_from(element).ok().and_then(|index| {
-                            u7::try_from(index)
-                                .ok()
-                                .and_then(|index| machine.get_type(index).ok())
+                    && kind
+                        .array_element()
+                        .and_then(|element| {
+                            u7::try_from(element).ok().and_then(|index| {
+                                u7::try_from(index)
+                                    .ok()
+                                    .and_then(|index| machine.get_type(index).ok())
+                            })
                         })
-                    }) == Some(&CalendarTypeDescriptor::Char))
+                        .is_some_and(|kind| kind.is_char()))
             }),
             Ok(Syscall::IsBool) => {
                 type_predicate(machine, Syscall::IsBool, |_, kind| Ok(kind.is_bool()))
@@ -265,11 +220,14 @@ impl<P: PrintService, R: ReadService, G: GpioService, T: TimeService> SyscallHan
             }
             Ok(Syscall::IsInstance) => {
                 let requested_index = stack_type_argument(machine, Syscall::IsInstance)?;
-                let value_type_index = machine.stack_value_type_index()?;
+                let value_type_index = machine
+                    .peek_type()?
+                    .ok_or(MachineError::StackUnderflow)?
+                    .type_index;
                 let value_kind = machine
                     .get_type(value_type_index)
                     .map_err(|_| MachineError::Runtime)?;
-                if *value_kind != CalendarTypeDescriptor::Type {
+                if !value_kind.is_type() {
                     return Err(MachineError::ExpectedTypeOnStack {
                         syscall_id: Syscall::IsInstance.id(),
                         expected_type: CalendarTypeDescriptor::Type,
@@ -294,24 +252,24 @@ impl<P: PrintService, R: ReadService, G: GpioService, T: TimeService> SyscallHan
                     (Some(actual), Some(requested)) => actual.is_same_type(machine, requested),
                     _ => false,
                 };
-                machine.push_primitive::<crate::types::Bool>(is_same_type)?;
+                machine.push_primitive::<nineto5_lang::types::Bool>(is_same_type)?;
                 Ok(Some(SyscallFlow::Advance))
             }
             Ok(Syscall::FFrom) => {
-                machine.cast_primitive_from::<crate::types::NumericType, u14, _>(
-                    &crate::types::F14Type,
+                machine.cast_primitive_from::<nineto5_lang::types::NumericType, u14, _>(
+                    &nineto5_lang::types::F14Type,
                 )?;
                 Ok(Some(SyscallFlow::Advance))
             }
             Ok(Syscall::FToU) => {
-                machine.cast_primitive_from::<crate::types::F14Type, nineto5_core::f14, _>(
-                    &crate::types::U14Type,
+                machine.cast_primitive_from::<nineto5_lang::types::F14Type, nineto5_core::f14, _>(
+                    &nineto5_lang::types::U14Type,
                 )?;
                 Ok(Some(SyscallFlow::Advance))
             }
             Ok(Syscall::FToI) => {
-                machine.cast_primitive_from::<crate::types::F14Type, nineto5_core::f14, _>(
-                    &crate::types::I14Type,
+                machine.cast_primitive_from::<nineto5_lang::types::F14Type, nineto5_core::f14, _>(
+                    &nineto5_lang::types::I14Type,
                 )?;
                 Ok(Some(SyscallFlow::Advance))
             }
@@ -336,9 +294,9 @@ impl<P: PrintService, R: ReadService, G: GpioService, T: TimeService> SyscallHan
                 Ok(Some(SyscallFlow::Advance))
             }
             Ok(Syscall::FLerp) => {
-                let t = machine.pop_value::<crate::types::F14Type>()?;
-                let b = machine.pop_value::<crate::types::F14Type>()?;
-                let a = machine.pop_value::<crate::types::F14Type>()?;
+                let t = machine.pop_value::<nineto5_lang::types::F14Type>()?;
+                let b = machine.pop_value::<nineto5_lang::types::F14Type>()?;
+                let a = machine.pop_value::<nineto5_lang::types::F14Type>()?;
                 machine.push_value(&(a + (b - a) * t))?;
                 Ok(Some(SyscallFlow::Advance))
             }
@@ -371,23 +329,23 @@ impl<P: PrintService, R: ReadService, G: GpioService, T: TimeService> SyscallHan
                 } else {
                     (dividend / divisor, dividend % divisor)
                 };
-                machine.push_primitive::<crate::types::U14>(quotient as u14)?;
-                machine.push_primitive::<crate::types::U14>(remainder as u14)?;
+                machine.push_primitive::<nineto5_lang::types::U14>(quotient as u14)?;
+                machine.push_primitive::<nineto5_lang::types::U14>(remainder as u14)?;
                 Ok(Some(SyscallFlow::Advance))
             }
             Ok(Syscall::GpioGet) => {
-                let pin = machine.pop_primitive::<crate::types::U7>()?;
-                machine.push_primitive::<crate::types::Bool>(self.gpio_service.get(pin))?;
+                let pin = machine.pop_primitive::<nineto5_lang::types::U7>()?;
+                machine.push_primitive::<nineto5_lang::types::Bool>(self.gpio_service.get(pin))?;
                 Ok(Some(SyscallFlow::Advance))
             }
             Ok(Syscall::GpioSet) => {
-                let value = machine.pop_primitive::<crate::types::Bool>()?;
-                let pin = machine.pop_primitive::<crate::types::U7>()?;
+                let value = machine.pop_primitive::<nineto5_lang::types::Bool>()?;
+                let pin = machine.pop_primitive::<nineto5_lang::types::U7>()?;
                 self.gpio_service.set(pin, value);
                 Ok(Some(SyscallFlow::Advance))
             }
             Ok(Syscall::GpioRelease) => {
-                let pin = machine.pop_primitive::<crate::types::U7>()?;
+                let pin = machine.pop_primitive::<nineto5_lang::types::U7>()?;
                 self.gpio_service.release(pin);
                 Ok(Some(SyscallFlow::Advance))
             }
@@ -396,11 +354,26 @@ impl<P: PrintService, R: ReadService, G: GpioService, T: TimeService> SyscallHan
     }
 }
 
+impl<P: PrintService, R: ReadService, G: GpioService, T: TimeService> SyscallHandler
+    for BuiltinSyscallHandler<P, R, G, T>
+{
+    fn dispatch<M: Memory>(
+        &self,
+        id: u14,
+        machine: &mut Machine<M>,
+    ) -> Result<Option<SyscallFlow>, MachineError> {
+        BuiltinSyscallHandler::dispatch(self, id, machine)
+    }
+}
+
 fn stack_type_argument<M: Memory>(
     machine: &mut Machine<M>,
     syscall: Syscall,
 ) -> Result<CalendarTypeIndex, MachineError> {
-    let value_type = machine.stack_value_type_index()?;
+    let value_type = machine
+        .peek_type()?
+        .ok_or(MachineError::StackUnderflow)?
+        .type_index;
     match machine.pop_value::<TypeType>() {
         Ok(value) => CalendarTypeIndex::try_from(value.value).map_err(|_| MachineError::Runtime),
         Err(_) => {
@@ -427,6 +400,6 @@ fn type_predicate<M: Memory>(
         .get_type(type_index)
         .map_err(|_| MachineError::Runtime)?;
     let result = predicate(machine, kind)?;
-    machine.push_primitive::<crate::types::Bool>(result)?;
+    machine.push_primitive::<nineto5_lang::types::Bool>(result)?;
     Ok(Some(SyscallFlow::Advance))
 }

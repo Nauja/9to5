@@ -177,7 +177,11 @@ fn dump_body(
     for record in records {
         writeln!(output, "record {}:", record.name).unwrap();
         for field in &record.fields {
-            writeln!(output, "  {} {}", field.kind, field.name).unwrap();
+            write!(output, "  {} {}", field.kind, field.name).unwrap();
+            if let Some(value) = &field.default_value {
+                write!(output, " = {}", dump_header_value(value, 0)?).unwrap();
+            }
+            output.push('\n');
         }
     }
 

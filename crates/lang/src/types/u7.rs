@@ -1,3 +1,4 @@
+use super::calendar_type::CalendarType;
 use crate::{CalendarTypeDescriptor, CalendarValue, MachineError, Memory};
 use core::ops::Not;
 
@@ -79,7 +80,7 @@ impl super::calendar_type::DecodeCalendarValue for U7Type {
 impl TryFrom<CalendarTypeDescriptor> for U7Type {
     type Error = MachineError;
     fn try_from(value: CalendarTypeDescriptor) -> Result<Self, Self::Error> {
-        if value == CalendarTypeDescriptor::U7 {
+        if value.is_u7() {
             Ok(Self)
         } else {
             Err(MachineError::Runtime)

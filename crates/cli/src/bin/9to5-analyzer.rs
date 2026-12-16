@@ -1,8 +1,5 @@
-#[path = "../lsp.rs"]
-mod lsp;
-
 fn main() {
-    if let Err(error) = lsp::run() {
+    if let Err(error) = nineto5_cli::lsp::run() {
         eprintln!("Error: {error:#}");
         std::process::exit(1);
     }

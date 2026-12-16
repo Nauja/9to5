@@ -11,19 +11,26 @@ image's size depend on allocation and add overhead. Const-generic capacities
 make the section sizes explicit for each calendar image. The `Calendar16k`
 layout uses 128 types and 1,024 labels. Base profiles allocate 80% of storage
 to the complete ROM image (tables, program, and metadata) and 20% to dedicated
-RAM; RAM profiles split storage evenly. These bounded layouts are useful for bare-metal targets,
-where dynamic allocation and wasted space are costly.
+RAM; larger RAM profiles split storage evenly. The `128` profile is rebalanced
+to fit its required type table. These bounded layouts are useful
+for bare-metal targets, where dynamic allocation and wasted space are costly.
 
 ## Decision
 
 Lay out the calendar in sections whose sizes follow its const parameters.
-Store four-byte type descriptors first, then parallel label-address and
+Store eight-byte type descriptors first, then parallel label-address and
 label-type tables, then the ROM program, and finally the metadata section. Each
-descriptor contains a one-byte tag, one-byte payload, and U14 storage span, so
-each type slot occupies two U14 words. Metadata stores the entry instruction
-address (`start_address`). Keeping it
-last allows future metadata words to be appended without shifting tables or
-code addresses.
+descriptor occupies eight bytes: U14 tag, U7 payload with a padding byte,
+U14 value span, and two separate seven-bit type-index bytes. The index bytes
+share a 16-bit storage slot and are not interpreted as one U14 value. The SCK
+assigns both indices. For arrays, the canonical index
+points to the first array with the same element type, regardless of span.
+The first nine descriptors are always the built-ins `Label`, `Bool`, `Char`,
+`U7`, `I7`, `U14`, `I14`, `F14`, and `Type`, at fixed indices 0 through 8;
+composite and custom types follow them.
+Metadata stores the entry
+instruction address (`start_address`). Keeping it last allows future metadata
+words to be appended without shifting tables or code addresses.
 The program contains opcode words. The source map contains one calendar address
 per logical program day and points to that day's first opcode when it has
 instructions. A separate const-sized `[U7]` RAM buffer follows the ROM image in
@@ -35,15 +42,16 @@ table distinguishes these address spaces. RAM capacity is profile-specific:
 16,384 bytes for the 16K profile, then 8,192, 4,096, and 2,048 bytes for the
 smaller profiles.
 
-Each value in RAM starts with one seven-bit type-index byte followed by payload
-bytes. Payload bytes are consecutive across the low and high seven-bit lanes
-of calendar words. Type spans count payload bytes and do not include the type
-prefix. The stack uses the same prefix-plus-payload byte encoding.
+Value labels point directly to payload bytes; the parallel label-type table
+provides their types. Label-backed RAM stores no type-index prefix. Payload
+bytes are consecutive across the low and high seven-bit lanes of calendar
+words. Type spans count payload bytes. Stack values add a seven-bit type-index
+prefix before their payload.
 
 ```text
 low addresses
 ┌────────────────────────────────────┐
-│ Types       256 words              │  128 four-byte descriptors
+│ Types       512 words              │  128 eight-byte descriptors
 ├────────────────────────────────────┤
 │ Label addresses 1,024 words        │  label index → word or RAM byte offset
 ├────────────────────────────────────┤
@@ -57,13 +65,13 @@ high addresses
 
 separate byte-addressed RAM
 ┌────────────────────────────────────┐
-│ type + payload bytes; stack        │
+│ value payloads; typed stack        │
 └────────────────────────────────────┘
 ```
 
 The selected calendar profile sets the ROM word count, type/label capacities,
 and RAM byte capacity. Base profiles allocate 80% to ROM and 20% to RAM, while
-RAM profiles split storage evenly. The SCK
+larger RAM profiles split storage evenly. The SCK
 resolves code and value labels in their respective address spaces.
 
 ## Consequences

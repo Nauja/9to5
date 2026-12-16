@@ -64,15 +64,16 @@ pub use nineto5_core::std;
 
 #[cfg(feature = "alloc")]
 pub use bytecode::{
-    BranchArgKind, BranchCondition, BranchExpression, Bytecode, ExtendedArgKind, ImmediateArgKind,
-    Offset, RecordPathItem, RecordPathStep, BYTECODE_OPCODE_COUNT,
+    decode_record_path_type, encode_record_path_type, BranchArgKind, BranchCondition,
+    BranchExpression, Bytecode, ExtendedArgKind, ImmediateArgKind, Offset, RecordPathItem,
+    RecordPathStep, BYTECODE_OPCODE_COUNT,
 };
 #[cfg(feature = "alloc")]
 pub use calendar::{
     Calendar, Calendar128, Calendar16k, Calendar1k, Calendar256, Calendar2k, Calendar32k,
-    Calendar4k, Calendar512, Calendar8k, CalendarRam, CalendarRom, CalendarMetadata,
-    CalendarRam128, CalendarRam16k, CalendarRam1k, CalendarRam256, CalendarRam2k, CalendarRam32k,
-    CalendarRam4k, CalendarRam512, CalendarRam8k, CalendarRecordIndex, CalendarRomRam, Label,
+    Calendar4k, Calendar512, Calendar8k, CalendarMetadata, CalendarRam, CalendarRam16k,
+    CalendarRam1k, CalendarRam256, CalendarRam2k, CalendarRam32k, CalendarRam4k, CalendarRam512,
+    CalendarRam8k, CalendarRecordIndex, CalendarRom, CalendarRomRam, Label,
 };
 #[cfg(feature = "alloc")]
 pub use memory::{Memory, MemoryError};
@@ -94,11 +95,11 @@ pub use spi::{SdBlockDevice, SdMemory, SpiMemory, SpiZeroMemory, SD_BLOCK_SIZE};
 pub use stack::Stack;
 #[cfg(feature = "alloc")]
 pub use types::{
-    Array, ArrayType, Bcd, BcdType, BoolType, CalendarCustomTypeRegistry, CalendarPrimitiveType,
-    CalendarRecordType, CalendarType, CalendarTypeDescriptor, CalendarTypeIndex, CalendarValue,
-    CharType, DecodeCalendarValue, EmptyCalendarCustomTypeRegistry, F14Type, GenericRecordType,
-    I14Type, I7Type, LabelType, Numeric, NumericType, Ptr, PtrType, Record, TypeType, U14Type,
-    U7Type,
+    Array, ArrayType, BoolType, CalendarCustomTypeRegistry, CalendarPrimitiveType,
+    CalendarRecordType, CalendarType, CalendarTypeDescriptor, CalendarTypeIndex, CalendarTypeTag,
+    CalendarValue, CharType, DecodeCalendarValue, EmptyCalendarCustomTypeRegistry, F14Type,
+    GenericRecordType, I14Type, I7Type, LabelType, Numeric, NumericType, Ptr, PtrType, Record,
+    TypeType, U14Type, U7Type,
 };
 
 #[cfg(feature = "alloc")]
@@ -110,19 +111,5 @@ pub use machine::{
     BranchCond, CombineOp, ExecutionContextState, Machine, MachineError, MachineOptions,
     MachineStatus, ReturnFrame, SyscallFlow, RETURN_STACK_CAPACITY,
 };
-#[cfg(feature = "embedded")]
-pub use syscall::EmbeddedReadService;
-#[cfg(feature = "embedded")]
-pub use syscall::HalGpioService;
 #[cfg(feature = "alloc")]
-pub use syscall::{
-    DefaultPrintService, DefaultReadService, IoReadError, NullPrintService, NullReadService,
-    PrintService, ReadService, WritePrintService, WritePrintServiceBuilder,
-};
-#[cfg(feature = "alloc")]
-pub use syscall::{
-    DefaultTimeService, GpioService, NullGpioService, NullTimeService, StdTimeService, Syscall,
-    SyscallHandler, SyscallHandlerBuilder, TimeService,
-};
-#[cfg(feature = "std")]
-pub use syscall::{StdReadService, StdoutWriter};
+pub use syscall::SyscallHandler;

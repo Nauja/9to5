@@ -139,10 +139,12 @@ fn address_pointer_path() {
 }
 
 #[test]
-fn address_supports_nested_record_path_type_overrides() {
-    let address = parse_address(b"(Data.x as View).y as u14".as_slice()).unwrap();
+fn address_type_override_is_a_single_terminal_record_path_segment() {
+    let address = parse_address(b"(Data.x).y as u14".as_slice()).unwrap();
     assert!(matches!(address, AddressExpr::RecordPath { steps, .. }
-        if matches!(&steps[..], [RecordPathStep::Field(a), RecordPathStep::AsType(b), RecordPathStep::Field(c), RecordPathStep::AsType(d)] if a == "x" && b == "View" && c == "y" && d == "u14")));
+        if matches!(&steps[..], [RecordPathStep::Field(a), RecordPathStep::Field(b), RecordPathStep::AsType(c)] if a == "x" && b == "y" && c == "u14")));
+    assert!(parse_address(b"(Data.x as View).y".as_slice()).is_none());
+    assert!(parse_address(b"(Data.x as View).y as u14".as_slice()).is_none());
     assert!(parse_address(b"Data.x as invalid".as_slice()).is_none());
 }
 

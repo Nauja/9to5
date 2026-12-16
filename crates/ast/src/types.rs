@@ -178,17 +178,20 @@ pub enum AddressExpr {
 }
 
 /// A user-defined, packed record layout.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct RecordDecl {
     pub name: String,
     pub fields: Vec<RecordFieldDecl>,
 }
 
 /// One lowercase field and its type name (for example `i7 x`).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct RecordFieldDecl {
     pub name: String,
     pub kind: String,
+    /// Optional default value applied to each record instance unless overridden.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub default_value: Option<HeaderValue>,
 }
 
 // ─── Value expressions ─────────────────────────────────────────────────────────

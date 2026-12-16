@@ -96,7 +96,7 @@ pub struct RecordType {
     pub schedule: String,
     /// Stable host ABI tag for a host-defined record, when present.
     #[serde(default)]
-    pub host_tag: Option<u8>,
+    pub host_tag: Option<crate::u14>,
     pub fields: Vec<RecordField>,
     pub span: u14,
 }

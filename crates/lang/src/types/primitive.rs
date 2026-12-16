@@ -1,3 +1,4 @@
+use super::CalendarTypeTag;
 use super::{
     Bool, BoolType, CalendarType, CalendarTypeDescriptor, CalendarValue, Char, CharType,
     DecodeCalendarValue, F14Type, I14Type, I7Type, Label, LabelType, Numeric, Ptr, PtrType, Type,
@@ -34,16 +35,16 @@ impl TryFrom<CalendarTypeDescriptor> for PrimitiveType {
 
     fn try_from(descriptor: CalendarTypeDescriptor) -> Result<Self, Self::Error> {
         if matches!(
-            descriptor,
-            CalendarTypeDescriptor::Bool
-                | CalendarTypeDescriptor::Char
-                | CalendarTypeDescriptor::Label
-                | CalendarTypeDescriptor::Type
-                | CalendarTypeDescriptor::U7
-                | CalendarTypeDescriptor::I7
-                | CalendarTypeDescriptor::U14
-                | CalendarTypeDescriptor::I14
-                | CalendarTypeDescriptor::F14
+            descriptor.tag(),
+            CalendarTypeTag::Bool
+                | CalendarTypeTag::Char
+                | CalendarTypeTag::Label
+                | CalendarTypeTag::Type
+                | CalendarTypeTag::U7
+                | CalendarTypeTag::I7
+                | CalendarTypeTag::U14
+                | CalendarTypeTag::I14
+                | CalendarTypeTag::F14
         ) || descriptor.is_pointer()
         {
             Ok(Self { descriptor })
@@ -57,34 +58,32 @@ impl PrimitiveType {
     /// Build a host value from raw bits interpreted using this primitive's
     /// descriptor.
     pub fn from_raw(self, value: u14) -> Result<Primitive, MachineError> {
-        Ok(match self.descriptor {
-            CalendarTypeDescriptor::Bool => {
-                Primitive::Numeric(Numeric::Bool(Bool { value: value != 0 }))
-            }
-            CalendarTypeDescriptor::Char => Primitive::Numeric(Numeric::Char(Char::from(
+        Ok(match self.descriptor.tag() {
+            CalendarTypeTag::Bool => Primitive::Numeric(Numeric::Bool(Bool { value: value != 0 })),
+            CalendarTypeTag::Char => Primitive::Numeric(Numeric::Char(Char::from(
                 (value & crate::U7_MAX as u14) as crate::u7,
             ))),
-            CalendarTypeDescriptor::Label => Primitive::Numeric(Numeric::Label(Label {
+            CalendarTypeTag::Label => Primitive::Numeric(Numeric::Label(Label {
                 value: value & crate::U14_MAX,
             })),
-            CalendarTypeDescriptor::Type => Primitive::Type(Type {
+            CalendarTypeTag::Type => Primitive::Type(Type {
                 value: value & crate::U14_MAX,
             }),
-            CalendarTypeDescriptor::U7 => Primitive::Numeric(Numeric::U7(U7::from(
+            CalendarTypeTag::U7 => Primitive::Numeric(Numeric::U7(U7::from(
                 (value & crate::U7_MAX as u14) as crate::u7,
             ))),
-            CalendarTypeDescriptor::I7 => Primitive::Numeric(Numeric::I7(I7::from(
+            CalendarTypeTag::I7 => Primitive::Numeric(Numeric::I7(I7::from(
                 nineto5_core::decode_i7((value & crate::U7_MAX as u14) as u8),
             ))),
-            CalendarTypeDescriptor::U14 => Primitive::Numeric(Numeric::U14(U14::from(value))),
-            CalendarTypeDescriptor::I14 => {
+            CalendarTypeTag::U14 => Primitive::Numeric(Numeric::U14(U14::from(value))),
+            CalendarTypeTag::I14 => {
                 Primitive::Numeric(Numeric::I14(I14::from(nineto5_core::decode_i14(value))))
             }
-            CalendarTypeDescriptor::F14 => Primitive::Numeric(Numeric::F14(
+            CalendarTypeTag::F14 => Primitive::Numeric(Numeric::F14(
                 nineto5_core::f14::from_bits(value as crate::u14).into(),
             )),
-            descriptor if descriptor.is_pointer() => Primitive::Ptr(Ptr::new(
-                <PtrType as TryFrom<CalendarTypeDescriptor>>::try_from(descriptor)?,
+            tag if tag == CalendarTypeTag::Pointer => Primitive::Ptr(Ptr::new(
+                <PtrType as TryFrom<CalendarTypeDescriptor>>::try_from(self.descriptor)?,
                 value & crate::U14_MAX,
             )),
             _ => return Err(MachineError::Runtime),
@@ -104,36 +103,34 @@ impl DecodeCalendarValue for PrimitiveType {
         memory: &dyn Memory,
         address: crate::u14,
     ) -> Result<Self::Value, MachineError> {
-        Ok(match self.descriptor {
-            CalendarTypeDescriptor::Bool => {
+        Ok(match self.descriptor.tag() {
+            CalendarTypeTag::Bool => {
                 Primitive::Numeric(Numeric::Bool(BoolType.decode_value_from(memory, address)?))
             }
-            CalendarTypeDescriptor::Char => {
+            CalendarTypeTag::Char => {
                 Primitive::Numeric(Numeric::Char(CharType.decode_value_from(memory, address)?))
             }
-            CalendarTypeDescriptor::Label => Primitive::Numeric(Numeric::Label(
+            CalendarTypeTag::Label => Primitive::Numeric(Numeric::Label(
                 LabelType.decode_value_from(memory, address)?,
             )),
-            CalendarTypeDescriptor::Type => {
-                Primitive::Type(TypeType.decode_value_from(memory, address)?)
-            }
-            CalendarTypeDescriptor::U7 => {
+            CalendarTypeTag::Type => Primitive::Type(TypeType.decode_value_from(memory, address)?),
+            CalendarTypeTag::U7 => {
                 Primitive::Numeric(Numeric::U7(U7Type.decode_value_from(memory, address)?))
             }
-            CalendarTypeDescriptor::I7 => {
+            CalendarTypeTag::I7 => {
                 Primitive::Numeric(Numeric::I7(I7Type.decode_value_from(memory, address)?))
             }
-            CalendarTypeDescriptor::U14 => {
+            CalendarTypeTag::U14 => {
                 Primitive::Numeric(Numeric::U14(U14Type.decode_value_from(memory, address)?))
             }
-            CalendarTypeDescriptor::I14 => {
+            CalendarTypeTag::I14 => {
                 Primitive::Numeric(Numeric::I14(I14Type.decode_value_from(memory, address)?))
             }
-            CalendarTypeDescriptor::F14 => {
+            CalendarTypeTag::F14 => {
                 Primitive::Numeric(Numeric::F14(F14Type.decode_value_from(memory, address)?))
             }
-            descriptor if descriptor.is_pointer() => Primitive::Ptr(
-                <PtrType as TryFrom<CalendarTypeDescriptor>>::try_from(descriptor)?
+            tag if tag == CalendarTypeTag::Pointer => Primitive::Ptr(
+                <PtrType as TryFrom<CalendarTypeDescriptor>>::try_from(self.descriptor)?
                     .decode_value_from(memory, address)?,
             ),
             _ => return Err(MachineError::Runtime),

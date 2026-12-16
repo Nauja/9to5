@@ -23,7 +23,7 @@ pub trait CalendarType {
         Ok(Self::Value::from(other.clone()))
     }
 
-    /// Return the seven-bit tag represented by this type marker.
+    /// Return the U14 tag represented by this type marker.
     fn tag(&self) -> CalendarTypeTag {
         self.descriptor().tag()
     }
@@ -38,13 +38,13 @@ pub trait CalendarType {
         self.value_span() + 1
     }
 
-    /// Encode the tag and payload word of this calendar type descriptor.
+    /// Return the U14 tag of this calendar type descriptor.
     fn to_word(&self) -> u14 {
         (*self.descriptor()).into()
     }
 
-    /// Encode both words of this calendar type descriptor, including its span.
-    fn to_words(&self) -> [u14; 2] {
+    /// Encode all words of this calendar type descriptor.
+    fn to_words(&self) -> [u14; 4] {
         (*self.descriptor()).into()
     }
 
@@ -143,9 +143,6 @@ pub trait CalendarType {
     fn is_generic_record(&self) -> bool {
         self.descriptor().is_generic_record()
     }
-    fn is_bcd(&self) -> bool {
-        self.descriptor().is_bcd()
-    }
     fn is_custom_record(&self) -> bool {
         self.descriptor().is_custom_record()
     }
@@ -164,7 +161,7 @@ pub trait CalendarPrimitiveType<T>:
     DecodeCalendarValue<Value: super::calendar_value::CalendarPrimitiveValue>
 {
     const DESCRIPTOR: CalendarTypeDescriptor;
-    const TAG: super::CalendarTypeTag = Self::DESCRIPTOR.tag;
+    const TAG: super::CalendarTypeTag = Self::DESCRIPTOR.tag();
     const VALUE_SPAN: u14 = Self::DESCRIPTOR.value_span;
     const TYPE_SPAN: u14 = Self::VALUE_SPAN + 1;
 

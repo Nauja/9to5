@@ -1,6 +1,10 @@
-import type { CalendarPackage, Schedule } from '9to5-sck';
+import {
+  CALENDAR_TYPE_DESCRIPTOR_WORD_COUNT,
+  type CalendarPackage,
+  type Schedule,
+} from '9to5-sck';
 import type { CalendarState } from './types';
-import { advanceWeekdays, hostToUnixDay, slotAt, WORKING_HOURS } from './time';
+import { advanceWeekdays, slotAt, WORKING_HOURS } from './time';
 import { writeByteToDay } from './writeByte';
 
 export type ProjectedCalendar = {
@@ -13,7 +17,7 @@ export type ProjectedCalendar = {
 
 function labelTargets(calendar: CalendarPackage) {
   const typeCapacity = calendar.type_count;
-  const labelsStart = 2 * typeCapacity;
+  const labelsStart = CALENDAR_TYPE_DESCRIPTOR_WORD_COUNT * typeCapacity;
   const labelKindsStart = labelsStart + calendar.label_count;
   return calendar.source_map.labels
     ? Object.entries(calendar.source_map.labels).flatMap(([index, label]) => {
@@ -23,7 +27,9 @@ function labelTargets(calendar: CalendarPackage) {
         const isCodeLabel = !label.is_data;
         const span = isCodeLabel
           ? 1
-          : (calendar.rom[typeCapacity + (kind ?? 0)] ?? 0);
+          : (calendar.rom[
+              CALENDAR_TYPE_DESCRIPTOR_WORD_COUNT * (kind ?? 0) + 2
+            ] ?? 0);
         return [{
           span,
           // Data label addresses are offsets into the package's separate RAM.
@@ -108,7 +114,7 @@ export function projectCalendar(calendar: CalendarPackage): ProjectedCalendar {
       slots.find((slot) => slot.source.source_day !== undefined)?.source.source_day ??
       sourceMap.compiled_to_source_day[compiledDayKey] ??
       compiledDay;
-    const unixDay = hostToUnixDay(sourceDay);
+    const unixDay = sourceDay;
     if (byte) writeByteToDay(program, unixDay, byte);
 
     slots.forEach((slot, hourIndex) => {
@@ -120,13 +126,13 @@ export function projectCalendar(calendar: CalendarPackage): ProjectedCalendar {
 
   for (const { span, dataAddress, label } of labelTargets(calendar)) {
     if (label.schedule !== entry) continue;
-    const unixDay = advanceWeekdays(hostToUnixDay(label.source_day), 0);
+    const unixDay = advanceWeekdays(label.source_day, 0);
     const dot = label.name.indexOf('.');
     labels.set(unixDay, dot >= 0 ? label.name.slice(dot + 1) : label.name);
     if (span > 1) labelSpans.set(unixDay, span);
     if (dataAddress !== null) {
       for (let offset = 0; offset < span; offset++) {
-        const byte = calendar.ram[dataAddress + 1 + offset];
+        const byte = calendar.ram[dataAddress + offset];
         if (byte !== undefined) {
           writeByteToDay(program, advanceWeekdays(unixDay, offset), byte & 0x7f);
         }

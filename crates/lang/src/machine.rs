@@ -1,13 +1,14 @@
 use crate::bytecode::{
     branch_expression_operand_words, decode_branch_expression, decode_record_path_step,
-    BranchCondition, BranchExpression, ImmediateArgKind, LabelBase, MergeMode, RecordPathStep,
+    decode_record_path_type, BranchCondition, BranchExpression, ImmediateArgKind, LabelBase,
+    MergeMode, RecordPathStep,
 };
 use crate::bytecode::{Bytecode, ExtendedArgKind};
 use crate::memory::MemoryError;
 use crate::return_stack::ReturnStack;
 use crate::stack::Stack;
 use crate::types::{
-    CalendarPrimitiveType, CalendarPrimitiveValue, CalendarType, CalendarValue,
+    CalendarPrimitiveType, CalendarPrimitiveValue, CalendarType, CalendarTypeTag, CalendarValue,
     DecodeCalendarValue, Numeric, NumericType, Primitive, PrimitiveType, Ptr, PtrType, TypeType,
 };
 use crate::{CalendarTypeDescriptor, CalendarTypeIndex, Memory};
@@ -197,8 +198,6 @@ pub struct Machine<M: Memory> {
     /// Zero-based RAM byte address selected for data operations.
     pub data_pointer: DataPointer,
     pub data_pointer_type: CalendarTypeDescriptor,
-    /// Type-table index cached for `data_pointer_type`.
-    pub data_pointer_type_index: CalendarTypeIndex,
     pub compare_value: Numeric,
     pending_task_root_return: bool,
     pub instruction_pointer: u14,
@@ -217,9 +216,6 @@ impl<M: Memory> Machine<M> {
     pub fn from_bytecode_calendar(memory: M, _options: MachineOptions) -> Self {
         let pc = u14::from(memory.start_address());
         let stack_pointer = memory.stack_pointer_start();
-        let data_pointer_type_index = memory
-            .get_type_index(&CalendarTypeDescriptor::U7)
-            .unwrap_or(nineto5_core::U7_MAX);
         Self {
             memory,
             status: MachineStatus::Running,
@@ -227,7 +223,6 @@ impl<M: Memory> Machine<M> {
             blocked: false,
             data_pointer: 0,
             data_pointer_type: CalendarTypeDescriptor::U7,
-            data_pointer_type_index,
             compare_value: Numeric::U7(crate::types::U7 { value: 0 }),
             pending_task_root_return: false,
             instruction_pointer: pc,
@@ -244,9 +239,6 @@ impl<M: Memory> Machine<M> {
     {
         let memory = M::default();
         let stack_pointer = memory.stack_pointer_start();
-        let data_pointer_type_index = memory
-            .get_type_index(&CalendarTypeDescriptor::U7)
-            .unwrap_or(nineto5_core::U7_MAX);
         Self {
             memory,
             status: MachineStatus::Halted,
@@ -254,7 +246,6 @@ impl<M: Memory> Machine<M> {
             blocked: false,
             data_pointer: 0,
             data_pointer_type: CalendarTypeDescriptor::U7,
-            data_pointer_type_index,
             compare_value: Numeric::U7(crate::types::U7 { value: 0 }),
             pending_task_root_return: false,
             instruction_pointer: 0,
@@ -281,9 +272,6 @@ impl<M: Memory> Machine<M> {
         self.blocked = false;
         self.data_pointer = 0;
         self.data_pointer_type = CalendarTypeDescriptor::U7;
-        self.data_pointer_type_index = self
-            .get_type_index(&CalendarTypeDescriptor::U7)
-            .unwrap_or(nineto5_core::U7_MAX);
         self.compare_value = Numeric::U7(crate::types::U7 { value: 0 });
         self.pending_task_root_return = false;
         self.stack_pointer = self.stack_pointer_start();
@@ -316,7 +304,7 @@ impl<M: Memory> Machine<M> {
     /// Hosts use this to run lifecycle callbacks without emitting a call instruction.
     pub fn consult_label(&mut self, index: u14) -> Result<(), MachineError> {
         let target = self.get_label(index).map_err(|_| MachineError::Runtime)?;
-        if self.get_type(target.kind).ok() != Some(&CalendarTypeDescriptor::Label) {
+        if !self.is_label_type(target.kind) {
             return Err(MachineError::Runtime);
         }
         let target_pc = u14::from(target.day);
@@ -336,13 +324,8 @@ impl<M: Memory> Machine<M> {
     /// Syscall at the current instruction when it has a statically encoded ID.
     pub fn next_static_syscall(&self) -> Option<u14> {
         let mut cursor = usize::from(self.instruction_pointer);
-        let opcode_id = read_program_word(self, &mut cursor)?;
-        let opcode_argument = if Bytecode::opcode_has_argument(opcode_id) {
-            Some(read_program_word(self, &mut cursor)?)
-        } else {
-            None
-        };
-        let bytecode = Bytecode::from_opcode_words(opcode_id, opcode_argument)?;
+        let opcode_word = read_program_word(self, &mut cursor)?;
+        let bytecode = Bytecode::from_opcode_word(opcode_word)?;
         let operand = if bytecode.has_operand() {
             Some(read_program_word(self, &mut cursor)?)
         } else {
@@ -460,20 +443,13 @@ impl<M: Memory> Machine<M> {
         self.status == MachineStatus::Running
     }
     pub(crate) fn data_type_index(&self) -> CalendarTypeIndex {
-        let index = self.data_pointer_type_index;
-        if self.get_type(index).ok() == Some(&self.data_pointer_type) {
-            index
-        } else {
-            self.get_type_index(&self.data_pointer_type)
-                .unwrap_or(nineto5_core::U7_MAX)
-        }
+        self.data_pointer_type.type_index
     }
     fn data_type(&self) -> CalendarTypeDescriptor {
         self.data_pointer_type
     }
     fn restore_data_pointer_type(&mut self, kind: CalendarTypeDescriptor) {
         self.data_pointer_type = kind;
-        self.data_pointer_type_index = self.get_type_index(&kind).unwrap_or(nineto5_core::U7_MAX);
     }
     fn push_bytes_with_type_index(
         &mut self,
@@ -497,12 +473,11 @@ impl<M: Memory> Machine<M> {
         Ok(())
     }
     fn aim_data_pointer(&mut self, target: &Resolved) -> Result<(), MachineError> {
-        if target.label_kind == CalendarTypeDescriptor::Label {
+        if target.label_kind.is_label() {
             return Err(MachineError::InvalidDataPointerTarget);
         }
         self.data_pointer = target.day;
         self.data_pointer_type = target.label_kind;
-        self.data_pointer_type_index = target.type_index;
         Ok(())
     }
     fn resolve_target(&self, base: LabelBase) -> Result<Resolved, MachineError> {
@@ -513,11 +488,7 @@ impl<M: Memory> Machine<M> {
         let label_kind = *self
             .get_type(label.kind)
             .map_err(|_| MachineError::Runtime)?;
-        let address = if label_kind == CalendarTypeDescriptor::Label {
-            label.day
-        } else {
-            label.day.checked_add(1).ok_or(MachineError::Runtime)?
-        };
+        let address = label.day;
         Ok(Resolved {
             day: address,
             label_kind,
@@ -705,23 +676,21 @@ impl<M: Memory> Machine<M> {
     }
     fn record_path_target(
         &self,
-        base: LabelBase,
+        base_address: u14,
         cursor: &mut usize,
     ) -> Result<Resolved, MachineError> {
         const MAX_RECORD_PATH_ITEMS: usize = 256;
-        let index = base.index();
-        let label = self
-            .get_label(index)
-            .map_err(|_| MachineError::UnknownLabelIndex { index })?;
-        let is_code_label = self.get_type(label.kind).ok() == Some(&CalendarTypeDescriptor::Label);
-        let mut address = i32::from(label.day)
-            .checked_add(i32::from(!is_code_label))
-            .ok_or(MachineError::RecordPathAddressOverflow)?;
+        // The SCK resolves the label and folds any leading static offset into
+        // this RAM address, so record paths need no runtime label lookup.
+        let mut address = i32::from(base_address);
         let mut referenced = false;
         let mut resolved_value = None;
         let final_type = 'path: {
             for _ in 0..MAX_RECORD_PATH_ITEMS {
                 let word = read_program_word(self, cursor).ok_or(MachineError::Runtime)?;
+                if let Some(type_index) = decode_record_path_type(word) {
+                    break 'path type_index;
+                }
                 let step = decode_record_path_step(word).ok_or(MachineError::Runtime)?;
                 match step {
                     RecordPathStep::Offset => {
@@ -744,21 +713,18 @@ impl<M: Memory> Machine<M> {
                             .get_type(target.kind)
                             .map_err(|_| MachineError::Runtime)?;
                         if !matches!(
-                            *index_kind,
-                            CalendarTypeDescriptor::U7
-                                | CalendarTypeDescriptor::I7
-                                | CalendarTypeDescriptor::U14
-                                | CalendarTypeDescriptor::I14
+                            index_kind.tag(),
+                            CalendarTypeTag::U7
+                                | CalendarTypeTag::I7
+                                | CalendarTypeTag::U14
+                                | CalendarTypeTag::I14
                         ) {
                             return Err(MachineError::Runtime);
                         }
                         let width = index_kind.width_bits().unwrap_or(14);
-                        // Value labels point to the type-index prefix. Array
-                        // indexing reads the index payload after that prefix.
-                        let index_payload =
-                            target.day.checked_add(1).ok_or(MachineError::Runtime)?;
-                        let raw =
-                            u14::from(Primitive::from(self.read_numeric_with_type(index_payload)?));
+                        let index_value = NumericType::try_from(*index_kind)?
+                            .decode_value_from(self, target.day)?;
+                        let raw = u14::from(Primitive::from(index_value));
                         let value = if index_kind.is_signed() {
                             signed_by_width(raw, width)
                         } else {
@@ -790,7 +756,7 @@ impl<M: Memory> Machine<M> {
                         let length =
                             read_program_word(self, cursor).ok_or(MachineError::Runtime)?;
                         resolved_value = Some(Numeric::from(length));
-                        break 'path self.get_type_index(&CalendarTypeDescriptor::U14)?;
+                        break 'path CalendarTypeDescriptor::U14.type_index;
                     }
                     RecordPathStep::Stop => {
                         break 'path CalendarTypeIndex::try_from(
@@ -835,7 +801,7 @@ impl<M: Memory> Machine<M> {
             return Ok(());
         }
         let day = target.day;
-        if target.label_kind != CalendarTypeDescriptor::Label {
+        if !target.label_kind.is_label() {
             return Err(MachineError::InvalidControlTransferTarget);
         }
         let target_pc = u14::from(day);
@@ -895,10 +861,6 @@ impl<M: Memory> Machine<M> {
         self.get_type(type_index)
             .map_err(|_| MachineError::Runtime)?;
         Ok(type_index)
-    }
-
-    pub(crate) fn set_status(&mut self, status: MachineStatus) {
-        self.status = status;
     }
 }
 
@@ -991,7 +953,7 @@ impl<M: Memory> crate::stack::Stack for Machine<M> {
         if calendar_type.value_span() == 0 {
             return Err(MachineError::InvalidValueSize);
         }
-        let type_index = self.get_type_index(calendar_type.descriptor())?;
+        let type_index = calendar_type.descriptor().type_index;
         self.push_bytes_with_type_index(address, type_index)
     }
 
@@ -1433,7 +1395,7 @@ impl<M: Memory> Machine<M> {
     }
     fn unshelve_as_type_value(&mut self, source: &Resolved) -> Result<(), MachineError> {
         let type_kind = source.label_kind;
-        if type_kind != CalendarTypeDescriptor::Type {
+        if !type_kind.is_type() {
             return Err(MachineError::Runtime);
         }
         let source_type = TypeType::try_from(type_kind)?
@@ -1459,7 +1421,7 @@ impl<M: Memory> Machine<M> {
     ) -> Result<(), MachineError> {
         let opcode = slot.bytecode;
         let base = slot.label_base().expect("record opcode has base operand");
-        let source = self.record_path_target(base, cursor)?;
+        let source = self.record_path_target(base.get(), cursor)?;
 
         if opcode.has_branch_expression() {
             let expression = read_branch_expression(self, cursor).ok_or(MachineError::Runtime)?;
@@ -1467,7 +1429,7 @@ impl<M: Memory> Machine<M> {
                 let base = expression
                     .record_field_base()
                     .ok_or(MachineError::Runtime)?;
-                Some(self.record_path_target(base, cursor)?)
+                Some(self.record_path_target(base.get(), cursor)?)
             } else {
                 None
             };
@@ -1636,7 +1598,7 @@ impl<M: Memory> Machine<M> {
                 let base = expression
                     .record_field_base()
                     .ok_or(MachineError::Runtime)?;
-                Some(self.record_path_target(base, cursor)?)
+                Some(self.record_path_target(base.get(), cursor)?)
             } else {
                 None
             };
@@ -1974,7 +1936,7 @@ impl<M: Memory> Machine<M> {
                     ) => {
                         if let Some(value) = value {
                             self.push_value(&value)?;
-                        } else if value_type == CalendarTypeDescriptor::Type {
+                        } else if value_type.is_type() {
                             self.push_value(&crate::types::Type { value: raw as u14 })?;
                         } else {
                             return Err(MachineError::Runtime);
@@ -1998,21 +1960,21 @@ fn step_machine<M: Memory>(machine: &mut Machine<M>) {
         return;
     }
     let pc = machine.instruction_pointer;
-    let mut cursor = usize::from(pc);
-    let Some(opcode_id) = read_program_word(machine, &mut cursor) else {
-        machine.status = MachineStatus::Error(MachineError::InstructionMemoryEnded);
-        return;
-    };
-    let opcode_argument = if Bytecode::opcode_has_argument(opcode_id) {
-        let Some(argument) = read_program_word(machine, &mut cursor) else {
-            machine.status = MachineStatus::Error(MachineError::InstructionMemoryEnded);
+    let opcode_word = match machine.read_rom_word(pc) {
+        Ok(word) => word,
+        // Falling off executable ROM is the implicit Halt Always at the end
+        // of a program. Keep other backend errors visible to the caller.
+        Err(MemoryError::OutOfRange) => {
+            machine.status = MachineStatus::Halted;
             return;
-        };
-        Some(argument)
-    } else {
-        None
+        }
+        Err(error) => {
+            machine.status = MachineStatus::Error(MachineError::Memory(error));
+            return;
+        }
     };
-    let Some(bytecode) = Bytecode::from_opcode_words(opcode_id, opcode_argument) else {
+    let mut cursor = usize::from(pc) + 1;
+    let Some(bytecode) = Bytecode::from_opcode_word(opcode_word) else {
         machine.status = MachineStatus::Error(MachineError::InstructionMemoryEnded);
         return;
     };
@@ -2050,7 +2012,7 @@ fn signed_by_width(value: u14, width: u8) -> i32 {
 #[cfg(test)]
 mod calendar_clear_tests {
     use super::*;
-    use crate::{Calendar, Calendar32k, NullGpioService};
+    use crate::{Calendar, Calendar32k};
 
     #[test]
     fn unshelve_as_uses_the_requested_stack_span() {
@@ -2087,127 +2049,6 @@ mod calendar_clear_tests {
             .unwrap();
         machine.pop_bytes_into(0, 5, Some(5)).unwrap();
         assert_eq!(machine.read_ram_byte(machine.stack_pointer - 1).unwrap(), 3);
-    }
-
-    #[test]
-    fn datatype_shelves_the_data_pointer_type() {
-        let mut machine = Machine::from_bytecode_calendar(Calendar32k::new(), MachineOptions);
-        machine.data_pointer_type = CalendarTypeDescriptor::U14;
-        let handler = crate::SyscallHandlerBuilder::default()
-            .print_service(crate::NullPrintService)
-            .read_service(crate::NullReadService)
-            .gpio_service(NullGpioService)
-            .time_service(crate::StdTimeService)
-            .build()
-            .unwrap();
-
-        assert_eq!(
-            handler
-                .dispatch(crate::Syscall::DataType.id(), &mut machine)
-                .unwrap(),
-            Some(SyscallFlow::Advance)
-        );
-        assert_eq!(
-            crate::Stack::pop_value::<crate::types::TypeType>(&mut machine)
-                .unwrap()
-                .value,
-            5
-        );
-    }
-
-    struct FixedClock(Option<u32>);
-    impl crate::TimeService for FixedClock {
-        fn utc_seconds_since_midnight(&self) -> Option<u32> {
-            self.0
-        }
-    }
-
-    struct FixedMillis(Option<u64>);
-    impl crate::TimeService for FixedMillis {
-        fn monotonic_millis(&self) -> Option<u64> {
-            self.0
-        }
-    }
-
-    #[test]
-    fn millis_returns_low_then_high_and_wraps_at_28_bits() {
-        for (millis, high, low) in [
-            (0, 0, 0),
-            (0x1234567, 0x48d, 0x567),
-            ((1 << 28) + 0x4001, 1, 1),
-        ] {
-            let mut machine = Machine::from_bytecode_calendar(Calendar32k::new(), MachineOptions);
-            let handler = crate::SyscallHandlerBuilder::default()
-                .print_service(crate::NullPrintService)
-                .read_service(crate::NullReadService)
-                .gpio_service(NullGpioService)
-                .time_service(FixedMillis(Some(millis)))
-                .build()
-                .unwrap();
-            assert_eq!(
-                handler
-                    .dispatch(crate::Syscall::Millis.id(), &mut machine)
-                    .unwrap(),
-                Some(SyscallFlow::Advance)
-            );
-            assert_eq!(
-                crate::Stack::pop_primitive::<crate::types::U14>(&mut machine).unwrap(),
-                low as u14
-            );
-            assert_eq!(
-                crate::Stack::pop_primitive::<crate::types::U14>(&mut machine).unwrap(),
-                high as u14
-            );
-        }
-        let mut machine = Machine::from_bytecode_calendar(Calendar32k::new(), MachineOptions);
-        let handler = crate::SyscallHandlerBuilder::default()
-            .print_service(crate::NullPrintService)
-            .read_service(crate::NullReadService)
-            .gpio_service(NullGpioService)
-            .time_service(FixedMillis(None))
-            .build()
-            .unwrap();
-        assert!(matches!(
-            handler.dispatch(crate::Syscall::Millis.id(), &mut machine),
-            Err(MachineError::Runtime)
-        ));
-    }
-
-    #[test]
-    fn time_pushes_bcd_time_record_with_second_minute_hour_fields() {
-        let mut calendar = Calendar32k::new();
-        let bcd_time_index = 9;
-        let [descriptor, value_span] =
-            CalendarTypeDescriptor::Record(crate::CalendarRecordType::Bcd, 3).into();
-        calendar.as_u14_words_mut()[2 * bcd_time_index] = descriptor;
-        calendar.as_u14_words_mut()[2 * bcd_time_index + 1] = value_span;
-        let mut machine = Machine::from_bytecode_calendar(calendar, MachineOptions);
-        let handler = crate::SyscallHandlerBuilder::default()
-            .print_service(crate::NullPrintService)
-            .read_service(crate::NullReadService)
-            .gpio_service(NullGpioService)
-            .time_service(FixedClock(Some(23 * 3600 + 45 * 60 + 59)))
-            .build()
-            .unwrap();
-        assert_eq!(
-            handler
-                .dispatch(crate::Syscall::Time.id(), &mut machine)
-                .unwrap(),
-            Some(SyscallFlow::Advance)
-        );
-        let bcd = machine.peek_value::<crate::types::BcdType>().unwrap();
-        assert_eq!([bcd.second, bcd.minute, bcd.hour], [0x59, 0x45, 0x23]);
-        let unavailable = crate::SyscallHandlerBuilder::default()
-            .print_service(crate::NullPrintService)
-            .read_service(crate::NullReadService)
-            .gpio_service(NullGpioService)
-            .time_service(FixedClock(None))
-            .build()
-            .unwrap();
-        assert!(matches!(
-            unavailable.dispatch(crate::Syscall::Time.id(), &mut machine),
-            Err(MachineError::Runtime)
-        ));
     }
 
     fn set_byte(calendar: &mut Calendar32k, address: usize, value: u8) {

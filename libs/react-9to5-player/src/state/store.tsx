@@ -1465,8 +1465,7 @@ export function useDispatch(): Dispatch<Action> {
 }
 
 /**
- * The calendar currently shown: live memory when running; otherwise the program plus the
- * enabled-library overlay (so the locked pre-1970 library area is visible).
+ * The calendar currently shown: live memory when running, otherwise the authored program.
  */
 export function displayCalendar(state: AppState): CalendarState {
   if (state.mode === "run" && state.machine) return state.machine.calendar;

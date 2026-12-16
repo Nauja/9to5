@@ -136,7 +136,6 @@ macro_rules! impl_primitive_ops {
 }
 
 pub mod array;
-pub mod bcd;
 pub mod bool;
 pub mod calendar_type;
 pub mod calendar_value;
@@ -155,7 +154,6 @@ pub mod u14;
 pub mod u7;
 
 pub use array::{Array, ArrayType};
-pub use bcd::{Bcd, BcdType};
 pub use bool::{Bool, BoolType};
 pub use calendar_type::{
     CalendarCustomTypeRegistry, CalendarPrimitiveType, CalendarType, CalendarTypeRegistration,

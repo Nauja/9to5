@@ -1,6 +1,6 @@
 import type { MachineSnapshot, VmStatus } from '9to5-sck';
 import type { CalendarState, Effect, LabelTable, SlotAddress } from './types';
-import { BITS_PER_DAY, hostToUnixDay, slotAt, WORKING_HOURS, WORK_START } from './time';
+import { BITS_PER_DAY, slotAt, weekdayOf, WORKING_HOURS, WORK_START } from './time';
 import { writeByteToDay } from './writeByte';
 
 export type MachineStatus = VmStatus;
@@ -61,12 +61,14 @@ export function applySnapshot(
   labelValueBytes?: Record<string, number>,
 ): EditorMachine {
   // WASM `cursor.hour` is a working-hour index (0 = 09:00 … 7 = 16:00), not a clock hour.
-  // WASM `cursor.day` is a host (year-1) day index; the bureau calendar uses Unix days.
+  // WASM cursor days are compiled addresses. Resolve them to authored source days.
   let cursor = previous.cursor;
   if (snap.cursor) {
     const hourIndex = snap.cursor.hour ?? 0;
     const hour = hourIndex < BITS_PER_DAY ? WORKING_HOURS[hourIndex] : WORK_START;
-    cursor = slotAt(hostToUnixDay(snap.cursor.day), hour);
+    const sourceDay =
+      compiledToSourceDay?.[String(snap.cursor.day)] ?? snap.cursor.day;
+    cursor = slotAt(sourceDay, hour);
   }
   const status: MachineStatus =
     snap.status === 'running' ||
@@ -85,13 +87,13 @@ export function applySnapshot(
       sourceDayByCompiledDay[String(compiledDay)] = sourceDay;
       do {
         sourceDay++;
-      } while (sourceDay % 7 >= 5);
+      } while (weekdayOf(sourceDay) >= 5);
     }
   }
   const calendar = new Map(previous.calendar);
   for (const [compiledDayText, byte] of Object.entries(snap.dayBytes ?? {})) {
     const sourceDay = sourceDayByCompiledDay[compiledDayText] ?? Number(compiledDayText);
-    const day = hostToUnixDay(sourceDay);
+    const day = sourceDay;
     const slots = sourceDays?.[compiledDayText]?.slots;
     for (let index = 0; index < BITS_PER_DAY; index++) {
       const slot = slotAt(day, WORKING_HOURS[index]);
@@ -103,7 +105,7 @@ export function applySnapshot(
     }
   }
   for (const [sourceDayText, byte] of Object.entries(labelValueBytes ?? {})) {
-    writeByteToDay(calendar, hostToUnixDay(Number(sourceDayText)), byte);
+    writeByteToDay(calendar, Number(sourceDayText), byte);
   }
   return {
     ...previous,

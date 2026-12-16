@@ -1,3 +1,4 @@
+use super::calendar_type::CalendarType;
 use crate::{CalendarTypeDescriptor, CalendarValue, MachineError, Memory};
 use core::ops::Not;
 
@@ -77,7 +78,7 @@ impl super::calendar_type::DecodeCalendarValue for BoolType {
 impl TryFrom<CalendarTypeDescriptor> for BoolType {
     type Error = MachineError;
     fn try_from(value: CalendarTypeDescriptor) -> Result<Self, Self::Error> {
-        if value == CalendarTypeDescriptor::Bool {
+        if value.is_bool() {
             Ok(Self)
         } else {
             Err(MachineError::Runtime)

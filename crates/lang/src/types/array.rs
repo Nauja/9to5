@@ -93,7 +93,7 @@ impl CalendarValue for Array {
         let stride = usize::from(element_kind.value_span().max(1));
         let count = total_span / stride;
 
-        if *element_kind == CalendarTypeDescriptor::Char {
+        if element_kind.is_char() {
             const CHUNK_SIZE: usize = 32;
             let mut chunk = [0; CHUNK_SIZE];
             let start = usize::from(self.address);

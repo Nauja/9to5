@@ -3,10 +3,8 @@
  * `9to5-ast`; this module only adapts the parsed schedule to the grid's view model.
  */
 
-import { dayToDate, HOST_UNIX_EPOCH, hostToUnixDay, weekdayOf } from '../calendar';
+import { dayToDate, weekdayOf } from '../calendar';
 import { parseSchedule } from '../examples';
-
-export { HOST_UNIX_EPOCH, hostToUnixDay };
 
 export const WEEKDAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'] as const;
 export const HOURS = [9, 10, 11, 13, 14, 15, 16] as const;
@@ -42,11 +40,6 @@ const DATE_FMT = new Intl.DateTimeFormat('en-GB', {
   day: 'numeric',
   month: 'short',
 });
-
-/** Host weekday for a WASM day index (year-1 epoch: day 0 = Monday). */
-export function hostWeekday(day: number): number {
-  return ((day % 7) + 7) % 7;
-}
 
 export function mondayOf(day: number): number {
   return day - (((day + 3) % 7) + 7) % 7;

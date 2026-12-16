@@ -92,15 +92,16 @@ model guide](memory-model.md):
 
 ```text
 Name: Records
-Memory: 96 / 32768 B (0.29%)
-ROM: 48 / 13107 W (0.37%)
-Types: 11 / 128 (8.59%)
-Labels: 2 / 1024 (0.20%)
-RAM: 0 / 6554 B (0.00%)
+Memory: 128 / 512 B (25.00%)
+ROM: 62 / 204 W (30.39%)
+Types: 11 / 16 (68.75%)
+Labels: 2 / 16 (12.50%)
+Program: 12 / 107 W (11.21%)
+RAM: 4 / 104 B (3.85%)
 Schedules:
 └── Records
     ├── Start: 0x0000
-    └── Memory: 52 / 96 B (54.17%)
+    └── Memory: 46 / 124 B (37.10%)
 ```
 
 ## Dependencies

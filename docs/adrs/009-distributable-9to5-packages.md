@@ -19,7 +19,7 @@ fields are omitted when that feature is disabled. All ROM words are written,
 including zero-valued words.
 
 The serialized `Package` has a `version` string containing the producing
-`nineto5-lang` crate version (`CARGO_PKG_VERSION`, currently `0.2.0`). The
+`nineto5-lang` crate version (`CARGO_PKG_VERSION`, currently `0.2.2`). The
 header stores its UTF-8 byte length in one byte, so the string is limited to
 255 bytes.
 
@@ -28,7 +28,7 @@ offset  size      field
 0       4 bytes   magic: "9T5C"
 4       1 byte    `nineto5-lang` version string length (bytes)
 5       variable  `nineto5-lang` version string (UTF-8)
-...     1 byte    calendar type: 0 = Calendar128, 1 = CalendarRam128, 2 = Calendar256, 3 = CalendarRam256, 4 = Calendar512, 5 = CalendarRam512, 6 = Calendar1k, 7 = CalendarRam1k, 8 = Calendar2k, 9 = CalendarRam2k, 10 = Calendar4k, 11 = CalendarRam4k, 12 = Calendar8k, 13 = CalendarRam8k, 14 = Calendar16k, 15 = CalendarRam16k, 16 = Calendar32k, 17 = CalendarRam32k, 18 = Vec package profile
+...     1 byte    calendar type: 0 = Calendar128, 1 = reserved, 2 = Calendar256, 3 = CalendarRam256, 4 = Calendar512, 5 = CalendarRam512, 6 = Calendar1k, 7 = CalendarRam1k, 8 = Calendar2k, 9 = CalendarRam2k, 10 = Calendar4k, 11 = CalendarRam4k, 12 = Calendar8k, 13 = CalendarRam8k, 14 = Calendar16k, 15 = CalendarRam16k, 16 = Calendar32k, 17 = CalendarRam32k, 18 = Vec package profile
 ...     variable  ROM image: memory_words U14 words, little-endian
 ...     2 bytes    RAM byte length, unsigned little-endian
 ...     variable  dedicated RAM bytes (profile-sized)
@@ -36,15 +36,17 @@ offset  size      field
 ...     variable  source-map payload (postcard; when enabled)
 ```
 
-The original profile names are the capacity in bytes of both ROM and RAM.
-Thus `16k` contains 8,192 U14 ROM words (16 KiB) and 16 KiB RAM, for 32 KiB
-total. `rom` and `ram` variants preserve the total and assign three quarters
-to the named side. The ROM image contains:
+Each profile name is the total ROM-plus-RAM capacity. Thus `16k` contains
+6,553 U14 ROM words (13,106 bytes) and 3,278 RAM bytes, for 16,384 bytes total.
+The `ram16k` profile splits its 16 KiB evenly between ROM and RAM. Base profiles
+allocate 80% to ROM and 20% to RAM; larger `ram` profiles split capacity evenly.
+The `128` profile is rebalanced to fit its required type table. The ROM image
+contains:
 
 ```text
 lower addresses
 ┌───────────────────────────────────┐
-│ Type descriptors                  │  two U14 words per type slot
+│ Type descriptors                  │  four U14 words (eight bytes) per slot
 ├───────────────────────────────────┤
 │ Label-to-calendar-day table       │  profile-defined fixed capacity
 ├───────────────────────────────────┤

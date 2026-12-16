@@ -117,9 +117,10 @@ impl<
 where
     DEVICE: SdBlockDevice,
 {
-    const LABELS_START: usize = 2 * TYPE_CAPACITY;
+    const LABELS_START: usize = CalendarTypeDescriptor::WORD_COUNT * TYPE_CAPACITY;
     const LABEL_KINDS_START: usize = Self::LABELS_START + LABEL_CAPACITY;
-    const PROGRAM_START: usize = 2 * TYPE_CAPACITY + 2 * LABEL_CAPACITY;
+    const PROGRAM_START: usize =
+        CalendarTypeDescriptor::WORD_COUNT * TYPE_CAPACITY + 2 * LABEL_CAPACITY;
     const PROGRAM_END: usize = Self::PROGRAM_START + PROGRAM_CAPACITY;
     const METADATA_START: usize = Self::PROGRAM_END;
     const IMAGE_WORDS: usize = Self::METADATA_START + Calendar32k::METADATA_WORDS;
@@ -137,9 +138,12 @@ where
         };
         let mut memory = memory;
         for index in 0..TYPE_CAPACITY {
-            let tag = memory.read_image_raw_word(2 * index)?;
-            let span = memory.read_image_raw_word(2 * index + 1)?;
-            memory.types[index] = CalendarTypeDescriptor::from_words(tag, span)
+            let start = CalendarTypeDescriptor::WORD_COUNT * index;
+            let tag = memory.read_image_raw_word(start)?;
+            let payload = memory.read_image_raw_word(start + 1)?;
+            let span = memory.read_image_raw_word(start + 2)?;
+            let indices = memory.read_image_raw_word(start + 3)?;
+            memory.types[index] = CalendarTypeDescriptor::from_words(tag, payload, span, indices)
                 .ok_or(MemoryError::OutOfRange)?;
         }
         Ok(memory)
@@ -156,7 +160,16 @@ where
         spi: SPI,
         delay: DELAYER,
         base_block: u32,
-    ) -> Result<SdMemory<SdCard<SPI, DELAYER>, TYPE_CAPACITY, LABEL_CAPACITY, PROGRAM_CAPACITY, RAM_CAPACITY>, MemoryError>
+    ) -> Result<
+        SdMemory<
+            SdCard<SPI, DELAYER>,
+            TYPE_CAPACITY,
+            LABEL_CAPACITY,
+            PROGRAM_CAPACITY,
+            RAM_CAPACITY,
+        >,
+        MemoryError,
+    >
     where
         SPI: SpiDevice<u8>,
         DELAYER: DelayNs,
@@ -177,6 +190,12 @@ where
         }
         for (index, word) in words.iter_mut().enumerate() {
             *word = self.read_image_word(index)?;
+        }
+        for index in 0..TYPE_CAPACITY {
+            let type_index =
+                crate::CalendarTypeIndex::try_from(index).map_err(|_| MemoryError::OutOfRange)?;
+            let descriptor = *self.get_type(type_index)?;
+            calendar.set_type(index, descriptor)?;
         }
         let ram = calendar.ram_bytes_mut();
         for (address, byte) in ram.iter_mut().enumerate() {
@@ -371,7 +390,9 @@ where
         &self,
         index: crate::CalendarTypeIndex,
     ) -> Result<&CalendarTypeDescriptor, MemoryError> {
-        self.types.get(usize::from(index)).ok_or(MemoryError::OutOfRange)
+        self.types
+            .get(usize::from(index))
+            .ok_or(MemoryError::OutOfRange)
     }
 
     fn get_label(&self, index: u14) -> Result<Label, MemoryError> {
@@ -381,14 +402,7 @@ where
         }
         let day = self.read_image_word(Self::LABELS_START + index)?;
         let kind = self.read_image_word(Self::LABEL_KINDS_START + index)? as u8;
-        if self.get_type(kind.into()).ok() == Some(&CalendarTypeDescriptor::Label)
-            && usize::from(day) >= self.program_limit()
-        {
-            return Err(MemoryError::OutOfRange);
-        }
-        if self.get_type(kind.into()).ok() != Some(&CalendarTypeDescriptor::Label)
-            && self.read_ram_byte(day)? != kind
-        {
+        if self.is_label_type(kind.into()) && usize::from(day) >= self.program_limit() {
             return Err(MemoryError::OutOfRange);
         }
         Ok(Label { day, kind })

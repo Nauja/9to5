@@ -106,4 +106,3 @@ pub fn day_from_iso(iso: &str) -> Option<u32> {
     }
     Some(days)
 }
-

@@ -12,22 +12,6 @@ export const BITS_PER_DAY = WORKING_HOURS.length;
 const MS_PER_HOUR = 3_600_000;
 const MS_PER_DAY = 86_400_000;
 
-/**
- * Host (year-1) day index of 1970-01-01 — `nineto5_core::UNIX_EPOCH_DAY_INDEX`.
- * WASM snapshots report host days; the bureau calendar uses Unix days (0 = 1970-01-01).
- */
-export const HOST_UNIX_EPOCH = 719_162;
-
-/** Convert a WASM host day index to a Unix day index. */
-export function hostToUnixDay(hostDay: number): number {
-  return hostDay - HOST_UNIX_EPOCH;
-}
-
-/** Convert a Unix day index to a WASM host day index. */
-export function unixToHostDay(unixDay: number): number {
-  return unixDay + HOST_UNIX_EPOCH;
-}
-
 export function dayOf(slot: SlotAddress): number {
   return Math.floor(slot / HOURS_PER_DAY);
 }
@@ -110,13 +94,13 @@ export function isWritable(slot: SlotAddress): boolean {
 }
 
 /**
- * Days since epoch for an ISO date string (YYYY-MM-DD), or null if invalid. The year may
- * be signed and longer than four digits (e.g. `-009999-01-01`, `+012345-06-30`) so dates
- * far outside 1970 — the library region before 1970-01-01 — round-trip.
+ * Days since 1970-01-01 for an ISO date string (YYYY-MM-DD), or null if invalid
+ * or before the 9to5 source-date epoch.
  */
 export function dayFromISO(iso: string): number | null {
   const m = /^([+-]?\d{4,})-(\d{2})-(\d{2})$/.exec(iso);
   if (!m) return null;
+  if (Number(m[1]) < 1970) return null;
   const ms = Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3]));
   const date = new Date(ms);
   // Reject overflowed dates like 2026-02-31.
@@ -173,12 +157,7 @@ export function dayToDate(day: number): Date {
   return new Date(day * MS_PER_DAY);
 }
 
-/**
- * A day index as an ISO `YYYY-MM-DD` date. Built from the UTC fields (not
- * `toISOString().slice(0,10)`, which mis-slices the signed six-digit extended year that
- * `Date` uses outside 0000–9999) so days in the pre-1970 library region format correctly.
- * The year keeps its sign and is zero-padded to at least four digits.
- */
+/** A nonnegative day index as an ISO `YYYY-MM-DD` date. */
 export function dayToISO(day: number): string {
   const d = dayToDate(day);
   const year = d.getUTCFullYear();

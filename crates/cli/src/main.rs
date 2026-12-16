@@ -1,17 +1,22 @@
 use anyhow::{bail, Context, Result};
 #[cfg(feature = "clap")]
 use clap::{Parser, Subcommand};
+#[cfg(feature = "sck")]
+use nineto5_cli::cli::{ConvertArgs, FormatArgs, InfoArgs, PackArgs, UnpackArgs};
+#[cfg(feature = "sck")]
+use nineto5_cli::compiler::builtin_syscall_mapping;
+use nineto5_cli::syscall::{
+    BuiltinSyscallHandlerBuilder, CliCustomTypeRegistry, NullGpioService, StdReadService,
+    StdTimeService, StdoutWriter, WritePrintServiceBuilder,
+};
 use nineto5_cli::{format_source_slot, source_day_for_slot, stack_trace};
 use nineto5_lang::{
-    Calendar, CalendarType, CalendarTypeDescriptor, EmptyCalendarCustomTypeRegistry, Machine,
-    MachineError, MachineOptions, MachineStatus, Memory, NullGpioService, Package, StdReadService,
-    StdTimeService, StdoutWriter, SyscallHandlerBuilder, WritePrintServiceBuilder,
+    Calendar, CalendarType, Machine, MachineError, MachineOptions, MachineStatus, Memory, Package,
 };
 #[cfg(feature = "sck")]
-use nineto5_sck::cli::{ConvertArgs, FormatArgs, InfoArgs, PackArgs, UnpackArgs};
 use nineto5_sck::unpack_path;
 #[cfg(feature = "sck")]
-use nineto5_sck::{compile_packer, packer_from_path_with_home};
+use nineto5_sck::{compile_packer_with_setup, packer_from_path_with_home};
 use std::error::Error;
 use std::fmt;
 use std::fmt::Write as _;
@@ -103,9 +108,14 @@ fn load_calendar(schedule: &Path, home: Option<&Path>) -> Result<Package> {
     {
         let packer = packer_from_path_with_home(schedule, home)
             .with_context(|| format!("opening {}", schedule.display()))?;
-        // This CLI is host-neutral. Schedule authors can use numeric `dispatch`
-        // operands, or embed named syscall mappings in an integrating host.
-        compile_packer(packer).with_context(|| format!("compiling {}", schedule.display()))
+        compile_packer_with_setup(
+            packer,
+            true,
+            true,
+            builtin_syscall_mapping(),
+            nineto5_cli::compiler::configure_compiler,
+        )
+        .with_context(|| format!("compiling {}", schedule.display()))
     }
     #[cfg(not(feature = "sck"))]
     {
@@ -122,11 +132,11 @@ fn run(schedule: &Path, home: Option<&Path>, max_steps: u64) -> Result<()> {
     let mut machine = Machine::from_bytecode_calendar(package.clone(), MachineOptions);
     let print_service = WritePrintServiceBuilder::default()
         .writer(StdoutWriter)
-        .custom_type_registry(EmptyCalendarCustomTypeRegistry)
+        .custom_type_registry(CliCustomTypeRegistry)
         .source_map(Some(package.source_map.clone()))
         .build()
         .expect("CLI print service has a writer and source map");
-    let handler = SyscallHandlerBuilder::default()
+    let handler = BuiltinSyscallHandlerBuilder::default()
         .print_service(print_service)
         .read_service(StdReadService::default())
         .gpio_service(NullGpioService)
@@ -225,17 +235,20 @@ fn calendar_type_name(
         return format!("type#{index}");
     }
     let types = package.types();
-    match types.get(usize::from(index)).copied() {
-        Some(CalendarTypeDescriptor::Label) => "label".into(),
-        Some(CalendarTypeDescriptor::Bool) => "bool".into(),
-        Some(CalendarTypeDescriptor::Char) => "char".into(),
-        Some(CalendarTypeDescriptor::U7) => "U7".into(),
-        Some(CalendarTypeDescriptor::I7) => "I7".into(),
-        Some(CalendarTypeDescriptor::U14) => "U14".into(),
-        Some(CalendarTypeDescriptor::I14) => "I14".into(),
-        Some(CalendarTypeDescriptor::F14) => "f14".into(),
-        Some(CalendarTypeDescriptor::Type) => "type".into(),
-        Some(kind) if kind.is_pointer() => format!(
+    let Some(kind) = types.get(usize::from(index)).copied() else {
+        return format!("type#{index}");
+    };
+    match kind.tag() {
+        nineto5_lang::types::CalendarTypeTag::Label => "label".into(),
+        nineto5_lang::types::CalendarTypeTag::Bool => "bool".into(),
+        nineto5_lang::types::CalendarTypeTag::Char => "char".into(),
+        nineto5_lang::types::CalendarTypeTag::U7 => "U7".into(),
+        nineto5_lang::types::CalendarTypeTag::I7 => "I7".into(),
+        nineto5_lang::types::CalendarTypeTag::U14 => "U14".into(),
+        nineto5_lang::types::CalendarTypeTag::I14 => "I14".into(),
+        nineto5_lang::types::CalendarTypeTag::F14 => "f14".into(),
+        nineto5_lang::types::CalendarTypeTag::Type => "type".into(),
+        nineto5_lang::types::CalendarTypeTag::Pointer => format!(
             "{}*",
             calendar_type_name(
                 package,
@@ -243,7 +256,7 @@ fn calendar_type_name(
                 depth + 1
             )
         ),
-        Some(kind) if kind.is_array() => {
+        nineto5_lang::types::CalendarTypeTag::Array => {
             let element = kind.array_element().unwrap_or_default();
             let span = package
                 .get_type(index)
@@ -260,7 +273,7 @@ fn calendar_type_name(
                 span / stride
             )
         }
-        Some(kind) if kind.is_record() => package
+        _ if kind.is_record() => package
             .source_map
             .record_types
             .iter()
@@ -293,11 +306,11 @@ fn try_main() -> Result<()> {
             nineto5_cli::tui::open(&schedule, delay)
         }
         #[cfg(feature = "sck")]
-        Command::Pack(args) => args.run(nineto5_sck::SyscallMapping::new()),
+        Command::Pack(args) => args.run(builtin_syscall_mapping()),
         #[cfg(feature = "sck")]
         Command::Unpack(args) => args.run(),
         #[cfg(feature = "sck")]
-        Command::Info(args) => args.run(),
+        Command::Info(args) => args.run_with_compiler_setup(builtin_syscall_mapping(), |_| Ok(())),
         #[cfg(feature = "sck")]
         Command::Format(args) => args.run(),
         #[cfg(feature = "sck")]
@@ -337,13 +350,11 @@ mod tests {
     fn runtime_errors_include_readable_type_names() {
         let package = Package::default();
         let mut package = package;
-        let types_start = package.types_start();
         let descriptor = nineto5_lang::CalendarTypeDescriptor::Record(
             nineto5_lang::CalendarRecordType::Generic,
             0,
         );
-        package.as_u14_words_mut()[types_start + 9 * 2..types_start + 9 * 2 + 2]
-            .copy_from_slice(&<[u16; 2]>::from(descriptor));
+        package.set_type(9, descriptor).unwrap();
         package
             .source_map
             .record_types

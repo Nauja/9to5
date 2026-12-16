@@ -1,28 +1,34 @@
 //! Headless execution services and the optional-to-the-user terminal interface.
 
+#![cfg_attr(not(feature = "std"), no_std)]
+
+extern crate alloc;
+
+#[cfg(feature = "sck")]
+pub mod cli;
+#[cfg(feature = "compiler")]
+pub mod compiler;
 #[cfg(feature = "sck")]
 pub mod debug_adapter;
+#[cfg(any(feature = "sck", feature = "tui"))]
 pub mod host_services;
+#[cfg(feature = "sck")]
+pub mod lsp;
+pub mod syscall;
+#[cfg(any(feature = "sck", feature = "tui"))]
 pub mod syscalls;
 #[cfg(feature = "tui")]
 pub mod tui;
-pub use nineto5_sck::value_format;
+#[cfg(feature = "compiler")]
+pub mod value_format;
 
-use nineto5_core::{u14, working_hour_at, U14_MAX};
-use nineto5_lang::{Machine, Memory, Package, SourceMap, WORK_START};
-
-/// Read a day's event byte for CLI rendering.
-pub fn byte_of_day(memory: &impl Memory, day: i32) -> u8 {
-    if !(0..=i32::from(U14_MAX)).contains(&day) {
-        return 0;
-    }
-    memory
-        .read_rom_word(day as u14)
-        .map(|word| (word & 0x7f) as u8)
-        .unwrap_or(0)
-}
+#[cfg(feature = "std")]
+use nineto5_core::{u14, working_hour_at};
+#[cfg(feature = "std")]
+use nineto5_lang::{Machine, Package, SourceMap, WORK_START};
 
 /// Find the source slot corresponding to an instruction pointer for CLI diagnostics.
+#[cfg(feature = "std")]
 pub(crate) fn slot_for_program_counter(source_map: &SourceMap, pc: u14) -> Option<(u14, u8)> {
     let day = source_map.compiled_day_for_instruction(pc)?;
     source_map
@@ -35,6 +41,7 @@ pub(crate) fn slot_for_program_counter(source_map: &SourceMap, pc: u14) -> Optio
 }
 
 /// Format a stack-trace location as `YYYY-MM-DD HH:00`.
+#[cfg(feature = "std")]
 pub fn format_slot(day: u14, hour_index: u8) -> String {
     format!(
         "{} {:02}:00",
@@ -45,6 +52,7 @@ pub fn format_slot(day: u14, hour_index: u8) -> String {
 
 /// Format an authored source day without narrowing it to the compiled u14
 /// address space. Source calendars can use dates far beyond that range.
+#[cfg(feature = "std")]
 pub fn format_source_slot(day: i64, hour_index: u8) -> String {
     format!(
         "{} {:02}:00",
@@ -54,6 +62,7 @@ pub fn format_source_slot(day: i64, hour_index: u8) -> String {
 }
 
 /// Resolve the authored calendar day for a compiled instruction slot.
+#[cfg(feature = "std")]
 pub fn source_day_for_slot(source_map: &SourceMap, slot: (u14, u8)) -> i64 {
     source_map
         .source_for_slot(slot.0, slot.1)
@@ -63,6 +72,7 @@ pub fn source_day_for_slot(source_map: &SourceMap, slot: (u14, u8)) -> i64 {
 }
 
 /// Format instruction pointers with source locations retained in a package.
+#[cfg(feature = "std")]
 pub fn format_trace(instruction_pointers: &[u14], source_map: &SourceMap) -> String {
     let mut output = String::from("Traceback (most recent call last):\n");
     for &pc in instruction_pointers {
@@ -86,6 +96,7 @@ pub fn format_trace(instruction_pointers: &[u14], source_map: &SourceMap) -> Str
 
 /// Build a human-readable traceback from the CLI's calendar source map.
 /// Runtime memory deliberately exposes no source-text lookup API.
+#[cfg(feature = "std")]
 pub fn stack_trace(
     machine: &Machine<Package>,
     source_map: &SourceMap,

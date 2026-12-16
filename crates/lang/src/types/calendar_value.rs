@@ -1,5 +1,5 @@
-use alloc::boxed::Box;
 use crate::{machine::MachineError, types::CalendarType, u14, Memory};
+use alloc::boxed::Box;
 use core::cmp::{Eq, Ord, PartialEq, PartialOrd};
 use core::ops::{
     Add, AddAssign, BitAnd, BitAndAssign, BitOr, BitOrAssign, BitXor, BitXorAssign, Div, DivAssign,

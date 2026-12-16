@@ -4,12 +4,12 @@ use nineto5_ast::{
     AddressExpr, BranchCondition as AstBranchCondition, CombineMode as AstCombineMode, Instruction,
     MergeSource, RecordPathStep as AstRecordPathStep, Relation, UnshelveAsOperand, ValueExpr,
 };
-use nineto5_core::{U7_MAX, asciichar, encode_i7, encode_i14, u7, u14};
+use nineto5_core::{asciichar, encode_i14, encode_i7, u14, u7, U7_MAX};
 use nineto5_lang::bytecode::{
     BranchArgKind, BranchCondition, BranchExpression, Bytecode as B, ExtendedArgKind as K,
     ImmediateArgKind as I, LabelBase, Offset,
 };
-use nineto5_lang::{Numeric, Syscall, types};
+use nineto5_lang::{types, Numeric};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PendingRecordPathStep {
@@ -48,59 +48,8 @@ impl PendingRecordPathItem {
 fn base(index: u14) -> LabelBase {
     LabelBase::new(index)
 }
-fn builtin_syscall_id(name: &str) -> Option<u14> {
-    match name {
-        "noop" => Some(Syscall::Noop.id()),
-        "break" => Some(Syscall::Break.id()),
-        "print" => Some(Syscall::Print.id()),
-        "brief" => Some(Syscall::Brief.id()),
-        "peek" => Some(Syscall::Peek.id()),
-        "flush" => Some(Syscall::Flush.id()),
-        "type" => Some(Syscall::Type.id()),
-        "isinstance" => Some(Syscall::IsInstance.id()),
-        "span" => Some(Syscall::Span.id()),
-        "length" => Some(Syscall::Length.id()),
-        "println" => Some(Syscall::Println.id()),
-        "ffrom" => Some(Syscall::FFrom.id()),
-        "ftou" => Some(Syscall::FToU.id()),
-        "ftoi" => Some(Syscall::FToI.id()),
-        "fcmp" => Some(Syscall::FCmp.id()),
-        "fadd" => Some(Syscall::FAdd.id()),
-        "fsub" => Some(Syscall::FSub.id()),
-        "fmul" => Some(Syscall::FMul.id()),
-        "fdiv" => Some(Syscall::FDiv.id()),
-        "flerp" => Some(Syscall::FLerp.id()),
-        "fsqrt" => Some(Syscall::FSqrt.id()),
-        "ffloor" => Some(Syscall::FFloor.id()),
-        "fceil" => Some(Syscall::FCeil.id()),
-        "fmod" => Some(Syscall::FMod.id()),
-        "trace" => Some(Syscall::Trace.id()),
-        "isnumeric" => Some(Syscall::IsNumeric.id()),
-        "isstring" => Some(Syscall::IsString.id()),
-        "isbool" => Some(Syscall::IsBool.id()),
-        "istype" => Some(Syscall::IsType.id()),
-        "isfloat" => Some(Syscall::IsFloat.id()),
-        "issigned" => Some(Syscall::IsSigned.id()),
-        "isunsigned" => Some(Syscall::IsUnsigned.id()),
-        "isint" => Some(Syscall::IsInt.id()),
-        "ispointer" => Some(Syscall::IsPointer.id()),
-        "isrecord" => Some(Syscall::IsRecord.id()),
-        "isarray" => Some(Syscall::IsArray.id()),
-        "ischar" => Some(Syscall::IsChar.id()),
-        "islabel" => Some(Syscall::IsLabel.id()),
-        "gpioget" => Some(Syscall::GpioGet.id()),
-        "gpioset" => Some(Syscall::GpioSet.id()),
-        "gpiorelease" => Some(Syscall::GpioRelease.id()),
-        "sleep" => Some(Syscall::Sleep.id()),
-        "time" => Some(Syscall::Time.id()),
-        "millis" => Some(Syscall::Millis.id()),
-        "datatype" => Some(Syscall::DataType.id()),
-        "div" => Some(Syscall::Div.id()),
-        _ => None,
-    }
-}
 pub(crate) fn resolve_syscall_id(map: &crate::SyscallMapping, name: &str) -> Option<u14> {
-    builtin_syscall_id(name).or_else(|| map.get(name).map(|definition| definition.id))
+    map.get(name).map(|definition| definition.id)
 }
 fn relation(r: &Relation) -> BranchCondition {
     match r {
@@ -497,7 +446,7 @@ pub fn lower_instruction_with_record_fields_and_extra(
         bexpr,
         bpath,
         extra,
-        &mut |n| builtin_syscall_id(n).unwrap_or(0),
+        &mut |_| 0,
     )
 }
 pub fn lower_instruction_with_record_fields_and_extra_and_syscalls(
@@ -762,43 +711,58 @@ pub fn lower_instruction_with_record_fields_and_extra_and_syscalls_and_reference
 mod tests {
     use super::*;
     use nineto5_ast::parser::parse_instruction;
+
+    fn lower_with_host_mapping(
+        source: &[u8],
+        name: &str,
+        id: u14,
+    ) -> BytecodeSlot<PendingRecordPathItem> {
+        let instruction = parse_instruction(source).unwrap();
+        let mut mapping = crate::SyscallMapping::new();
+        mapping.insert(name.to_owned(), id);
+        lower_instruction_with_record_fields_and_extra_and_syscalls(
+            instruction,
+            &mut |_, _| 0,
+            &mut |_, _| 0,
+            &mut |_, _, _, _| 0,
+            &mut None,
+            &mut Vec::new(),
+            &mut Vec::new(),
+            &mut |name| resolve_syscall_id(&mapping, name).unwrap_or(0),
+        )
+    }
+
     #[test]
-    fn time_resolves_as_a_builtin_syscall() {
+    fn time_resolves_from_the_host_syscall_mapping() {
         for source in [b"time".as_slice(), b"dispatch time".as_slice()] {
-            let slot = lower_unlinked(parse_instruction(source).unwrap());
-            assert_eq!(slot.bytecode, B::DispatchSyscall(Syscall::Time.id() as u7));
+            let slot = lower_with_host_mapping(source, "time", 41);
+            assert_eq!(slot.bytecode, B::DispatchSyscall(41 as u7));
         }
     }
     #[test]
-    fn millis_resolves_as_a_builtin_syscall() {
+    fn millis_resolves_from_the_host_syscall_mapping() {
         for source in [b"millis".as_slice(), b"dispatch millis".as_slice()] {
-            let slot = lower_unlinked(parse_instruction(source).unwrap());
-            assert_eq!(
-                slot.bytecode,
-                B::DispatchSyscall(Syscall::Millis.id() as u7)
-            );
+            let slot = lower_with_host_mapping(source, "millis", 42);
+            assert_eq!(slot.bytecode, B::DispatchSyscall(42 as u7));
         }
     }
     #[test]
-    fn datatype_resolves_as_a_builtin_syscall() {
+    fn datatype_resolves_from_the_host_syscall_mapping() {
         for source in [b"datatype".as_slice(), b"dispatch datatype".as_slice()] {
-            let slot = lower_unlinked(parse_instruction(source).unwrap());
-            assert_eq!(
-                slot.bytecode,
-                B::DispatchSyscall(Syscall::DataType.id() as u7)
-            );
+            let slot = lower_with_host_mapping(source, "datatype", 43);
+            assert_eq!(slot.bytecode, B::DispatchSyscall(43 as u7));
         }
     }
     #[test]
-    fn renamed_diagnostic_syscalls_resolve_as_builtins() {
-        for (source, syscall) in [
-            (b"type".as_slice(), Syscall::Type),
-            (b"isinstance".as_slice(), Syscall::IsInstance),
-            (b"span".as_slice(), Syscall::Span),
-            (b"length".as_slice(), Syscall::Length),
+    fn syscall_names_are_resolved_by_the_host_mapping() {
+        for (source, name, id) in [
+            (b"type".as_slice(), "type", 6),
+            (b"isinstance".as_slice(), "isinstance", 7),
+            (b"span".as_slice(), "span", 8),
+            (b"length".as_slice(), "length", 9),
         ] {
-            let slot = lower_unlinked(parse_instruction(source).unwrap());
-            assert_eq!(slot.bytecode, B::DispatchSyscall(syscall.id() as u7));
+            let slot = lower_with_host_mapping(source, name, id);
+            assert_eq!(slot.bytecode, B::DispatchSyscall(id as u7));
         }
     }
     #[test]

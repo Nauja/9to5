@@ -4,7 +4,7 @@ use nineto5_core::{decode_i14, f14, u14};
 use nineto5_lang::bytecode::{
     Bytecode, ExtendedArgKind, ImmediateArgKind, LabelBase, RecordPathItem,
 };
-use nineto5_lang::{Numeric, types};
+use nineto5_lang::{types, Numeric};
 use serde::{Deserialize, Serialize};
 
 /// A compiler instruction and its typed extension data.

@@ -1,6 +1,6 @@
 [package]
 name = "nineto5-pico"
-version = "0.2.1"
+version = "0.3.0"
 edition.workspace = true
 license.workspace = true
 documentation = "https://docs.rs/nineto5-pico"
@@ -36,11 +36,12 @@ rtc-clock = ["firmware"]
 pimoroni = ["firmware"]
 
 [dependencies]
-embedded-hal = { version = "1.0", default-features = false, optional = true }
+embedded-hal = { workspace = true, optional = true }
 embedded-hal-bus = { version = "0.3", default-features = false, optional = true }
-embedded-sdmmc = { version = "0.8.1", default-features = false, optional = true }
+embedded-sdmmc = { workspace = true, optional = true }
 nineto5-core.workspace = true
 nineto5-lang = { workspace = true, features = ["embedded"] }
+nineto5-cli = { workspace = true, features = ["embedded"] }
 cortex-m = { version = "0.7.7", optional = true }
 cortex-m-rt = { version = "0.7.5", optional = true }
 embedded-alloc = { version = "0.7", optional = true }
@@ -50,4 +51,5 @@ rp2040-hal = { version = "0.12", default-features = false, features = ["critical
 
 [build-dependencies]
 nineto5-sck = { workspace = true, features = ["packer"] }
+nineto5-cli = { workspace = true, default-features = false, features = ["compiler"] }
 

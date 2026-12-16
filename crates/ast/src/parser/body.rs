@@ -1122,6 +1122,10 @@ where
                 continue;
             }
             if raw.iter().skip_while(|b| b.is_ascii_whitespace()).next() == Some(&b'#') {
+                if raw.first().is_some_and(u8::is_ascii_whitespace) {
+                    // Indented comments are allowed between record fields.
+                    continue;
+                }
                 inp.rewind(field_start);
                 break;
             }
@@ -1132,7 +1136,11 @@ where
             }
             let field_line = String::from_utf8_lossy(&raw);
             let field_text = field_line.trim();
-            let mut parts = field_text.split_ascii_whitespace();
+            let (field_declaration, default_text) = match field_text.split_once('=') {
+                Some((declaration, value)) => (declaration.trim(), Some(value.trim())),
+                None => (field_text, None),
+            };
+            let mut parts = field_declaration.split_ascii_whitespace();
             let kind = parts.next().unwrap_or_default();
             let field = parts.next().unwrap_or_default();
             if parts.next().is_some()
@@ -1144,9 +1152,27 @@ where
                     "invalid field declaration in record {name}"
                 )));
             }
+            let default_value = default_text
+                .map(|value| {
+                    if value.is_empty() {
+                        return Err(ParseError::Message(format!(
+                            "missing default value for field {name}.{field}"
+                        )));
+                    }
+                    typed_header_value_parser()
+                        .parse(value.as_bytes())
+                        .into_output()
+                        .ok_or_else(|| {
+                            ParseError::Message(format!(
+                                "invalid default value for field {name}.{field}"
+                            ))
+                        })
+                })
+                .transpose()?;
             fields.push(RecordFieldDecl {
                 name: field.into(),
                 kind: kind.into(),
+                default_value,
             });
         }
         if fields.is_empty() {

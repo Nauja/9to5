@@ -13,13 +13,11 @@ use std::process::ExitCode;
 
 use anyhow::Result;
 use clap::{Parser, Subcommand};
-#[cfg(feature = "bf")]
-use nineto5_sck::cli::ConvertArgs;
-#[cfg(feature = "packer")]
-use nineto5_sck::cli::PackArgs;
-use nineto5_sck::cli::{FormatArgs, InfoArgs, UnpackArgs};
-#[cfg(feature = "packer")]
-use nineto5_sck::SyscallMapping;
+#[cfg(feature = "sck")]
+use nineto5_cli::cli::ConvertArgs;
+#[cfg(feature = "sck")]
+use nineto5_cli::cli::PackArgs;
+use nineto5_cli::cli::{FormatArgs, InfoArgs, UnpackArgs};
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 
@@ -44,12 +42,12 @@ enum Command {
     /// Print version number and exit.
     Version,
     /// Compile a schedule source into a `.9t5c` bytecode package or calendar PNG.
-    #[cfg(feature = "packer")]
+    #[cfg(feature = "sck")]
     Pack(PackArgs),
     /// Format a `.9t5` schedule source in place, or write it to another path.
     Format(FormatArgs),
     /// Convert `.b` / `.bf` Brainfuck or `.ook` Ook! source to one `.9t5` schedule.
-    #[cfg(feature = "bf")]
+    #[cfg(feature = "sck")]
     Convert(ConvertArgs),
     /// Restore schedule `.9t5` sources from a `.9t5c` or PNG package (local or URL).
     Unpack(UnpackArgs),
@@ -80,13 +78,14 @@ fn try_main() -> Result<()> {
             print_version();
             Ok(())
         }
-        #[cfg(feature = "packer")]
-        Some(Command::Pack(args)) => args.run(SyscallMapping::new()),
+        #[cfg(feature = "sck")]
+        Some(Command::Pack(args)) => args.run(nineto5_cli::compiler::builtin_syscall_mapping()),
         Some(Command::Format(args)) => args.run(),
-        #[cfg(feature = "bf")]
+        #[cfg(feature = "sck")]
         Some(Command::Convert(args)) => args.run(),
         Some(Command::Unpack(args)) => args.run(),
-        Some(Command::Info(args)) => args.run(),
+        Some(Command::Info(args)) => args
+            .run_with_compiler_setup(nineto5_cli::compiler::builtin_syscall_mapping(), |_| Ok(())),
         None => unreachable!("clap requires a subcommand or -v/--version"),
     }
 }

@@ -1,33 +1,34 @@
 //! Fixed-capacity ROM calendar image and its memory implementation.
 
-use super::{CalendarMetadata, Label, PRIMITIVE_CALENDAR_TYPES};
+use super::{CalendarMetadata, Label};
 use crate::memory::{Memory, MemoryError};
-use nineto5_core::{CalendarDay, u7, u14};
+use nineto5_core::{u14, u7, CalendarDay};
 use serde::{Deserialize, Serialize};
 use zerocopy::{FromBytes, FromZeroes};
 
-/// Fixed-capacity ROM image: descriptors, labels, program, and entry metadata.
-#[derive(Debug, Clone, Serialize, Deserialize, FromZeroes, FromBytes)]
+const _: () = assert!(
+    core::mem::size_of::<crate::CalendarTypeDescriptor>()
+        == crate::CalendarTypeDescriptor::WORD_COUNT * core::mem::size_of::<u14>()
+);
+
+/// Fixed-capacity ROM image: serialized type descriptors, labels, program,
+/// and entry metadata.
+#[derive(Debug, Clone, FromZeroes, FromBytes)]
 #[repr(C)]
 pub struct CalendarRom<
     const TYPE_COUNT: usize = 128,
     const LABEL_COUNT: usize = 1024,
-    const PROGRAM_COUNT: usize = { 8_192 - (2 * 128 + 2 * 1024 + CalendarMetadata::WORD_COUNT) },
+    const PROGRAM_COUNT: usize = { 8_192 - (4 * 128 + 2 * 1024 + CalendarMetadata::WORD_COUNT) },
 > {
-    /// Type descriptors, each containing its tag, payload, and storage span.
-    #[serde(default = "default_types", with = "calendar_type_array_serde")]
+    /// Serialized type descriptors at the beginning of the ROM image.
     pub types: [crate::CalendarTypeDescriptor; TYPE_COUNT],
     /// Label-index to calendar-word or RAM-byte address mapping.
-    #[serde(default = "default_labels", with = "calendar_label_array_serde")]
     pub labels: [CalendarDay; LABEL_COUNT],
     /// Type index for each label. This disambiguates the word and byte address spaces.
-    #[serde(default = "default_label_kinds", with = "calendar_label_array_serde")]
     pub label_kinds: [u14; LABEL_COUNT],
     /// ROM program of 14-bit words containing executable opcodes.
-    #[serde(with = "calendar_program_serde")]
     pub program: [u14; PROGRAM_COUNT],
     /// Entry metadata follows ROM so future fields do not shift code or tables.
-    #[serde(default)]
     pub metadata: CalendarMetadata,
 }
 
@@ -35,17 +36,78 @@ impl<const TYPE_COUNT: usize, const LABEL_COUNT: usize, const PROGRAM_COUNT: usi
     for CalendarRom<TYPE_COUNT, LABEL_COUNT, PROGRAM_COUNT>
 {
     fn default() -> Self {
-        let mut types = [crate::CalendarTypeDescriptor::Empty; TYPE_COUNT];
-        for (target, primitive) in types.iter_mut().zip(PRIMITIVE_CALENDAR_TYPES) {
-            *target = primitive;
-        }
         Self {
-            types,
+            types: [crate::CalendarTypeDescriptor::Empty; TYPE_COUNT],
             labels: [0; LABEL_COUNT],
             label_kinds: [0; LABEL_COUNT],
             program: [0; PROGRAM_COUNT],
             metadata: CalendarMetadata::default(),
         }
+    }
+}
+
+impl<const TYPE_COUNT: usize, const LABEL_COUNT: usize, const PROGRAM_COUNT: usize> Serialize
+    for CalendarRom<TYPE_COUNT, LABEL_COUNT, PROGRAM_COUNT>
+{
+    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: serde::Serializer,
+    {
+        #[derive(Serialize)]
+        struct SerializedCalendarRom<'a, const T: usize, const L: usize, const P: usize> {
+            #[serde(with = "calendar_type_array_serde")]
+            types: &'a [crate::CalendarTypeDescriptor; T],
+            #[serde(with = "calendar_label_array_serde")]
+            labels: &'a [CalendarDay; L],
+            #[serde(with = "calendar_label_array_serde")]
+            label_kinds: &'a [u14; L],
+            #[serde(with = "calendar_program_serde")]
+            program: &'a [u14; P],
+            metadata: &'a CalendarMetadata,
+        }
+
+        SerializedCalendarRom::<TYPE_COUNT, LABEL_COUNT, PROGRAM_COUNT> {
+            types: &self.types,
+            labels: &self.labels,
+            label_kinds: &self.label_kinds,
+            program: &self.program,
+            metadata: &self.metadata,
+        }
+        .serialize(serializer)
+    }
+}
+
+impl<'de, const TYPE_COUNT: usize, const LABEL_COUNT: usize, const PROGRAM_COUNT: usize>
+    Deserialize<'de> for CalendarRom<TYPE_COUNT, LABEL_COUNT, PROGRAM_COUNT>
+{
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        #[derive(Deserialize)]
+        struct SerializedCalendarRom<const T: usize, const L: usize, const P: usize> {
+            #[serde(default = "default_types", with = "calendar_type_array_serde")]
+            types: [crate::CalendarTypeDescriptor; T],
+            #[serde(default = "default_labels", with = "calendar_label_array_serde")]
+            labels: [CalendarDay; L],
+            #[serde(default = "default_label_kinds", with = "calendar_label_array_serde")]
+            label_kinds: [u14; L],
+            #[serde(with = "calendar_program_serde")]
+            program: [u14; P],
+            #[serde(default)]
+            metadata: CalendarMetadata,
+        }
+
+        let value = SerializedCalendarRom::<TYPE_COUNT, LABEL_COUNT, PROGRAM_COUNT>::deserialize(
+            deserializer,
+        )?;
+        Ok(Self {
+            types: value.types,
+            labels: value.labels,
+            label_kinds: value.label_kinds,
+            program: value.program,
+            metadata: value.metadata,
+        })
     }
 }
 
@@ -57,7 +119,8 @@ impl<const TYPE_COUNT: usize, const LABEL_COUNT: usize, const PROGRAM_COUNT: usi
     pub const PROGRAM_CAPACITY: usize = PROGRAM_COUNT;
     pub const METADATA_WORDS: usize = CalendarMetadata::WORD_COUNT;
     pub const TYPES_START: usize = 0;
-    pub const LABELS_START: usize = Self::TYPES_START + 2 * TYPE_COUNT;
+    pub const TYPE_WORDS: usize = crate::CalendarTypeDescriptor::WORD_COUNT;
+    pub const LABELS_START: usize = Self::TYPES_START + Self::TYPE_WORDS * TYPE_COUNT;
     pub const LABEL_KINDS_START: usize = Self::LABELS_START + LABEL_COUNT;
     pub const PROGRAM_START: usize = Self::LABEL_KINDS_START + LABEL_COUNT;
     pub const PROGRAM_END: usize = Self::PROGRAM_START + PROGRAM_COUNT;
@@ -66,20 +129,32 @@ impl<const TYPE_COUNT: usize, const LABEL_COUNT: usize, const PROGRAM_COUNT: usi
 
     /// View the fixed ROM image as its u14 word-address space.
     pub fn as_u14_words(&self) -> &[u14] {
-        // SAFETY: repr(C) fields consist entirely of two-byte words. The
-        // All fields are made of u14 words and arrays of u14 words.
+        // SAFETY: the repr(C) descriptor is eight bytes (four u14 words),
+        // followed by consecutive u14 arrays and metadata.
         unsafe {
             core::slice::from_raw_parts((self as *const Self).cast::<u14>(), Self::MEMORY_WORDS)
         }
     }
 
-    /// Mutably view the fixed ROM image as its u14 word-address space.
+    /// Mutably view the packed fixed ROM image as u14 words.
     pub fn as_u14_words_mut(&mut self) -> &mut [u14] {
-        // SAFETY: same layout guarantees as `as_u14_words`; this mutable
-        // reference is exclusive for the lifetime of the returned view.
+        // SAFETY: same layout guarantees as `as_u14_words`.
         unsafe {
             core::slice::from_raw_parts_mut((self as *mut Self).cast::<u14>(), Self::MEMORY_WORDS)
         }
+    }
+
+    /// Replace a descriptor and update its packed words and runtime indices.
+    pub fn set_type(
+        &mut self,
+        index: usize,
+        descriptor: crate::CalendarTypeDescriptor,
+    ) -> Result<(), MemoryError> {
+        if index >= TYPE_COUNT {
+            return Err(MemoryError::OutOfRange);
+        }
+        self.types[index] = descriptor;
+        Ok(())
     }
 }
 
@@ -112,9 +187,7 @@ impl<const TYPE_COUNT: usize, const LABEL_COUNT: usize, const PROGRAM_COUNT: usi
             .label_kinds
             .get(usize::from(index))
             .ok_or(MemoryError::OutOfRange)? as u7;
-        if self.get_type(kind.into()).ok() == Some(&crate::CalendarTypeDescriptor::Label)
-            && usize::from(day) >= Self::PROGRAM_END
-        {
+        if self.is_label_type(kind.into()) && usize::from(day) >= Self::PROGRAM_END {
             return Err(MemoryError::OutOfRange);
         }
         Ok(Label { day, kind })
@@ -149,11 +222,7 @@ impl<const TYPE_COUNT: usize, const LABEL_COUNT: usize, const PROGRAM_COUNT: usi
 }
 
 fn default_types<const TYPE_COUNT: usize>() -> [crate::CalendarTypeDescriptor; TYPE_COUNT] {
-    let mut types = [crate::CalendarTypeDescriptor::Empty; TYPE_COUNT];
-    for (target, primitive) in types.iter_mut().zip(PRIMITIVE_CALENDAR_TYPES) {
-        *target = primitive;
-    }
-    types
+    [crate::CalendarTypeDescriptor::Empty; TYPE_COUNT]
 }
 
 fn default_labels<const LABEL_COUNT: usize>() -> [CalendarDay; LABEL_COUNT] {
@@ -199,8 +268,8 @@ mod calendar_label_array_serde {
 }
 
 mod calendar_type_array_serde {
-    use crate::CalendarTypeDescriptor;
     use crate::std::vec::Vec;
+    use crate::CalendarTypeDescriptor;
     use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
     pub fn serialize<S, const N: usize>(
