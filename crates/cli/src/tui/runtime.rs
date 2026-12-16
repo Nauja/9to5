@@ -12,7 +12,7 @@ use nineto5_core::u14;
 use nineto5_lang::{CalendarType, Machine, MachineOptions, MachineStatus, Memory};
 use nineto5_lang::{Package, SourceMap, WORK_START};
 #[cfg(feature = "sck")]
-use nineto5_sck::{SourcePacker, compile_packer};
+use nineto5_sck::SourcePacker;
 
 type CliMachine = Machine<Package>;
 type CliHandler = CliSyscallHandler;
@@ -106,8 +106,7 @@ impl CalendarIndex {
                 continue;
             };
             let start_day = i64::from(metadata.source_day);
-            let code_label = package.get_type(label.kind.into()).ok()
-                == Some(&nineto5_lang::CalendarTypeDescriptor::Label);
+            let code_label = package.is_label_type(label.kind.into());
             let span = if code_label {
                 1
             } else {
@@ -343,9 +342,13 @@ impl Runtime {
             ScheduleInput::Calendar(calendar_bytes) => Package::from_bytes(&calendar_bytes)
                 .map_err(|e| anyhow::anyhow!("deserializing Package: {e}"))?,
             #[cfg(feature = "sck")]
-            ScheduleInput::Text(text) => {
-                compile_packer(SourcePacker::from_source(root.clone(), text).with_home(root))?
-            }
+            ScheduleInput::Text(text) => nineto5_sck::compile_packer_with_setup(
+                SourcePacker::from_source(root.clone(), text).with_home(root),
+                true,
+                true,
+                crate::compiler::builtin_syscall_mapping(),
+                crate::compiler::configure_compiler,
+            )?,
             #[cfg(not(feature = "sck"))]
             ScheduleInput::Text(_) => {
                 anyhow::bail!("source schedules require the nineto5-cli `sck` feature")
@@ -530,8 +533,7 @@ impl Runtime {
                 cursor_day * 24
                     + nineto5_core::working_hour_at(u32::from(slot.1)).unwrap_or(WORK_START) as i64
             });
-        let data_day =
-            source_day_for_address(m, &l.package.source_map, i32::from(m.data_pointer));
+        let data_day = source_day_for_address(m, &l.package.source_map, i32::from(m.data_pointer));
         let stack = crate::stack_trace(m, &l.package.source_map)
             .into_iter()
             .map(|(slot, instruction)| {

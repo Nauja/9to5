@@ -1298,7 +1298,7 @@ checksum = "650eef8c711430f1a879fdd01d4745a7deea475becfb90269c06775983bbf086"
 
 [[package]]
 name = "nineto5-ast"
-version = "0.2.1"
+version = "0.3.0"
 dependencies = [
  "ariadne",
  "chumsky",
@@ -1322,15 +1322,19 @@ dependencies = [
 
 [[package]]
 name = "nineto5-cli"
-version = "0.2.2"
+version = "0.3.0"
 dependencies = [
  "anyhow",
  "clap",
  "crossterm",
+ "derive_builder",
+ "embedded-hal 1.0.0",
+ "embedded-io 0.7.1",
  "nineto5-ast",
  "nineto5-core",
  "nineto5-lang",
  "nineto5-sck",
+ "num_enum",
  "ratatui",
  "rstest",
  "serde",
@@ -1341,19 +1345,17 @@ dependencies = [
 
 [[package]]
 name = "nineto5-core"
-version = "0.2.1"
+version = "0.3.0"
 dependencies = [
  "serde",
 ]
 
 [[package]]
 name = "nineto5-lang"
-version = "0.2.2"
+version = "0.3.0"
 dependencies = [
  "anyhow",
- "derive_builder",
  "embedded-hal 1.0.0",
- "embedded-io 0.7.1",
  "embedded-sdmmc",
  "hashbrown 0.15.5",
  "nineto5-core",
@@ -1365,7 +1367,7 @@ dependencies = [
 
 [[package]]
 name = "nineto5-pico"
-version = "0.2.1"
+version = "0.3.0"
 dependencies = [
  "cortex-m",
  "cortex-m-rt",
@@ -1373,6 +1375,7 @@ dependencies = [
  "embedded-hal 1.0.0",
  "embedded-hal-bus",
  "embedded-sdmmc",
+ "nineto5-cli",
  "nineto5-core",
  "nineto5-lang",
  "nineto5-sck",
@@ -1396,10 +1399,10 @@ dependencies = [
 
 [[package]]
 name = "nineto5-sck"
-version = "0.2.1"
+version = "0.3.0"
 dependencies = [
  "anyhow",
- "clap",
+ "derive_builder",
  "nineto5-ast",
  "nineto5-bf",
  "nineto5-core",
@@ -1414,8 +1417,9 @@ dependencies = [
 
 [[package]]
 name = "nineto5-wasm"
-version = "0.2.1"
+version = "0.3.0"
 dependencies = [
+ "nineto5-cli",
  "nineto5-core",
  "nineto5-lang",
  "nineto5-png",

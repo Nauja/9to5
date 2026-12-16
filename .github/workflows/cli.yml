@@ -37,7 +37,7 @@ jobs:
         run: cargo check --locked -p nineto5-cli --bin 9to5-analyzer --no-default-features --features sck
       - name: Check standalone SCK
         if: github.event_name != 'pull_request'
-        run: cargo check --locked -p nineto5-sck --features cli --bin 9to5-sck
+        run: cargo check --locked -p nineto5-cli --features sck --bin 9to5-sck
 
   build:
     name: Build ${{ matrix.artifact }}
@@ -126,7 +126,7 @@ jobs:
               cargo build --locked --release -p nineto5-cli --bin 9to5
               ;;
             sck)
-              cargo build --locked --release -p nineto5-sck --bin 9to5-sck --features cli
+              cargo build --locked --release -p nineto5-cli --bin 9to5-sck --features sck
               ;;
             analyzer)
               cargo build --locked --release -p nineto5-cli --bin 9to5-analyzer --no-default-features --features sck

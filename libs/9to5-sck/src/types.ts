@@ -1,15 +1,24 @@
-/** A CalendarType value encoded in one U14 word. */
+/** One U14 word in the serialized calendar image. */
 export type CalendarTypeWord = number;
 export type U14 = number;
+/** Serialized CalendarTypeDescriptor size, measured in U14 words. */
+export const CALENDAR_TYPE_DESCRIPTOR_WORD_COUNT = 4;
 export type LabelTarget = { day: number; kind: U14 };
 export type RecordField = { name: string; kind: U14; offset: number };
-export type RecordType = { name: string; type_index?: number | null; schedule: string; fields: RecordField[]; span: number };
+export type RecordType = {
+  name: string;
+  type_index?: number | null;
+  schedule: string;
+  host_tag?: number | null;
+  fields: RecordField[];
+  span: number;
+};
 
 /** Raw U14 word image stored by `nineto5_lang::Package`. */
 export type Calendar = number[];
 
 export type MemoryType =
-  | 'Calendar128' | 'CalendarRam128' | 'Calendar256' | 'CalendarRam256'
+  | 'Calendar128' | 'Calendar256' | 'CalendarRam256'
   | 'Calendar512' | 'CalendarRam512' | 'Calendar1k' | 'CalendarRam1k'
   | 'Calendar2k' | 'CalendarRam2k' | 'Calendar4k' | 'CalendarRam4k'
   | 'Calendar8k' | 'CalendarRam8k' | 'Calendar16k' | 'CalendarRam16k'
@@ -88,6 +97,7 @@ export type SnapshotLabelTarget = {
   schedule: number;
   day: number;
   kind: number;
+  /** Value payload span in RAM, excluding any stack type prefix. */
   span: number;
   global: boolean;
 };

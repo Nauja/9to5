@@ -1,5 +1,6 @@
 export {
   SckError,
+  CALENDAR_TYPE_DESCRIPTOR_WORD_COUNT,
   type Calendar,
   type CalendarTypeWord,
   type U14,

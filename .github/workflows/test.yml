@@ -44,7 +44,7 @@ jobs:
       - name: Run Cargo tests
         run: cargo test --locked --workspace
       - name: Build SCK
-        run: cargo build --locked -p nineto5-sck --features cli --bin 9to5-sck
+        run: cargo build --locked -p nineto5-cli --features sck --bin 9to5-sck
       - name: Compile examples
         shell: bash
         run: |

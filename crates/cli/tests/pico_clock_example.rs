@@ -1,10 +1,10 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use nineto5_lang::{
-    GpioService, Machine, MachineOptions, MachineStatus, NullPrintService, NullReadService,
-    TimeService,
+use nineto5_cli::syscall::{
+    BuiltinSyscallHandlerBuilder, GpioService, NullPrintService, NullReadService, TimeService,
 };
+use nineto5_lang::{Machine, MachineOptions, MachineStatus};
 
 struct Clock(u32);
 impl TimeService for Clock {
@@ -76,14 +76,21 @@ fn pico_time_sends_bcd_hours_and_minutes_to_tm1637() {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let path = root.join("public/examples/pico-time.9t5");
     let home = root.as_path();
-    let package = nineto5_sck::compile_path_with_home(&path, Some(home)).unwrap();
+    let package = nineto5_sck::compile_packer_with_setup(
+        nineto5_sck::packer_from_path_with_home(&path, Some(home)).unwrap(),
+        true,
+        true,
+        nineto5_cli::compiler::builtin_syscall_mapping(),
+        nineto5_cli::compiler::configure_compiler,
+    )
+    .unwrap();
     for (seconds, expected_digits) in [
         (0, [63, 63, 63, 63]),
         (23 * 3600 + 45 * 60 + 59, [91, 79, 102, 109]),
     ] {
         let display = Rc::new(RefCell::new(Display::default()));
         let mut machine = Machine::from_bytecode_calendar(package.clone(), MachineOptions);
-        let handler = nineto5_lang::SyscallHandlerBuilder::default()
+        let handler = BuiltinSyscallHandlerBuilder::default()
             .print_service(NullPrintService)
             .read_service(NullReadService)
             .gpio_service(Gpio(display.clone()))

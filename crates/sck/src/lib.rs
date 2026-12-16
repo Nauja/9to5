@@ -16,27 +16,22 @@ mod loader;
 mod lower;
 #[cfg(feature = "parser")]
 pub use lower::{PendingRecordPathItem, PendingRecordPathStep};
-pub mod metadata;
-#[cfg(test)]
+#[cfg(all(test, feature = "parser"))]
 mod package_display;
 #[cfg(feature = "parser")]
 mod type_expr;
 mod unpacker;
-pub mod value_format;
 #[cfg(feature = "parser")]
 mod verifier;
 
 #[cfg(feature = "packer")]
 pub mod packer;
 
-pub use metadata::{print_calendar_metadata_with_limits, CalendarLimits};
-
-#[cfg(feature = "cli")]
-pub mod cli;
-
 use std::path::Path;
 
 use anyhow::{Context, Result};
+#[cfg(feature = "parser")]
+use nineto5_lang::CalendarTypeDescriptor;
 
 #[cfg(feature = "parser")]
 use anyhow::ensure;
@@ -48,7 +43,7 @@ use nineto5_ast::{
     SourceScheduleHeader, ValueExpr,
 };
 #[cfg(feature = "parser")]
-use nineto5_core::{cells_for_width, encode_f14, pack_u32_7, u14, u7, weekday_of, U14_MAX};
+use nineto5_core::{cells_for_width, encode_f14, pack_u32_7, u14, weekday_of, U14_MAX};
 #[cfg(feature = "parser")]
 use nineto5_lang::{day_to_iso, ScheduleHeaderValue};
 #[cfg(feature = "parser")]
@@ -57,17 +52,14 @@ use std::collections::{BTreeSet, HashMap};
 #[cfg(feature = "parser")]
 pub use bytecode_slot::BytecodeSlot;
 #[cfg(feature = "parser")]
-pub use compiler::{CompileDiagnostic, CompileDiagnosticsError, Compiler};
+pub use compiler::{CompileDiagnostic, CompileDiagnosticsError, Compiler, CompilerBuilder};
 #[cfg(feature = "parser")]
 pub use verifier::{
     DefaultStackVerifier, StackEffect, StackFlow, StackInput, StackInputAccess, StackInputType,
     StackInstruction, StackProgram, StackSource, StackValueType, StackVerificationError,
     StackVerifier,
 };
-
-/// A custom syscall's numeric dispatch ID and statically known typed stack
-/// contract. `inputs` list consumed values from top of stack downward, while
-/// `outputs` list values in the order the handler shelves them.
+/// A host syscall's numeric dispatch ID and optional stack contract.
 #[cfg(feature = "parser")]
 #[derive(Debug, Clone, Default)]
 pub struct SyscallMapping {
@@ -75,103 +67,103 @@ pub struct SyscallMapping {
 }
 
 #[cfg(feature = "parser")]
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SyscallDefinition {
     pub id: u14,
-    pub inputs: Vec<TypeExpr>,
-    pub outputs: Vec<TypeExpr>,
+    /// Shorthand for consumed inputs and pushed outputs.
+    pub inputs: Vec<HostFieldType>,
+    pub outputs: Vec<HostFieldType>,
+    /// Full effect for syscalls with peeked or unconstrained values.
+    pub effect: Option<SyscallStackEffect>,
 }
 
-/// A stack input accepted by a syscall. These compiler-facing contracts stay
-/// in SCK so the runtime crate does not depend on source type expressions.
+/// A stack type accepted by a host syscall. `OneOf` lists runtime descriptors
+/// that the handler accepts.
 #[cfg(feature = "parser")]
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum SyscallInput {
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SyscallStackInputType {
     Any,
-    OneOf(&'static [TypeExpr]),
+    OneOf(Vec<HostFieldType>),
+}
+
+/// One syscall input, ordered from the top of the stack downward.
+#[cfg(feature = "parser")]
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SyscallStackInput {
+    pub access: StackInputAccess,
+    pub kind: SyscallStackInputType,
+}
+
+impl SyscallStackInput {
+    pub fn consume_any() -> Self {
+        Self {
+            access: StackInputAccess::Consume,
+            kind: SyscallStackInputType::Any,
+        }
+    }
+    pub fn peek_any() -> Self {
+        Self {
+            access: StackInputAccess::Peek,
+            kind: SyscallStackInputType::Any,
+        }
+    }
+    pub fn consume_one_of(kinds: impl Into<Vec<HostFieldType>>) -> Self {
+        Self {
+            access: StackInputAccess::Consume,
+            kind: SyscallStackInputType::OneOf(kinds.into()),
+        }
+    }
+    pub fn peek_one_of(kinds: impl Into<Vec<HostFieldType>>) -> Self {
+        Self {
+            access: StackInputAccess::Peek,
+            kind: SyscallStackInputType::OneOf(kinds.into()),
+        }
+    }
+}
+
+/// An output type from a host syscall.
+#[cfg(feature = "parser")]
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SyscallStackValueType {
+    Any,
+    OneOf(Vec<HostFieldType>),
+}
+
+impl SyscallStackValueType {
+    pub fn known(kind: impl Into<HostFieldType>) -> Self {
+        Self::OneOf(vec![kind.into()])
+    }
+}
+
+/// Host-declared syscall stack contract. Inputs are top-first; outputs are
+/// ordered from the bottommost result to the topmost.
+#[cfg(feature = "parser")]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct SyscallStackEffect {
+    pub inputs: Vec<SyscallStackInput>,
+    pub outputs: Vec<SyscallStackValueType>,
+    pub unknown: bool,
+}
+
+/// Field layout type accepted when registering a host record. Recursive
+/// variants carry descriptors for their nested value type, so hosts do not
+/// need to construct SCK's internal `TypeExpr` values.
+#[cfg(feature = "parser")]
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum HostFieldType {
+    Value(CalendarTypeDescriptor),
+    Array {
+        element: Box<HostFieldType>,
+        length: u14,
+    },
+    Pointer(Box<HostFieldType>),
 }
 
 #[cfg(feature = "parser")]
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct SyscallSignature {
-    /// Inputs ordered from the top of the stack downward.
-    pub inputs: &'static [SyscallInput],
-    /// Results ordered as the handler shelves them.
-    pub outputs: &'static [TypeExpr],
-}
-
-#[cfg(feature = "parser")]
-fn builtin_syscall_signature(syscall: nineto5_lang::Syscall) -> SyscallSignature {
-    use nineto5_lang::Syscall as S;
-    use SyscallInput::{Any, OneOf};
-    const EMPTY: &[TypeExpr] = &[];
-    const BOOL: &[TypeExpr] = &[TypeExpr::Bool];
-    const TYPE: &[TypeExpr] = &[TypeExpr::Type];
-    const U7: &[TypeExpr] = &[TypeExpr::U7];
-    const U14: &[TypeExpr] = &[TypeExpr::U14];
-    const I14: &[TypeExpr] = &[TypeExpr::I14];
-    const F14: &[TypeExpr] = &[TypeExpr::F14];
-    const CHAR: &[TypeExpr] = &[TypeExpr::Char];
-    // Built-in host record ID 128 is the Bcd type registered by Compiler.
-    const TIME: &[TypeExpr] = &[TypeExpr::Record(128)];
-    const MILLIS: &[TypeExpr] = &[TypeExpr::U14, TypeExpr::U14];
-    const NUMERIC: &[TypeExpr] = &[
-        TypeExpr::U7,
-        TypeExpr::I7,
-        TypeExpr::U14,
-        TypeExpr::I14,
-        TypeExpr::F14,
-    ];
-    const INTEGER: &[TypeExpr] = &[TypeExpr::U7, TypeExpr::I7, TypeExpr::U14, TypeExpr::I14];
-    const NONE: &[SyscallInput] = &[];
-    const ANY: &[SyscallInput] = &[Any];
-    const TYPE_IN: &[SyscallInput] = &[OneOf(TYPE)];
-    const TYPE_PAIR: &[SyscallInput] = &[OneOf(TYPE), OneOf(TYPE)];
-    const U7_IN: &[SyscallInput] = &[OneOf(U7)];
-    const U14_IN: &[SyscallInput] = &[OneOf(U14)];
-    const BOOL_U7_IN: &[SyscallInput] = &[OneOf(BOOL), OneOf(U7)];
-    const NUMERIC_IN: &[SyscallInput] = &[OneOf(NUMERIC)];
-    const NUMERIC_PAIR: &[SyscallInput] = &[OneOf(NUMERIC), OneOf(NUMERIC)];
-    const INTEGER_PAIR: &[SyscallInput] = &[OneOf(INTEGER), OneOf(INTEGER)];
-    const DIV_RESULTS: &[TypeExpr] = &[TypeExpr::U14, TypeExpr::U14];
-    const FLOAT_IN: &[SyscallInput] = &[OneOf(F14)];
-    const FLOAT_TRIPLE: &[SyscallInput] = &[OneOf(F14), OneOf(F14), OneOf(F14)];
-    let (inputs, outputs) = match syscall {
-        S::Brief | S::Peek => (NONE, CHAR),
-        S::Time => (NONE, TIME),
-        S::Millis => (NONE, MILLIS),
-        S::Type => (ANY, TYPE),
-        S::DataType => (NONE, TYPE),
-        S::Span | S::Length => (TYPE_IN, U14),
-        S::IsNumeric
-        | S::IsString
-        | S::IsBool
-        | S::IsType
-        | S::IsFloat
-        | S::IsSigned
-        | S::IsUnsigned
-        | S::IsInt
-        | S::IsPointer
-        | S::IsRecord
-        | S::IsArray
-        | S::IsChar
-        | S::IsLabel => (TYPE_IN, BOOL),
-        S::IsInstance => (TYPE_PAIR, BOOL),
-        S::Sleep => (U14_IN, EMPTY),
-        S::Div => (INTEGER_PAIR, DIV_RESULTS),
-        S::FToU => (FLOAT_IN, U14),
-        S::FToI => (FLOAT_IN, I14),
-        S::FCmp => (NUMERIC_PAIR, I14),
-        S::FFrom | S::FSqrt | S::FFloor | S::FCeil => (NUMERIC_IN, F14),
-        S::FAdd | S::FSub | S::FMul | S::FDiv | S::FMod => (NUMERIC_PAIR, F14),
-        S::FLerp => (FLOAT_TRIPLE, F14),
-        S::GpioGet => (U7_IN, BOOL),
-        S::GpioSet => (BOOL_U7_IN, EMPTY),
-        S::GpioRelease => (U7_IN, EMPTY),
-        S::Print | S::Println => (ANY, EMPTY),
-        S::Noop | S::Break | S::Trace | S::Flush => (NONE, EMPTY),
-    };
-    SyscallSignature { inputs, outputs }
+impl From<CalendarTypeDescriptor> for HostFieldType {
+    fn from(value: CalendarTypeDescriptor) -> Self {
+        Self::Value(value)
+    }
 }
 
 #[cfg(feature = "parser")]
@@ -188,17 +180,18 @@ impl SyscallMapping {
                 id,
                 inputs: Vec::new(),
                 outputs: Vec::new(),
+                effect: None,
             },
         )
     }
 
-    /// Add a syscall and declare the types its handler consumes and shelves.
+    /// Add a syscall and declare the value layouts its handler consumes and shelves.
     pub fn insert_typed(
         &mut self,
         name: String,
         id: u14,
-        inputs: impl Into<Vec<TypeExpr>>,
-        outputs: impl Into<Vec<TypeExpr>>,
+        inputs: impl Into<Vec<HostFieldType>>,
+        outputs: impl Into<Vec<HostFieldType>>,
     ) -> Option<SyscallDefinition> {
         self.entries.insert(
             name,
@@ -206,8 +199,43 @@ impl SyscallMapping {
                 id,
                 inputs: inputs.into(),
                 outputs: outputs.into(),
+                effect: None,
             },
         )
+    }
+
+    /// Add a syscall with a complete stack effect, including peeked inputs or
+    /// inputs that accept any runtime type.
+    pub fn insert_effect(
+        &mut self,
+        name: String,
+        id: u14,
+        effect: SyscallStackEffect,
+    ) -> Option<SyscallDefinition> {
+        self.entries.insert(
+            name,
+            SyscallDefinition {
+                id,
+                inputs: Vec::new(),
+                outputs: Vec::new(),
+                effect: Some(effect),
+            },
+        )
+    }
+
+    pub(crate) fn definition_for_id(&self, id: u14) -> Option<&SyscallDefinition> {
+        let mut matches = self
+            .entries
+            .values()
+            .filter(|definition| definition.id == id);
+        let first = matches.next()?;
+        matches
+            .all(|definition| {
+                definition.inputs == first.inputs
+                    && definition.outputs == first.outputs
+                    && definition.effect == first.effect
+            })
+            .then_some(first)
     }
 
     pub fn get(&self, name: &str) -> Option<&SyscallDefinition> {
@@ -228,24 +256,149 @@ impl SyscallMapping {
 }
 
 #[cfg(feature = "parser")]
+impl SyscallDefinition {
+    pub(crate) fn stack_effect(&self, records: &[LinkedRecordType]) -> StackEffect {
+        if let Some(effect) = &self.effect {
+            return syscall_effect_to_internal(effect, records);
+        }
+        if self.inputs.is_empty() && self.outputs.is_empty() {
+            return StackEffect::unknown();
+        }
+        StackEffect {
+            inputs: self
+                .inputs
+                .iter()
+                .filter_map(|kind| host_field_type_expr(kind, records))
+                .map(|kind| StackInput::consume_one_of(vec![kind]))
+                .collect(),
+            outputs: self
+                .outputs
+                .iter()
+                .filter_map(|kind| host_field_type_expr(kind, records))
+                .map(StackValueType::known)
+                .collect(),
+            unknown: false,
+        }
+    }
+
+    pub(crate) fn referenced_types(&self, records: &[LinkedRecordType]) -> Vec<TypeExpr> {
+        let mut types = self
+            .inputs
+            .iter()
+            .filter_map(|kind| host_field_type_expr(kind, records))
+            .collect::<Vec<_>>();
+        types.extend(
+            self.outputs
+                .iter()
+                .filter_map(|kind| host_field_type_expr(kind, records)),
+        );
+        if let Some(effect) = &self.effect {
+            for input in &effect.inputs {
+                if let SyscallStackInputType::OneOf(kinds) = &input.kind {
+                    types.extend(
+                        kinds
+                            .iter()
+                            .filter_map(|kind| host_field_type_expr(kind, records)),
+                    );
+                }
+            }
+            for output in &effect.outputs {
+                if let SyscallStackValueType::OneOf(kinds) = output {
+                    types.extend(
+                        kinds
+                            .iter()
+                            .filter_map(|kind| host_field_type_expr(kind, records)),
+                    );
+                }
+            }
+        }
+        // The generic-record contract marker is only a verifier wildcard; it
+        // is not a concrete type-table entry to intern.
+        types.retain(|kind| *kind != TypeExpr::HostRecord(11));
+        types
+    }
+}
+
+#[cfg(feature = "parser")]
+fn descriptor_type_expr(descriptor: CalendarTypeDescriptor) -> Option<TypeExpr> {
+    use nineto5_lang::CalendarTypeTag as Tag;
+    Some(match descriptor.tag() {
+        Tag::Label => TypeExpr::Label,
+        Tag::Bool => TypeExpr::Bool,
+        Tag::Char => TypeExpr::Char,
+        Tag::U7 => TypeExpr::U7,
+        Tag::I7 => TypeExpr::I7,
+        Tag::U14 => TypeExpr::U14,
+        Tag::I14 => TypeExpr::I14,
+        Tag::F14 => TypeExpr::F14,
+        Tag::Type => TypeExpr::Type,
+        // Tag 11 identifies the source-defined generic-record family. The
+        // verifier treats this marker as matching any such record layout.
+        Tag::GenericRecord => TypeExpr::HostRecord(11),
+        tag if tag.raw() >= 12 => TypeExpr::HostRecord(tag.raw()),
+        _ => return None,
+    })
+}
+
+#[cfg(feature = "parser")]
+fn syscall_effect_to_internal(
+    effect: &SyscallStackEffect,
+    records: &[LinkedRecordType],
+) -> StackEffect {
+    StackEffect {
+        inputs: effect
+            .inputs
+            .iter()
+            .map(|input| StackInput {
+                access: input.access,
+                kind: match &input.kind {
+                    SyscallStackInputType::Any => StackInputType::Any,
+                    SyscallStackInputType::OneOf(kinds) => StackInputType::OneOf(
+                        kinds
+                            .iter()
+                            .filter_map(|kind| host_field_type_expr(kind, records))
+                            .collect(),
+                    ),
+                },
+            })
+            .collect(),
+        outputs: effect
+            .outputs
+            .iter()
+            .map(|output| match output {
+                SyscallStackValueType::Any => StackValueType::Any,
+                SyscallStackValueType::OneOf(kinds) => StackValueType::OneOf(
+                    kinds
+                        .iter()
+                        .filter_map(|kind| host_field_type_expr(kind, records))
+                        .collect(),
+                ),
+            })
+            .collect(),
+        unknown: effect.unknown,
+    }
+}
+
+#[cfg(feature = "parser")]
 /// Compile-time record field representation before type-table indexing.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct LinkedRecordField {
     pub name: String,
     pub kind: TypeExpr,
     pub offset: u14,
+    pub default_value: Option<HeaderValue>,
 }
 
 #[cfg(feature = "parser")]
 /// Compile-time record layout before conversion to the calendar image.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct LinkedRecordType {
     pub name: String,
     pub schedule: String,
     pub fields: Vec<LinkedRecordField>,
     pub span: u14,
     /// Stable host ABI tag for a host-provided record type.
-    pub host_tag: Option<u8>,
+    pub host_tag: Option<nineto5_lang::u14>,
 }
 
 /// Compiler-local calendar location; runtime code addresses day and hour
@@ -639,7 +792,7 @@ impl Compiler {
                     } else {
                         let label_index = compiler.label_index_for_expression(owner, kind_name);
                         if let Some(index) = label_index.filter(|index| {
-                            compiler.label_kinds.get(*index as usize).copied().flatten()
+                            compiler.label_kinds.get(*index as usize).cloned().flatten()
                                 == Some(TypeExpr::Type)
                         }) {
                             unshelve_type_label = Some(index);
@@ -716,7 +869,7 @@ impl Compiler {
                         });
                         label_index
                             .and_then(|index| compiler.label_kinds.get(index as usize))
-                            .and_then(|kind| *kind)
+                            .and_then(|kind| kind.clone())
                     });
                     kind.and_then(|kind| compiler.intern_kind(kind).ok())
                 };
@@ -733,29 +886,13 @@ impl Compiler {
             let id = lower::resolve_syscall_id(&syscall_mapping, name);
             match id {
                 Some(id) => {
-                    let mut required = Vec::<TypeExpr>::new();
-                    if let Some(definition) = syscall_mapping.get(name) {
-                        if definition.id == id {
-                            required.extend(definition.inputs.iter().copied());
-                            required.extend(definition.outputs.iter().copied());
-                        }
-                    }
-                    if let Ok(syscall) = nineto5_lang::Syscall::try_from(id) {
-                        let signature = builtin_syscall_signature(syscall);
-                        required.extend(
-                            signature
-                                .inputs
-                                .iter()
-                                .filter_map(|input| match input {
-                                    SyscallInput::Any => None,
-                                    SyscallInput::OneOf(kinds) => Some(*kinds),
-                                })
-                                .flat_map(|group| group.iter())
-                                .copied(),
-                        );
-                        required.extend(signature.outputs.iter().copied());
-                    }
                     let mut compiler = compiler.borrow_mut();
+                    let records = compiler.record_types.clone();
+                    let required = syscall_mapping
+                        .get(name)
+                        .filter(|definition| definition.id == id)
+                        .map(|definition| definition.referenced_types(&records))
+                        .unwrap_or_default();
                     for kind in required {
                         if let Err(error) = compiler.intern_kind(kind) {
                             if unknown_syscall.is_none() {
@@ -800,7 +937,7 @@ impl Compiler {
                             |(type_id, root_pointer)| {
                                 (
                                     if *root_pointer {
-                                        TypeExpr::RecordPtr(*type_id)
+                                        TypeExpr::pointer(TypeExpr::Record(*type_id))
                                     } else {
                                         TypeExpr::Record(*type_id)
                                     },
@@ -812,44 +949,25 @@ impl Compiler {
                     let resolved = root.and_then(|(root_kind, parent_fields)| {
                         let layouts = &compiler_ref.record_types;
                         let mut current_kind = root_kind;
-                        let mut current_type = match current_kind {
-                            TypeExpr::Record(id)
-                            | TypeExpr::RecordPtr(id)
-                            | TypeExpr::ArrayRecord(id, _)
-                            | TypeExpr::ArrayRecordPtr(id, _) => id,
-                            _ => return None,
-                        };
+                        let mut current_type = current_kind.record_id()?;
                         for parent_field in parent_fields {
                             if let Some(name) = parent_field.strip_prefix("\0as:") {
                                 current_kind =
                                     record_path_override_kind(name, &compiler_ref.record_names)?;
-                                current_type = match current_kind {
-                                    TypeExpr::Record(id) | TypeExpr::ArrayRecord(id, _) => id,
-                                    _ => return None,
-                                };
+                                current_type = current_kind.record_id()?;
                             } else if parent_field.is_empty() {
                                 current_kind = current_kind.pointer_target()?;
-                                current_type = match current_kind {
-                                    TypeExpr::Record(id) => id,
-                                    TypeExpr::ArrayRecord(id, _) => id,
-                                    _ => return None,
-                                };
+                                current_type = current_kind.record_id()?;
                             } else {
                                 current_type = match current_kind {
-                                    TypeExpr::Record(id) => id,
-                                    TypeExpr::ArrayRecord(id, _) => id,
+                                    _ if current_kind.is_record() => current_kind.record_id()?,
                                     _ => return None,
                                 };
                                 let parent = layouts.get(current_type as usize)?;
                                 let parent =
                                     parent.fields.iter().find(|f| f.name == *parent_field)?;
-                                current_kind = parent.kind;
-                                current_type = match parent.kind {
-                                    TypeExpr::Record(id) | TypeExpr::RecordPtr(id) => id,
-                                    TypeExpr::ArrayRecord(id, _)
-                                    | TypeExpr::ArrayRecordPtr(id, _) => id,
-                                    _ => current_type,
-                                };
+                                current_kind = parent.kind.clone();
+                                current_type = parent.kind.record_id().unwrap_or(current_type);
                             }
                         }
                         layouts
@@ -879,7 +997,7 @@ impl Compiler {
                         });
                         label_index
                             .and_then(|index| compiler_ref.label_kinds.get(index as usize))
-                            .and_then(|kind| *kind)
+                            .and_then(|kind| kind.clone())
                             .and_then(|mut kind| {
                                 for step in steps {
                                     kind = match step {
@@ -892,12 +1010,7 @@ impl Compiler {
                                         AstRecordPathStep::Dereference => kind.pointer_target()?,
                                         AstRecordPathStep::Index(_) => kind.array_elem()?,
                                         AstRecordPathStep::Field(name) => {
-                                            let record_id = match kind {
-                                                TypeExpr::Record(id) | TypeExpr::RecordPtr(id) => {
-                                                    id
-                                                }
-                                                _ => return None,
-                                            };
+                                            let record_id = kind.record_id()?;
                                             compiler_ref
                                                 .record_types
                                                 .get(record_id as usize)?
@@ -905,13 +1018,14 @@ impl Compiler {
                                                 .iter()
                                                 .find(|field| field.name == *name)?
                                                 .kind
+                                                .clone()
                                         }
                                     };
                                 }
                                 Some(kind)
                             })
                     };
-                    let Some(pointer_kind) = resolved_kind.and_then(pointer_kind) else {
+                    let Some(pointer_kind) = resolved_kind.map(|kind| kind.pointer_kind()) else {
                         if invalid_reference_type.is_none() {
                             invalid_reference_type = Some(format!("{base} reference path"));
                         }
@@ -1030,10 +1144,12 @@ pub fn compile_packer_with_setup(
     syscalls: SyscallMapping,
     setup: impl FnOnce(&mut Compiler) -> Result<()>,
 ) -> Result<Package> {
-    let mut compiler = Compiler::with_packer(packer)
+    let mut compiler = Compiler::builder()
+        .packer(Box::new(packer))
         .include_source_map(include_source_map)
         .include_source(include_source)
-        .syscall_mapping(syscalls);
+        .syscall_mapping(Some(syscalls))
+        .build()?;
     setup(&mut compiler)?;
     compiler.compile()
 }
@@ -1041,20 +1157,20 @@ pub fn compile_packer_with_setup(
 #[cfg(feature = "parser")]
 impl Compiler {
     /// Register a host-defined record type for schedules compiled by this
-    /// session. Host tags 12..=127 are stable ABI identities; tag 11 remains
+    /// session. Host tags 12..=16383 are stable ABI identities; tag 11 remains
     /// reserved for source-defined generic records. Field types may refer to
     /// previously registered host records using their returned record ID.
     pub fn register_host_record_type(
         &mut self,
         name: impl Into<String>,
-        tag: u8,
-        fields: Vec<(String, TypeExpr)>,
+        tag: nineto5_lang::u14,
+        fields: Vec<(String, HostFieldType)>,
     ) -> Result<u16> {
         let name = name.into();
         ensure!(!name.is_empty(), "host record name cannot be empty");
         ensure!(
-            (12..=127).contains(&tag),
-            "host record tags must be in the range 12..=127"
+            (12..=nineto5_lang::U14_MAX).contains(&tag),
+            "host record tags must be in the range 12..=16383"
         );
         ensure!(
             !self.record_names.contains_key(&name),
@@ -1072,16 +1188,20 @@ impl Compiler {
             "host record {name} has more than 128 fields"
         );
 
-        let type_id = 128 + u16::from(tag - 12);
+        let type_id = 128 + (tag - 12);
         let mut linked_fields = Vec::with_capacity(fields.len());
         let mut offset = 0u16;
         let mut names = BTreeSet::new();
-        for (field_name, kind) in fields {
+        for (field_name, field_type) in fields {
+            let kind =
+                host_field_type_expr(&field_type, &self.record_types).with_context(|| {
+                    format!("unsupported field type for host record {name}.{field_name}")
+                })?;
             ensure!(
                 names.insert(field_name.clone()),
                 "duplicate field {field_name} in host record {name}"
             );
-            let span = label_storage_span(kind, &self.record_types).with_context(|| {
+            let span = label_storage_span(&kind, &self.record_types).with_context(|| {
                 format!("invalid type for host record field {name}.{field_name}")
             })?;
             ensure!(
@@ -1092,6 +1212,7 @@ impl Compiler {
                 name: field_name,
                 kind,
                 offset,
+                default_value: None,
             });
             offset = offset
                 .checked_add(span)
@@ -1118,6 +1239,7 @@ impl Compiler {
             host_tag: Some(tag),
         };
         self.record_names.insert(name, type_id);
+        self.map_registered_host_record(type_id, tag, offset)?;
         Ok(type_id)
     }
 
@@ -1249,30 +1371,16 @@ impl Compiler {
                         record.name,
                         field.name
                     );
-                    let span = match kind {
-                        TypeExpr::Record(id) => {
-                            let span = self.record_types[id as usize].span;
-                            if span == 0 {
-                                wait_for_type = true;
-                                break;
-                            }
-                            span
-                        }
-                        TypeExpr::ArrayRecord(id, count) => {
-                            let span = self.record_types[id as usize].span;
-                            if span == 0 {
-                                wait_for_type = true;
-                                break;
-                            }
-                            span.checked_mul(count)
-                                .context("record array is too large")?
-                        }
-                        _ => kind.span(),
-                    };
+                    let span = record_layout_span(&kind, &self.record_types)?;
+                    if span == 0 {
+                        wait_for_type = true;
+                        break;
+                    }
                     fields.push(LinkedRecordField {
                         name: field.name.clone(),
                         kind,
                         offset,
+                        default_value: field.default_value.clone(),
                     });
                     offset = offset
                         .checked_add(span)
@@ -1302,6 +1410,7 @@ impl Compiler {
             pending = deferred;
         }
 
+        validate_record_defaults(&self.record_types)?;
         let authored_days = source_days_with_records(&schedule.body, &self.record_types)?;
 
         let mut shell = Schedule::new();
@@ -1350,10 +1459,7 @@ impl Compiler {
                 }
                 _ => entry.declared_kind.as_deref().and_then(|kind| {
                     let unpointed = kind.strip_suffix('*').unwrap_or(kind);
-                    match record_field_kind(unpointed, &self.record_names)? {
-                        TypeExpr::Record(id) | TypeExpr::ArrayRecord(id, _) => Some(id),
-                        _ => None,
-                    }
+                    record_field_kind(unpointed, &self.record_names)?.record_id()
                 }),
             };
             if let Some(type_id) = type_id {
@@ -1410,7 +1516,7 @@ impl Compiler {
                 let source_day = authored_days[entry_index];
                 let kind = self.source_entry_kind(key, entry)?;
                 let day = self.data_cursor;
-                let span = i32::from(label_storage_span(kind, &self.record_types)?) + 1;
+                let span = i32::from(label_storage_span(&kind, &self.record_types)?);
                 let end = day
                     .checked_add(span)
                     .context("data region exceeds the calendar address range")?;
@@ -1436,22 +1542,18 @@ impl Compiler {
                         .day,
                 );
                 let kind = self.source_entry_kind(key, entry)?;
-                let type_index = self.intern_kind(kind)?;
+                let storage_span = usize::from(label_storage_span(&kind, &self.record_types)?);
                 let bytes = match &entry.value {
                     Some(value) => self.header_entry_value_bytes(key, entry, value)?,
-                    None => vec![0; usize::from(label_storage_span(kind, &self.record_types)?)],
+                    None => record_default_bytes(&kind, &self.record_types)?
+                        .unwrap_or_else(|| vec![0; storage_span]),
                 };
                 ensure!(
-                    bytes.len() <= usize::from(label_storage_span(kind, &self.record_types)?),
+                    bytes.len() <= usize::from(label_storage_span(&kind, &self.record_types)?),
                     "initializer for {name} exceeds its declared storage span"
                 );
-                self.set_data_byte(
-                    day,
-                    u7::try_from(type_index).context("label type index exceeds seven bits")?,
-                    source_day,
-                );
                 for (offset, byte) in bytes.into_iter().enumerate() {
-                    self.set_data_byte(day + offset as i32 + 1, byte, source_day + offset as u32);
+                    self.set_data_byte(day + offset as i32, byte, source_day + offset as u32);
                 }
             }
         }
@@ -1471,6 +1573,10 @@ impl Compiler {
     /// Load the entry schedule from [`Self::packer`], resolve dependencies the
     /// same way, and return the finished calendar.
     pub fn compile(mut self) -> Result<Package> {
+        if self.types.is_empty() {
+            let builtin_types = std::mem::take(&mut self.builtin_types);
+            self.seed_builtin_types(&builtin_types)?;
+        }
         if let Some(mapping) = self.syscall_mapping.clone() {
             for (name, definition) in mapping.iter() {
                 ensure!(
@@ -1587,30 +1693,16 @@ impl Compiler {
                         record.name,
                         field.name
                     );
-                    let span = match kind {
-                        TypeExpr::Record(id) => {
-                            let span = self.record_types[id as usize].span;
-                            if span == 0 {
-                                deferred.push((type_id, record.clone()));
-                                break;
-                            }
-                            span
-                        }
-                        TypeExpr::ArrayRecord(id, count) => {
-                            let span = self.record_types[id as usize].span;
-                            if span == 0 {
-                                deferred.push((type_id, record.clone()));
-                                break;
-                            }
-                            span.checked_mul(count)
-                                .context("record array is too large")?
-                        }
-                        _ => kind.span(),
-                    };
+                    let span = record_layout_span(&kind, &self.record_types)?;
+                    if span == 0 {
+                        deferred.push((type_id, record.clone()));
+                        break;
+                    }
                     fields.push(LinkedRecordField {
                         name: field.name.clone(),
                         kind,
                         offset,
+                        default_value: field.default_value.clone(),
                     });
                     offset = offset
                         .checked_add(span)
@@ -1642,6 +1734,7 @@ impl Compiler {
             );
             pending = deferred;
         }
+        validate_record_defaults(&self.record_types)?;
         let authored_days: HashMap<String, Vec<u32>> = sources
             .iter()
             .map(|(schedule, _)| {
@@ -1702,8 +1795,8 @@ impl Compiler {
                         let pointer = declared_kind.ends_with('*');
                         let unpointed_kind =
                             declared_kind.strip_suffix('*').unwrap_or(declared_kind);
-                        if let Some(TypeExpr::Record(type_id) | TypeExpr::ArrayRecord(type_id, _)) =
-                            record_field_kind(unpointed_kind, &self.record_names)
+                        if let Some(type_id) = record_field_kind(unpointed_kind, &self.record_names)
+                            .and_then(|kind| kind.record_id())
                         {
                             self.record_label_types
                                 .insert(format!("{key}.{name}"), (type_id, pointer));
@@ -1759,6 +1852,35 @@ impl Compiler {
             sources.push((loaded.schedule, loaded.source));
         }
         Ok(())
+    }
+}
+
+#[cfg(feature = "parser")]
+fn host_field_type_expr(field: &HostFieldType, records: &[LinkedRecordType]) -> Option<TypeExpr> {
+    match field {
+        HostFieldType::Value(descriptor) => {
+            if descriptor.tag().raw() == 11 {
+                return Some(TypeExpr::HostRecord(11));
+            }
+            let kind = if descriptor.tag().raw() >= 12 {
+                records
+                    .iter()
+                    .position(|record| record.host_tag == Some(descriptor.tag().raw()))
+                    .and_then(|index| u14::try_from(index).ok())
+                    .map(TypeExpr::Record)
+            } else {
+                descriptor_type_expr(*descriptor)
+            }?;
+            let layout_span = label_storage_span(&kind, records).ok()?;
+            (descriptor.value_span == layout_span).then_some(kind)
+        }
+        HostFieldType::Array { element, length } => {
+            let element = host_field_type_expr(element, records)?;
+            Some(TypeExpr::array(element, *length))
+        }
+        HostFieldType::Pointer(target) => {
+            Some(host_field_type_expr(target, records)?.pointer_kind())
+        }
     }
 }
 
@@ -1838,31 +1960,31 @@ fn label_kind(value: Option<&HeaderValue>) -> TypeExpr {
             let len = header_value_bytes(value, true, &[])
                 .map(|bytes| bytes.len().max(1).min(U14_MAX as usize) as u14)
                 .unwrap_or(1);
-            TypeExpr::ArrayChar(len)
+            TypeExpr::array(TypeExpr::Char, len)
         }
         HeaderValue::Array { value: elem, len } => {
             let len = (*len).min(U14_MAX as u32) as u14;
             match elem.as_ref() {
-                HeaderValue::Bool(_) => TypeExpr::ArrayBool(len),
-                HeaderValue::Char(_) => TypeExpr::ArrayChar(len),
-                HeaderValue::Byte(_) => TypeExpr::ArrayU7(len),
-                HeaderValue::SignedByte(_) => TypeExpr::ArrayI7(len),
-                HeaderValue::U14(_) => TypeExpr::ArrayU14(len),
-                HeaderValue::I14(_) => TypeExpr::ArrayI14(len),
+                HeaderValue::Bool(_) => TypeExpr::array(TypeExpr::Bool, len),
+                HeaderValue::Char(_) => TypeExpr::array(TypeExpr::Char, len),
+                HeaderValue::Byte(_) => TypeExpr::array(TypeExpr::U7, len),
+                HeaderValue::SignedByte(_) => TypeExpr::array(TypeExpr::I7, len),
+                HeaderValue::U14(_) => TypeExpr::array(TypeExpr::U14, len),
+                HeaderValue::I14(_) => TypeExpr::array(TypeExpr::I14, len),
                 // Parser rejects non-integer array elements; fall back to u7.
-                _ => TypeExpr::ArrayU7(len),
+                _ => TypeExpr::array(TypeExpr::U7, len),
             }
         }
         HeaderValue::ArrayValues(values) => {
             let len = values.len().min(U14_MAX as usize) as u14;
             match values.first() {
-                Some(HeaderValue::Bool(_)) => TypeExpr::ArrayBool(len),
-                Some(HeaderValue::Char(_)) => TypeExpr::ArrayChar(len),
-                Some(HeaderValue::Byte(_)) => TypeExpr::ArrayU7(len),
-                Some(HeaderValue::SignedByte(_)) => TypeExpr::ArrayI7(len),
-                Some(HeaderValue::U14(_)) => TypeExpr::ArrayU14(len),
-                Some(HeaderValue::I14(_)) => TypeExpr::ArrayI14(len),
-                _ => TypeExpr::ArrayU7(len),
+                Some(HeaderValue::Bool(_)) => TypeExpr::array(TypeExpr::Bool, len),
+                Some(HeaderValue::Char(_)) => TypeExpr::array(TypeExpr::Char, len),
+                Some(HeaderValue::Byte(_)) => TypeExpr::array(TypeExpr::U7, len),
+                Some(HeaderValue::SignedByte(_)) => TypeExpr::array(TypeExpr::I7, len),
+                Some(HeaderValue::U14(_)) => TypeExpr::array(TypeExpr::U14, len),
+                Some(HeaderValue::I14(_)) => TypeExpr::array(TypeExpr::I14, len),
+                _ => TypeExpr::array(TypeExpr::U7, len),
             }
         }
         HeaderValue::ArrayRecord { .. } | HeaderValue::Record { .. } => TypeExpr::Label,
@@ -1901,33 +2023,43 @@ fn record_path_override_kind(name: &str, record_names: &HashMap<String, u16>) ->
 
 #[cfg(feature = "parser")]
 fn record_field_kind(name: &str, record_names: &HashMap<String, u16>) -> Option<TypeExpr> {
-    let pointer_depth = name.len() - name.trim_end_matches('*').len();
-    let name = &name[..name.len() - pointer_depth];
-    let (base_name, array_len) = if let Some(array_type) = name.strip_suffix(']') {
-        let (base, count) = array_type.rsplit_once('[')?;
-        let count = if count.is_empty() {
-            0
+    #[derive(Clone, Copy)]
+    enum Suffix {
+        Pointer,
+        Array(u14),
+    }
+
+    let suffix_start = name.find(['[', '*']).unwrap_or(name.len());
+    let base_name = &name[..suffix_start];
+    let mut remaining = &name[suffix_start..];
+    let mut suffixes = Vec::new();
+    while !remaining.is_empty() {
+        if let Some(rest) = remaining.strip_prefix('*') {
+            suffixes.push(Suffix::Pointer);
+            remaining = rest;
+        } else if let Some(rest) = remaining.strip_prefix('[') {
+            let end = rest.find(']')?;
+            let count = &rest[..end];
+            let count = if count.is_empty() {
+                0
+            } else {
+                let count = count.parse::<u14>().ok()?;
+                if count == 0 {
+                    return None;
+                }
+                count
+            };
+            suffixes.push(Suffix::Array(count));
+            remaining = &rest[end + 1..];
         } else {
-            let count = count.parse::<u14>().ok()?;
-            if count == 0 {
-                return None;
-            }
-            count
-        };
-        (base, Some(count))
-    } else {
-        if name.contains('[') {
             return None;
         }
-        (name, None)
-    };
-    let kind = if let Some(type_id) = record_names.get(base_name) {
-        match array_len {
-            Some(count) => TypeExpr::ArrayRecord(*type_id, count),
-            None => TypeExpr::Record(*type_id),
-        }
+    }
+
+    let mut kind = if let Some(type_id) = record_names.get(base_name) {
+        TypeExpr::Record(*type_id)
     } else {
-        let scalar = match base_name {
+        match base_name {
             "bool" => TypeExpr::Bool,
             "char" => TypeExpr::Char,
             "label" => TypeExpr::Label,
@@ -1938,29 +2070,31 @@ fn record_field_kind(name: &str, record_names: &HashMap<String, u16>) -> Option<
             "i14" => TypeExpr::I14,
             "f14" => TypeExpr::F14,
             _ => return None,
-        };
-        match (scalar, array_len) {
-            (kind, None) => kind,
-            (TypeExpr::Bool, Some(len)) => TypeExpr::ArrayBool(len),
-            (TypeExpr::Char, Some(len)) => TypeExpr::ArrayChar(len),
-            (TypeExpr::U7, Some(len)) => TypeExpr::ArrayU7(len),
-            (TypeExpr::I7, Some(len)) => TypeExpr::ArrayI7(len),
-            (TypeExpr::U14, Some(len)) => TypeExpr::ArrayU14(len),
-            (TypeExpr::I14, Some(len)) => TypeExpr::ArrayI14(len),
-            (TypeExpr::Type, Some(len)) => TypeExpr::ArrayType(len),
-            _ => return None,
         }
     };
-    let mut result = kind;
-    for _ in 0..pointer_depth {
-        result = pointer_kind(result)?;
-    }
-    Some(result)
-}
 
-#[cfg(feature = "parser")]
-fn pointer_kind(kind: TypeExpr) -> Option<TypeExpr> {
-    kind.pointer_kind()
+    let mut index = 0;
+    while index < suffixes.len() {
+        match suffixes[index] {
+            Suffix::Pointer => {
+                kind = kind.pointer_kind();
+                index += 1;
+            }
+            Suffix::Array(_) => {
+                let start = index;
+                while matches!(suffixes.get(index), Some(Suffix::Array(_))) {
+                    index += 1;
+                }
+                for suffix in suffixes[start..index].iter().rev() {
+                    let Suffix::Array(count) = suffix else {
+                        unreachable!()
+                    };
+                    kind = TypeExpr::array(kind, *count);
+                }
+            }
+        }
+    }
+    Some(kind)
 }
 
 #[cfg(feature = "parser")]
@@ -1978,7 +2112,7 @@ impl Compiler {
                 .record_names
                 .get(name)
                 .copied()
-                .map(|id| TypeExpr::ArrayRecord(id, (*len).min(U14_MAX as u32) as u14))
+                .map(|id| TypeExpr::array(TypeExpr::Record(id), (*len).min(U14_MAX as u32) as u14))
                 .unwrap_or(TypeExpr::Label),
             Some(HeaderValue::Expression(value)) => {
                 value_expr_kind(value).unwrap_or(TypeExpr::Label)
@@ -2021,20 +2155,14 @@ impl Compiler {
 
 #[cfg(feature = "parser")]
 fn with_array_count(kind: TypeExpr, count: u14) -> Option<TypeExpr> {
-    use TypeExpr as T;
-    if kind.is_pointer() {
-        return with_array_count(kind.pointer_target()?, count)?.pointer_kind();
+    match kind {
+        TypeExpr::Pointer(target) => Some(TypeExpr::pointer(with_array_count(*target, count)?)),
+        TypeExpr::Array(element, 0) => Some(TypeExpr::array(*element, count)),
+        TypeExpr::Array(element, length) => {
+            Some(TypeExpr::array(with_array_count(*element, count)?, length))
+        }
+        _ => None,
     }
-    Some(match kind {
-        T::ArrayBool(_) => T::ArrayBool(count),
-        T::ArrayChar(_) => T::ArrayChar(count),
-        T::ArrayU7(_) => T::ArrayU7(count),
-        T::ArrayI7(_) => T::ArrayI7(count),
-        T::ArrayU14(_) => T::ArrayU14(count),
-        T::ArrayI14(_) => T::ArrayI14(count),
-        T::ArrayRecord(record, _) => T::ArrayRecord(record, count),
-        _ => return None,
-    })
 }
 
 #[cfg(feature = "parser")]
@@ -2055,22 +2183,31 @@ fn infer_array_size(value: Option<&HeaderValue>, records: &[LinkedRecordType]) -
 }
 
 #[cfg(feature = "parser")]
-fn label_storage_span(kind: TypeExpr, records: &[LinkedRecordType]) -> Result<u14> {
+fn record_layout_span(kind: &TypeExpr, records: &[LinkedRecordType]) -> Result<u14> {
     Ok(match kind {
         TypeExpr::Record(type_id) => {
             records
-                .get(type_id as usize)
-                .context("label refers to an unknown record type")?
+                .get(*type_id as usize)
+                .context("value refers to an unknown record type")?
                 .span
         }
-        TypeExpr::ArrayRecord(type_id, count) => records
-            .get(type_id as usize)
-            .context("label refers to an unknown record type")?
-            .span
-            .checked_mul(count)
-            .context("record array span is too large")?,
+        TypeExpr::HostRecord(tag) if *tag != 11 => {
+            records
+                .iter()
+                .find(|record| record.host_tag == Some(*tag))
+                .context("value refers to an unknown host record type")?
+                .span
+        }
+        TypeExpr::Array(element, count) => record_layout_span(element, records)?
+            .checked_mul(*count)
+            .context("array layout span is too large")?,
         _ => kind.span(),
     })
+}
+
+#[cfg(feature = "parser")]
+fn label_storage_span(kind: &TypeExpr, records: &[LinkedRecordType]) -> Result<u14> {
+    record_layout_span(kind, records)
 }
 
 #[cfg(feature = "parser")]
@@ -2114,7 +2251,7 @@ impl Compiler {
         if entry.declared_kind.is_some() {
             record_field_value_bytes(
                 &value,
-                self.source_entry_kind(owner, entry)?,
+                &self.source_entry_kind(owner, entry)?,
                 &self.record_types,
             )
         } else {
@@ -2145,7 +2282,7 @@ impl Compiler {
     fn resolve_type_index(&mut self, owner: &str, name: &str) -> Result<u14> {
         let kind = record_field_kind(name, &self.record_names).or_else(|| {
             let index = self.label_index_for_expression(owner, name)?;
-            self.label_kinds.get(index as usize).copied().flatten()
+            self.label_kinds.get(index as usize).cloned().flatten()
         });
         let kind = kind.with_context(|| format!("unknown type or label {name:?} in type"))?;
         self.intern_kind(kind)
@@ -2155,17 +2292,17 @@ impl Compiler {
     fn resolve_span(&self, owner: &str, name: &str) -> Result<u14> {
         let kind = record_field_kind(name, &self.record_names).or_else(|| {
             let index = self.label_index_for_expression(owner, name)?;
-            self.label_kinds.get(index as usize).copied().flatten()
+            self.label_kinds.get(index as usize).cloned().flatten()
         });
         let kind = kind.with_context(|| format!("unknown type or label {name:?}"))?;
-        label_storage_span(kind, &self.record_types)
+        label_storage_span(&kind, &self.record_types)
             .with_context(|| format!("cannot determine span({name})"))
     }
 
     fn resolve_length(&self, owner: &str, name: &str) -> Result<u14> {
         let kind = record_field_kind(name, &self.record_names).or_else(|| {
             let index = self.label_index_for_expression(owner, name)?;
-            self.label_kinds.get(index as usize).copied().flatten()
+            self.label_kinds.get(index as usize).cloned().flatten()
         });
         let kind = kind.with_context(|| format!("unknown type or label {name:?}"))?;
         Ok(if kind.is_pointer() {
@@ -2320,7 +2457,7 @@ impl Compiler {
         let mut kind = self
             .label_kinds
             .get(index as usize)
-            .copied()
+            .cloned()
             .flatten()
             .context("header address refers to a label with an unresolved type")?;
         if let AddressExpr::RecordPath { steps, .. } = address {
@@ -2337,11 +2474,12 @@ impl Compiler {
                         .array_elem()
                         .context("index in header address requires an array")?,
                     RecordPathStep::Field(name) => {
-                        let record_id = match kind {
-                            TypeExpr::Record(id) | TypeExpr::ArrayRecord(id, _) => id,
-                            _ => anyhow::bail!(
+                        let record_id = if kind.is_record() {
+                            kind.record_id().context("record path has no type id")?
+                        } else {
+                            anyhow::bail!(
                                 "field {name:?} follows a non-record value in header address"
-                            ),
+                            )
                         };
                         self.record_types
                             .get(record_id as usize)
@@ -2351,6 +2489,7 @@ impl Compiler {
                             .find(|field| field.name == *name)
                             .with_context(|| format!("unknown field {name:?} in header address"))?
                             .kind
+                            .clone()
                     }
                 };
             }
@@ -2384,7 +2523,7 @@ impl Compiler {
         let mut kind = self
             .label_kinds
             .get(index as usize)
-            .copied()
+            .cloned()
             .flatten()
             .context("header address refers to a label with an unresolved type")?;
         match address {
@@ -2393,7 +2532,7 @@ impl Compiler {
                     let value = self.resolve_header_expression(owner, &offset.value)?;
                     let (_, count) = header_value_integer(&value)?;
                     let count = i32::try_from(count).context("header offset is too large")?;
-                    let span = i32::from(label_storage_span(kind, &self.record_types)?);
+                    let span = i32::from(label_storage_span(&kind, &self.record_types)?);
                     day = day
                         .checked_add(span.checked_mul(count).context("header offset overflows")?)
                         .context("header address is outside the calendar range")?;
@@ -2407,13 +2546,12 @@ impl Compiler {
                                 .with_context(|| format!("unknown record path type {name:?}"))?;
                         }
                         RecordPathStep::Field(name) => {
-                            let type_id = match kind {
-                                TypeExpr::Record(type_id) | TypeExpr::ArrayRecord(type_id, _) => {
-                                    type_id
-                                }
-                                _ => anyhow::bail!(
+                            let type_id = if kind.is_record() {
+                                kind.record_id().context("record path has no type id")?
+                            } else {
+                                anyhow::bail!(
                                     "field {name:?} follows a non-record value in header address"
-                                ),
+                                )
                             };
                             let record = self
                                 .record_types
@@ -2429,7 +2567,7 @@ impl Compiler {
                             day = day
                                 .checked_add(i32::from(field.offset))
                                 .context("record field address overflows")?;
-                            kind = field.kind;
+                            kind = field.kind.clone();
                         }
                         RecordPathStep::Index(offset) => {
                             let element = kind
@@ -2439,7 +2577,7 @@ impl Compiler {
                             let (_, count) = header_value_integer(&value)?;
                             let count =
                                 i32::try_from(count).context("header array index is too large")?;
-                            let span = i32::from(label_storage_span(element, &self.record_types)?);
+                            let span = i32::from(label_storage_span(&element, &self.record_types)?);
                             day = day
                                 .checked_add(
                                     span.checked_mul(count)
@@ -2676,7 +2814,7 @@ impl Compiler {
                         .header_entry_value_bytes(key, entry, value)?
                         .len()
                         .max(1) as i32,
-                    None => i32::from(label_storage_span(kind, &compiler.record_types)?),
+                    None => i32::from(label_storage_span(&kind, &compiler.record_types)?),
                 };
                 compiler.define_schedule_label_at_source_day(key, name, day, kind, source_day)?;
                 end = end.max(day + label_span);
@@ -2689,6 +2827,12 @@ impl Compiler {
                     end = end.max(day + bytes.len() as i32);
                     value_fills.push((day, bytes, source_day));
                     continue;
+                } else {
+                    let kind = compiler.source_entry_kind(key, entry)?;
+                    if let Some(bytes) = record_default_bytes(&kind, &compiler.record_types)? {
+                        end = end.max(day + bytes.len() as i32);
+                        value_fills.push((day, bytes, source_day));
+                    }
                 }
             }
 
@@ -2898,14 +3042,23 @@ fn header_value_bytes(
                 .find(|record| record.name == *name)
                 .with_context(|| format!("unknown record type {name:?}"))?;
             ensure!(*len > 0, "record arrays must contain at least one element");
+            let item = record_initializer_bytes(name, &[], records)?;
+            ensure!(
+                item.len() == usize::from(record.span),
+                "record initializer span does not match its layout"
+            );
             let size = usize::from(record.span)
-                .checked_mul(*len as usize)
+                .checked_mul(usize::try_from(*len).context("record array is too large")?)
                 .context("record array is too large")?;
             ensure!(
                 size <= U14_MAX as usize,
                 "record array exceeds the calendar address range"
             );
-            Ok(vec![0; size])
+            let mut bytes = Vec::with_capacity(size);
+            for _ in 0..*len {
+                bytes.extend_from_slice(&item);
+            }
+            Ok(bytes)
         }
     }
 }
@@ -2920,11 +3073,30 @@ fn record_initializer_bytes(
         .iter()
         .find(|record| record.name == name)
         .with_context(|| format!("unknown record type {name:?}"))?;
-    // Unspecified fields retain the type's zero value. Every supported scalar
-    // type encodes zero as zero-filled seven-bit cells, as do nested records.
+    // Apply each field's declared default first. Explicit record initializer
+    // arguments below override these values; fields without defaults stay zero.
     let mut bytes = vec![0; usize::from(record.span)];
     let mut initialized = vec![false; record.fields.len()];
     let mut next_positional = 0;
+
+    for field in &record.fields {
+        let Some(value) = &field.default_value else {
+            continue;
+        };
+        let field_bytes = record_field_value_bytes(value, &field.kind, records)
+            .with_context(|| format!("default for {}.{}", record.name, field.name))?;
+        let offset = usize::from(field.offset);
+        let end = offset
+            .checked_add(field_bytes.len())
+            .context("record field offset overflow")?;
+        ensure!(
+            end <= bytes.len(),
+            "record field {}.{} exceeds its declared layout",
+            record.name,
+            field.name
+        );
+        bytes[offset..end].copy_from_slice(&field_bytes);
+    }
 
     for argument in arguments {
         let index = if let Some(name) = &argument.name {
@@ -2953,7 +3125,7 @@ fn record_initializer_bytes(
             record.name,
             field.name
         );
-        let field_bytes = record_field_value_bytes(&argument.value, field.kind, records)
+        let field_bytes = record_field_value_bytes(&argument.value, &field.kind, records)
             .with_context(|| format!("initializing {}.{}", record.name, field.name))?;
         let offset = usize::from(field.offset);
         let end = offset
@@ -2973,9 +3145,51 @@ fn record_initializer_bytes(
 }
 
 #[cfg(feature = "parser")]
+fn validate_record_defaults(records: &[LinkedRecordType]) -> Result<()> {
+    for record in records.iter().filter(|record| {
+        !record.name.is_empty()
+            && record
+                .fields
+                .iter()
+                .any(|field| field.default_value.is_some())
+    }) {
+        record_initializer_bytes(&record.name, &[], records)
+            .with_context(|| format!("invalid field defaults in record {}", record.name))?;
+    }
+    Ok(())
+}
+
+#[cfg(feature = "parser")]
+fn record_default_bytes(kind: &TypeExpr, records: &[LinkedRecordType]) -> Result<Option<Vec<u8>>> {
+    match kind {
+        TypeExpr::Record(type_id) => {
+            let record = records
+                .get(usize::from(*type_id))
+                .context("record value refers to an unknown type")?;
+            Ok(Some(record_initializer_bytes(&record.name, &[], records)?))
+        }
+        TypeExpr::Array(element, count) => {
+            let Some(item) = record_default_bytes(element, records)? else {
+                return Ok(None);
+            };
+            let size = item
+                .len()
+                .checked_mul(usize::from(*count))
+                .context("record array is too large")?;
+            let mut bytes = Vec::with_capacity(size);
+            for _ in 0..*count {
+                bytes.extend_from_slice(&item);
+            }
+            Ok(Some(bytes))
+        }
+        _ => Ok(None),
+    }
+}
+
+#[cfg(feature = "parser")]
 fn record_field_value_bytes(
     value: &HeaderValue,
-    expected: TypeExpr,
+    expected: &TypeExpr,
     records: &[LinkedRecordType],
 ) -> Result<Vec<u8>> {
     let pack = |value: u32, width: u8| {
@@ -2990,30 +3204,42 @@ fn record_field_value_bytes(
             HeaderValue::I14(value) => (TypeExpr::I14, *value as i32 as u32),
             _ => anyhow::bail!("expected an integer day address for a pointer"),
         };
-        return Ok(pack(source.cast_to(TypeExpr::U14, value), 14));
+        return Ok(pack(source.cast_to(&TypeExpr::U14, value), 14));
     }
-    if let Some(element_kind) = expected
-        .array_elem()
-        .filter(|_| !matches!(expected, TypeExpr::ArrayRecord(..)))
-    {
-        let element_count = match expected {
-            TypeExpr::ArrayU7(n)
-            | TypeExpr::ArrayBool(n)
-            | TypeExpr::ArrayChar(n)
-            | TypeExpr::ArrayI7(n)
-            | TypeExpr::ArrayU14(n)
-            | TypeExpr::ArrayI14(n)
-            | TypeExpr::ArrayType(n) => usize::from(n),
-            _ => unreachable!("only scalar arrays have an array element kind"),
-        };
+    if let Some(element_kind) = expected.array_elem() {
+        let element_count = usize::from(expected.array_count().expect("array element exists"));
         let mut bytes = Vec::new();
+        if let HeaderValue::ArrayRecord { name, len } = value {
+            let TypeExpr::Record(type_id) = &element_kind else {
+                anyhow::bail!("record-array initializer requires an array of records")
+            };
+            let expected_record = records
+                .get(usize::from(*type_id))
+                .context("record array refers to an unknown type")?;
+            ensure!(
+                name == &expected_record.name && *len == element_count as u32,
+                "expected [{}; {}], got [{name}; {len}]",
+                expected_record.name,
+                element_count
+            );
+            let item = record_initializer_bytes(name, &[], records)?;
+            let size = item
+                .len()
+                .checked_mul(element_count)
+                .context("record array is too large")?;
+            bytes.reserve(size);
+            for _ in 0..element_count {
+                bytes.extend_from_slice(&item);
+            }
+            return Ok(bytes);
+        }
         match value {
             HeaderValue::Array { value, len } => {
                 ensure!(
                     usize::try_from(*len).ok() == Some(element_count),
                     "array initializer length does not match its declared type"
                 );
-                let item = record_field_value_bytes(value, element_kind, records)?;
+                let item = record_field_value_bytes(value, &element_kind, records)?;
                 for _ in 0..element_count {
                     bytes.extend_from_slice(&item);
                 }
@@ -3026,7 +3252,7 @@ fn record_field_value_bytes(
                 for item in values {
                     bytes.extend_from_slice(&record_field_value_bytes(
                         item,
-                        element_kind,
+                        &element_kind,
                         records,
                     )?);
                 }
@@ -3055,7 +3281,7 @@ fn record_field_value_bytes(
                 anyhow::bail!("expected a record initializer")
             };
             let expected_record = records
-                .get(type_id as usize)
+                .get(*type_id as usize)
                 .context("record field refers to an unknown type")?;
             ensure!(
                 name == &expected_record.name,
@@ -3063,24 +3289,6 @@ fn record_field_value_bytes(
                 expected_record.name
             );
             record_initializer_bytes(name, fields, records)?
-        }
-        TypeExpr::ArrayRecord(type_id, count) => {
-            let HeaderValue::ArrayRecord { name, len } = value else {
-                anyhow::bail!("expected a zero-initialized record array")
-            };
-            let expected_record = records
-                .get(type_id as usize)
-                .context("record array field refers to an unknown type")?;
-            ensure!(
-                name == &expected_record.name && *len == u32::from(count),
-                "expected [{}; {}], got [{name}; {len}]",
-                expected_record.name,
-                count
-            );
-            let span = usize::from(expected_record.span)
-                .checked_mul(usize::from(count))
-                .context("record array field is too large")?;
-            vec![0; span]
         }
         TypeExpr::Bool => match value {
             HeaderValue::Bool(value) => vec![u8::from(*value)],
@@ -3102,25 +3310,11 @@ fn record_field_value_bytes(
                 HeaderValue::I14(value) => (TypeExpr::I14, *value as i32 as u32),
                 _ => anyhow::bail!("expected an integer value"),
             };
-            let raw = source.cast_to(destination, raw);
+            let raw = source.cast_to(&destination, raw);
             pack(raw, destination.width_bits())
         }
     };
-    let expected_span = match expected {
-        TypeExpr::Record(type_id) => {
-            records
-                .get(type_id as usize)
-                .context("record field refers to an unknown type")?
-                .span
-        }
-        TypeExpr::ArrayRecord(type_id, count) => records
-            .get(type_id as usize)
-            .context("record array field refers to an unknown type")?
-            .span
-            .checked_mul(count)
-            .context("record array field is too large")?,
-        _ => expected.span(),
-    };
+    let expected_span = record_layout_span(expected, records)?;
     ensure!(
         bytes.len() == usize::from(expected_span),
         "record field initializer encoded to {} cells, expected {}",
@@ -3177,28 +3371,261 @@ mod tests {
     use super::*;
     use crate::package_display::PackageDisplay;
     use nineto5_ast::{SourceScheduleBody, SourceScheduleHeader};
-    use nineto5_lang::{Bytecode, Calendar, CalendarType, CalendarTypeDescriptor, Memory, Package};
+    use nineto5_lang::{
+        Bytecode, Calendar, CalendarType, CalendarTypeDescriptor, Memory, Package, SyscallHandler,
+    };
     use std::collections::BTreeMap;
 
-    fn low_ram_byte(memory: &impl Memory, index: u14) -> u7 {
+    fn test_syscall_mapping() -> SyscallMapping {
+        // A test host supplies these names and IDs, just as CLI/embedded hosts
+        // supply their own mappings to the compiler.
+        const NAMES: &[&str] = &[
+            "noop",
+            "break",
+            "print",
+            "brief",
+            "peek",
+            "flush",
+            "type",
+            "isinstance",
+            "span",
+            "length",
+            "println",
+            "ffrom",
+            "ftou",
+            "ftoi",
+            "fcmp",
+            "fadd",
+            "fsub",
+            "fmul",
+            "fdiv",
+            "flerp",
+            "fsqrt",
+            "ffloor",
+            "fceil",
+            "fmod",
+            "trace",
+            "isnumeric",
+            "isstring",
+            "isbool",
+            "istype",
+            "isfloat",
+            "issigned",
+            "isunsigned",
+            "isint",
+            "ispointer",
+            "isrecord",
+            "isarray",
+            "ischar",
+            "islabel",
+            "gpioget",
+            "gpioset",
+            "sleep",
+            "time",
+            "millis",
+            "datatype",
+            "div",
+            "gpiorelease",
+        ];
+        let mut mapping = SyscallMapping::new();
+        for (id, name) in NAMES.iter().enumerate() {
+            mapping.insert((*name).to_owned(), id as u14);
+        }
+        mapping
+    }
+
+    fn compile_packer(packer: impl Packer + 'static) -> Result<Package> {
+        compile_packer_with_setup(packer, true, true, test_syscall_mapping(), |compiler| {
+            compiler.builtin_types = vec![
+                nineto5_lang::CalendarTypeDescriptor::Label,
+                nineto5_lang::CalendarTypeDescriptor::Bool,
+                nineto5_lang::CalendarTypeDescriptor::Char,
+                nineto5_lang::CalendarTypeDescriptor::U7,
+                nineto5_lang::CalendarTypeDescriptor::I7,
+                nineto5_lang::CalendarTypeDescriptor::U14,
+                nineto5_lang::CalendarTypeDescriptor::I14,
+                nineto5_lang::CalendarTypeDescriptor::F14,
+                nineto5_lang::CalendarTypeDescriptor::Type,
+            ];
+            Ok(())
+        })
+    }
+
+    fn sparse_builtin_types() -> Vec<CalendarTypeDescriptor> {
+        use nineto5_lang::CalendarTypeDescriptor as T;
+
+        vec![
+            T::Ptr(2).with_indices(0, 0),
+            T::HostRecord(12, 2).unwrap().with_indices(1, 1),
+            T::Array(1, 6).with_indices(2, 2),
+            T::Array(20, 4).with_indices(3, 3),
+            T::Type.with_indices(28, 28),
+            T::I14.with_indices(26, 26),
+            T::Bool.with_indices(22, 22),
+            T::F14.with_indices(27, 27),
+            T::U7.with_indices(20, 20),
+            T::Char.with_indices(23, 23),
+            T::Label.with_indices(21, 21),
+            T::U14.with_indices(25, 25),
+            T::I7.with_indices(24, 24),
+        ]
+    }
+
+    #[test]
+    fn host_assigned_sparse_primitive_and_nested_indices_are_reused() {
+        let builtins = sparse_builtin_types();
+        let mut compiler = Compiler::new();
+        compiler.calendar_type = nineto5_lang::MemoryType::Vec;
+        compiler.seed_builtin_types(&builtins).unwrap();
+
+        assert!(compiler.types[19].is_empty());
+        assert_eq!(compiler.intern_kind(TypeExpr::U7).unwrap(), 20);
+        assert_eq!(
+            compiler
+                .intern_kind(TypeExpr::array(TypeExpr::U7, 4))
+                .unwrap(),
+            3
+        );
+
+        let record_id = compiler
+            .register_host_record_type(
+                "Position",
+                12,
+                vec![
+                    ("x".into(), CalendarTypeDescriptor::U7.into()),
+                    ("y".into(), CalendarTypeDescriptor::U7.into()),
+                ],
+            )
+            .unwrap();
+        let record = TypeExpr::Record(u14::try_from(record_id).unwrap());
+        let array = TypeExpr::array(record.clone(), 3);
+        let pointer = TypeExpr::pointer(array.clone());
+        let seeded_len = compiler.types.len();
+
+        assert_eq!(compiler.intern_kind(record).unwrap(), 1);
+        assert_eq!(compiler.intern_kind(array).unwrap(), 2);
+        assert_eq!(compiler.intern_kind(pointer).unwrap(), 0);
+        let host_field = HostFieldType::Pointer(Box::new(HostFieldType::Array {
+            element: Box::new(HostFieldType::Value(
+                CalendarTypeDescriptor::HostRecord(12, 2).unwrap(),
+            )),
+            length: 3,
+        }));
+        let host_field_kind = host_field_type_expr(&host_field, &compiler.record_types).unwrap();
+        assert_eq!(compiler.intern_kind(host_field_kind).unwrap(), 0);
+        assert_eq!(compiler.types.len(), seeded_len);
+
+        // Also cover the host API order where it registers layouts before
+        // compilation seeds the configured descriptor table.
+        let mut compiler = Compiler::new();
+        compiler.calendar_type = nineto5_lang::MemoryType::Vec;
+        compiler.builtin_types = builtins.clone();
+        let record_id = compiler
+            .register_host_record_type(
+                "Position",
+                12,
+                vec![
+                    ("x".into(), CalendarTypeDescriptor::U7.into()),
+                    ("y".into(), CalendarTypeDescriptor::U7.into()),
+                ],
+            )
+            .unwrap();
+        compiler.seed_builtin_types(&builtins).unwrap();
+        let record = TypeExpr::Record(u14::try_from(record_id).unwrap());
+        let array = TypeExpr::array(record, 3);
+        assert_eq!(compiler.intern_kind(TypeExpr::pointer(array)).unwrap(), 0);
+    }
+
+    #[test]
+    fn rejects_invalid_builtin_primitive_and_nested_descriptors() {
+        let mut wrong_primitive = sparse_builtin_types();
+        let u7 = wrong_primitive
+            .iter_mut()
+            .find(|descriptor| descriptor.is_u7())
+            .unwrap();
+        u7.value_span = 2;
+        let mut compiler = Compiler::new();
+        compiler.calendar_type = nineto5_lang::MemoryType::Vec;
+        assert!(compiler.seed_builtin_types(&wrong_primitive).is_err());
+
+        let mut missing_target = sparse_builtin_types();
+        missing_target[0] = CalendarTypeDescriptor::Ptr(127).with_indices(0, 0);
+        let mut compiler = Compiler::new();
+        compiler.calendar_type = nineto5_lang::MemoryType::Vec;
+        assert!(compiler.seed_builtin_types(&missing_target).is_err());
+
+        let mut incompatible_array_span = sparse_builtin_types();
+        incompatible_array_span[2] = CalendarTypeDescriptor::Array(1, 7).with_indices(2, 2);
+        let mut compiler = Compiler::new();
+        compiler.calendar_type = nineto5_lang::MemoryType::Vec;
+        assert!(compiler
+            .seed_builtin_types(&incompatible_array_span)
+            .is_err());
+
+        let mut duplicate_index = sparse_builtin_types();
+        duplicate_index[4] = CalendarTypeDescriptor::Type.with_indices(27, 27);
+        let mut compiler = Compiler::new();
+        compiler.calendar_type = nineto5_lang::MemoryType::Vec;
+        assert!(compiler.seed_builtin_types(&duplicate_index).is_err());
+    }
+
+    #[test]
+    fn host_record_descriptor_span_must_match_registered_layout() {
+        let mut compiler = Compiler::new();
+        compiler.calendar_type = nineto5_lang::MemoryType::Vec;
+        let builtins = vec![
+            CalendarTypeDescriptor::Label,
+            CalendarTypeDescriptor::Bool,
+            CalendarTypeDescriptor::Char,
+            CalendarTypeDescriptor::U7,
+            CalendarTypeDescriptor::I7,
+            CalendarTypeDescriptor::U14,
+            CalendarTypeDescriptor::I14,
+            CalendarTypeDescriptor::F14,
+            CalendarTypeDescriptor::Type,
+            CalendarTypeDescriptor::HostRecord(12, 1)
+                .unwrap()
+                .with_indices(9, 9),
+        ];
+        compiler.seed_builtin_types(&builtins).unwrap();
+        let error = compiler
+            .register_host_record_type(
+                "Position",
+                12,
+                vec![
+                    ("x".into(), CalendarTypeDescriptor::U7.into()),
+                    ("y".into(), CalendarTypeDescriptor::U7.into()),
+                ],
+            )
+            .unwrap_err();
+        assert!(error.to_string().contains("registered fields span"));
+    }
+
+    struct NoSyscalls;
+
+    impl nineto5_lang::SyscallHandler for NoSyscalls {
+        fn dispatch<M: nineto5_lang::Memory>(
+            &self,
+            _id: nineto5_core::u14,
+            _machine: &mut nineto5_lang::Machine<M>,
+        ) -> Result<Option<nineto5_lang::SyscallFlow>, nineto5_lang::MachineError> {
+            Ok(None)
+        }
+    }
+
+    fn low_ram_byte(memory: &impl Memory, index: u14) -> nineto5_core::u7 {
         memory.read_ram_byte(index).unwrap()
     }
 
     fn assert_data_label(package: &Package, label: Label) {
         assert_ne!(
-            package.get_type(label.kind).unwrap(),
+            *package.get_type(label.kind).unwrap(),
             nineto5_lang::CalendarTypeDescriptor::Label
         );
     }
 
     fn run_machine<M: nineto5_lang::Memory>(machine: &mut nineto5_lang::Machine<M>, limit: u64) {
-        let handler = nineto5_lang::SyscallHandlerBuilder::default()
-            .print_service(nineto5_lang::NullPrintService)
-            .read_service(nineto5_lang::NullReadService)
-            .gpio_service(nineto5_lang::NullGpioService)
-            .time_service(nineto5_lang::StdTimeService)
-            .build()
-            .unwrap();
+        let handler = NoSyscalls;
         let end = machine.steps.saturating_add(limit);
         while machine.steps < end {
             match machine.status {
@@ -3221,27 +3648,24 @@ mod tests {
 
     #[test]
     fn record_path_overrides_fold_static_offsets_into_one_encoded_step() {
-        use nineto5_lang::{CalendarTypeDescriptor, RecordPathStep};
+        use nineto5_lang::{decode_record_path_type, CalendarTypeDescriptor};
 
         for (suffix, expected_type) in [
             (" as u14", CalendarTypeDescriptor::U14),
             ("", CalendarTypeDescriptor::U7),
         ] {
             let source = format!(
-                "name: FoldPath\n---\nrecord Raw:\n  u7[2] prefix\n  u7 x\nrecord View:\n  u7[3] prefix\n  u7 y\nMon 30 Nov 2026 Start:\n  on (Data.x as View).y{suffix}\n  halt\nRaw Data\n"
+                "name: FoldPath\n---\nrecord View:\n  u7[3] prefix\n  u7 y\nrecord Raw:\n  u7[2] prefix\n  View x\nMon 30 Nov 2026 Start:\n  on Data.x.y{suffix}\n  halt\nRaw Data\n"
             );
             let package = compile_packer(MemPacker::new(source, BTreeMap::new())).unwrap();
             let words = package.calendar_words();
             let pc = usize::from(package.metadata().start_address);
-            let opcode = words[pc];
-            let has_argument = Bytecode::opcode_has_argument(opcode);
-            let bytecode =
-                Bytecode::from_opcode_words(opcode, has_argument.then(|| words[pc + 1])).unwrap();
-            let path = pc + 1 + usize::from(has_argument) + usize::from(bytecode.has_operand());
-            assert_eq!(words[path], RecordPathStep::Offset as u16);
-            assert_eq!(words[path + 1], 5);
-            assert_eq!(words[path + 2], RecordPathStep::Stop as u16);
-            let type_index = words[path + 3];
+            let bytecode = Bytecode::from_opcode_word(words[pc]).unwrap();
+            let path = pc + 1 + usize::from(bytecode.has_operand());
+            let data = package.label_named("FoldPath.Data").unwrap();
+            let expected_base = u14::try_from(data.day).unwrap() + 5;
+            assert_eq!(words[pc + 1], expected_base);
+            let type_index = decode_record_path_type(words[path]).unwrap();
             assert_eq!(
                 package.types().get(usize::from(type_index)).copied(),
                 Some(expected_type)
@@ -3250,9 +3674,9 @@ mod tests {
     }
 
     #[test]
-    fn record_path_type_overrides_can_be_nested_and_executed() {
+    fn terminal_record_path_type_override_executes() {
         use nineto5_lang::{Machine, MachineOptions, MachineStatus};
-        let source = "name: CastTest\n---\nrecord Raw:\n  u7 x\n  u7 padding\n  u7 tail\nrecord View:\n  u7 a\n  u7 y\nMon 30 Nov 2026 Start:\n  on (Data.x as View).y as u14\n  book 300\n  on Result\n  book (Data.x as View).y as u14\n  halt\nRaw Data\nu14 Result\n";
+        let source = "name: CastTest\n---\nrecord Raw:\n  u7 x\n  u7 y\n  u7 tail\nMon 30 Nov 2026 Start:\n  on Data.x.y as u14\n  book 300\n  on Result\n  book Data.x.y as u14\n  halt\nRaw Data\nu14 Result\n";
         let package = compile_packer(MemPacker::new(source, BTreeMap::new())).unwrap();
         let result = package.label_named("CastTest.Result").unwrap().day;
         let mut machine = Machine::from_bytecode_calendar(package, MachineOptions);
@@ -3262,7 +3686,7 @@ mod tests {
             | (u16::from(low_ram_byte(&machine, result + 2)) << 7);
         assert_eq!(actual, 300);
         let formatted = nineto5_ast::dump::format_schedule(source).unwrap();
-        assert!(formatted.contains("(Data.x as View).y as u14"));
+        assert!(formatted.contains("Data.x.y as u14"));
         compile_packer(MemPacker::new(formatted, BTreeMap::new())).unwrap();
     }
 
@@ -3312,15 +3736,9 @@ mod tests {
     }
 
     #[test]
-    fn record_path_override_allows_field_on_reinterpreted_array_element() {
-        use nineto5_lang::{Machine, MachineOptions, MachineStatus};
-        let source = "name: ArrayCast\n---\nrecord View:\n  u7 x\n  u7 y\nMon 30 Nov 2026 Start:\n  on (Bytes[0] as View).y\n  book 42\n  halt\nu7[4] Bytes\n";
-        let package = compile_packer(MemPacker::new(source, BTreeMap::new())).unwrap();
-        let bytes = package.label_named("ArrayCast.Bytes").unwrap().day;
-        let mut machine = Machine::from_bytecode_calendar(package, MachineOptions);
-        run_machine(&mut machine, 100);
-        assert_eq!(machine.status, MachineStatus::Halted);
-        assert_eq!(low_ram_byte(&machine, bytes + 2), 42);
+    fn record_path_type_override_cannot_precede_more_steps() {
+        let source = "name: ArrayCast\n---\nrecord View:\n  u7 x\n  u7 y\nMon 30 Nov 2026 Start:\n  on (Bytes[0] as View).y\n  halt\nu7[4] Bytes\n";
+        assert!(compile_packer(MemPacker::new(source, BTreeMap::new())).is_err());
     }
 
     #[test]
@@ -3331,9 +3749,9 @@ mod tests {
 
     #[test]
     fn record_path_overrides_format_pointer_paths() {
-        let source = "name: PointerCast\n---\nrecord Node:\n  u7 value\nMon 30 Nov 2026 Start:\n  on (*Ptr as Node).value as u14\n  on Ptr->value as u14\n  halt\nNode Data\nNode* Ptr = &Data\n";
+        let source = "name: PointerCast\n---\nrecord Node:\n  u7 value\nMon 30 Nov 2026 Start:\n  on (*Ptr).value as u14\n  on Ptr->value as u14\n  halt\nNode Data\nNode* Ptr = &Data\n";
         let formatted = nineto5_ast::dump::format_schedule(source).unwrap();
-        assert!(formatted.contains("(*Ptr as Node).value as u14"));
+        assert!(formatted.contains("(*Ptr).value as u14"));
         assert!(formatted.contains("Ptr->value as u14"));
         compile_packer(MemPacker::new(formatted, BTreeMap::new())).unwrap();
     }
@@ -3348,13 +3766,7 @@ mod tests {
         }
         let instruction = calendar.source_map.instruction_for_slot(day, hour as u8)?;
         let address = usize::from(instruction);
-        let opcode_id = *calendar.rom.get(address)?;
-        let argument = if nineto5_lang::Bytecode::opcode_has_argument(opcode_id) {
-            Some(*calendar.rom.get(address + 1)?)
-        } else {
-            None
-        };
-        nineto5_lang::Bytecode::from_opcode_words(opcode_id, argument)
+        nineto5_lang::Bytecode::from_opcode_word(*calendar.rom.get(address)?)
     }
 
     struct TestPacker {
@@ -3678,20 +4090,13 @@ mod tests {
         assert_eq!(
             calendar.types().get(usize::from(target.kind)).copied(),
             Some(nineto5_lang::CalendarTypeDescriptor::Array(
-                calendar
-                    .get_type_index(&CalendarTypeDescriptor::U7)
-                    .unwrap(),
+                CalendarTypeDescriptor::U7.type_index,
                 10
             ))
         );
         assert_eq!(
             calendar.types()[usize::from(target.kind)],
-            nineto5_lang::CalendarTypeDescriptor::Array(
-                calendar
-                    .get_type_index(&CalendarTypeDescriptor::U7)
-                    .unwrap(),
-                10
-            )
+            nineto5_lang::CalendarTypeDescriptor::Array(CalendarTypeDescriptor::U7.type_index, 10)
         );
         assert_eq!(calendar.types()[usize::from(target.kind)].type_span(), 11);
 
@@ -3704,20 +4109,13 @@ mod tests {
         assert_eq!(
             calendar.types().get(usize::from(target.kind)).copied(),
             Some(nineto5_lang::CalendarTypeDescriptor::Array(
-                calendar
-                    .get_type_index(&CalendarTypeDescriptor::U14)
-                    .unwrap(),
+                CalendarTypeDescriptor::U14.type_index,
                 6
             ))
         );
         assert_eq!(
             calendar.types()[usize::from(target.kind)],
-            nineto5_lang::CalendarTypeDescriptor::Array(
-                calendar
-                    .get_type_index(&CalendarTypeDescriptor::U14)
-                    .unwrap(),
-                6
-            )
+            nineto5_lang::CalendarTypeDescriptor::Array(CalendarTypeDescriptor::U14.type_index, 6)
         );
         assert_eq!(calendar.types()[usize::from(target.kind)].type_span(), 7);
     }
@@ -3740,7 +4138,7 @@ mod tests {
         // After an explicit 11:00, the next omitted time skips lunch to 13:00.
         assert!(matches!(
             test_slot(&calendar, day, 3),
-            Some(Bytecode::DispatchSyscall(id)) if id == nineto5_lang::Syscall::Break as u8
+            Some(Bytecode::DispatchSyscall(id)) if id == 1
         ));
         assert!(test_slot(&calendar, day, 1).is_none());
     }
@@ -3941,7 +4339,7 @@ mod tests {
         ));
         assert!(matches!(
             test_slot(&calendar, calendar.schedule().start_day(), 1),
-            Some(Bytecode::DispatchSyscall(id)) if id == nineto5_lang::Syscall::Print as u8
+            Some(Bytecode::DispatchSyscall(id)) if id == 2
         ));
         // Math must not have baked Trig in — Math has no halt.
         let math = calendar.schedule_named("Math").unwrap();

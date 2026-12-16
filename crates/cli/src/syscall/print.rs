@@ -1,14 +1,14 @@
 //! Host-side text output services.
 
-use crate::machine::MachineError;
-use crate::{
-    u14, CalendarCustomTypeRegistry, CalendarType, CalendarTypeDescriptor,
-    EmptyCalendarCustomTypeRegistry, Memory, SourceMap,
-};
+use super::bcd::CliCustomTypeRegistry;
 use core::cell::RefCell;
 use core::fmt::{self, Write as FmtWrite};
+use nineto5_lang::{
+    u14, CalendarCustomTypeRegistry, CalendarType, CalendarTypeDescriptor,
+    EmptyCalendarCustomTypeRegistry, MachineError, Memory, SourceMap,
+};
 
-/// Host I/O used by the language's text syscalls.
+/// Host I/O used by the CLI's text syscall implementations.
 pub trait PrintService {
     /// Print the typed value payload beginning at `value_address`.
     fn print_value(
@@ -67,11 +67,10 @@ impl PrintService for NullPrintService {
 /// Print service backed by any formatter writer.
 #[derive(Debug, derive_builder::Builder)]
 #[builder(pattern = "owned", no_std)]
-pub struct WritePrintService<W, C = EmptyCalendarCustomTypeRegistry> {
+pub struct WritePrintService<W, C = CliCustomTypeRegistry> {
     #[builder(setter(into))]
     writer: RefCell<W>,
     custom_type_registry: C,
-    #[cfg(feature = "source-map")]
     #[builder(default)]
     source_map: Option<SourceMap>,
 }
@@ -135,14 +134,7 @@ impl FmtWrite for StdoutWriter {
 
 impl<W: FmtWrite, C> WritePrintService<W, C> {
     fn source_map_ref(&self) -> Option<&SourceMap> {
-        #[cfg(feature = "source-map")]
-        {
-            self.source_map.as_ref()
-        }
-        #[cfg(not(feature = "source-map"))]
-        {
-            None
-        }
+        self.source_map.as_ref()
     }
 }
 
@@ -164,7 +156,6 @@ fn write_frame<W: FmtWrite>(
     instruction_pointer: u14,
     #[allow(unused_variables)] source_map: Option<&SourceMap>,
 ) -> fmt::Result {
-    #[cfg(feature = "source-map")]
     if let Some(source_map) = source_map {
         if let Some(day) = source_map.compiled_day_for_instruction(instruction_pointer) {
             if let Some(slot) = source_map.days.get(&day).and_then(|day| {

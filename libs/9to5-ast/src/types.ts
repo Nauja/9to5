@@ -37,7 +37,11 @@ export type SourceScheduleBody = {
 };
 
 export type RecordDecl = { name: string; fields: RecordFieldDecl[] };
-export type RecordFieldDecl = { name: string; kind: string };
+export type RecordFieldDecl = {
+  name: string;
+  kind: string;
+  default_value?: HeaderValue | null;
+};
 
 export type SourceScheduleEntry = {
   leading_comment?: string | null;
@@ -54,8 +58,8 @@ export type SourceScheduleSlot = {
   /** Working-hour index when explicit; omitted/null when the source left the time blank. */
   hour?: number | null;
   instruction: unknown;
-  raw?: string;
-  line_no?: number;
+  raw: string;
+  line_no: number;
 };
 
 /** Serde JSON shape of the Rust AST's day-header value enum. */
@@ -64,7 +68,7 @@ export type HeaderValue =
   | { String: string }
   | { Char: number }
   | { Byte: number }
-  | { SignedInt: number }
+  | { SignedByte: number }
   | { U14: number }
   | { I14: number }
   | { F14: number }

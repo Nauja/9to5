@@ -5,19 +5,19 @@ use crate::{
     syscalls::CliSyscallHandler,
     value_format::format_value_at,
 };
-use anyhow::{Context, Result, anyhow, bail};
+use anyhow::{anyhow, bail, Context, Result};
 use nineto5_core::CalendarDay;
 use nineto5_lang::{
     CalendarType, Machine, MachineOptions, MachineStatus, Memory, Package, SourceMap, Stack,
 };
-use nineto5_sck::{compile_packer, packer_from_path_with_home, unpack_path};
-use serde_json::{Value, json};
+use nineto5_sck::{packer_from_path_with_home, unpack_path};
+use serde_json::{json, Value};
 use std::{
     collections::HashSet,
     fmt::Write as FmtWrite,
     io::{self, BufRead, Write},
     path::PathBuf,
-    sync::{Arc, Mutex, mpsc},
+    sync::{mpsc, Arc, Mutex},
 };
 
 fn machine_error_message(error: nineto5_lang::MachineError) -> String {
@@ -127,7 +127,13 @@ impl Session {
                     .context("Package path is not valid UTF-8")?,
             )?
         } else {
-            compile_packer(packer_from_path_with_home(&program, None)?)?
+            nineto5_sck::compile_packer_with_setup(
+                packer_from_path_with_home(&program, None)?,
+                true,
+                true,
+                crate::compiler::builtin_syscall_mapping(),
+                crate::compiler::configure_compiler,
+            )?
         };
         let source_map = std::mem::take(&mut package.source_map);
         let entry = source_map

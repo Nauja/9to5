@@ -1,3 +1,4 @@
+use super::calendar_type::CalendarType;
 use crate::{CalendarTypeDescriptor, CalendarValue, MachineError, Memory};
 use core::ops::Not;
 
@@ -80,7 +81,7 @@ impl super::calendar_type::DecodeCalendarValue for F14Type {
 impl TryFrom<CalendarTypeDescriptor> for F14Type {
     type Error = MachineError;
     fn try_from(value: CalendarTypeDescriptor) -> Result<Self, Self::Error> {
-        if value == CalendarTypeDescriptor::F14 {
+        if value.is_float() {
             Ok(Self)
         } else {
             Err(MachineError::Runtime)

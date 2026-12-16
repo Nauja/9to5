@@ -35,14 +35,19 @@ fn embedded_calendar(out_dir: &Path) {
             if let Some(home) = env::var_os("NINETO5_HOME") {
                 watch_schedule_sources(&PathBuf::from(home).join("schedules"));
             }
-            nineto5_sck::compile_path_with_source_options(&path, None, false, false).unwrap_or_else(
-                |error| {
-                    panic!(
-                        "failed to compile embedded schedule {}: {error:#}",
-                        path.display()
-                    )
-                },
+            nineto5_sck::compile_path_with_source_options_and_syscalls(
+                &path,
+                None,
+                false,
+                false,
+                nineto5_cli::compiler::builtin_syscall_mapping(),
             )
+            .unwrap_or_else(|error| {
+                panic!(
+                    "failed to compile embedded schedule {}: {error:#}",
+                    path.display()
+                )
+            })
         }
         "9t5c" => nineto5_sck::load_path(&path).unwrap_or_else(|error| {
             panic!(
@@ -73,7 +78,6 @@ fn embedded_calendar(out_dir: &Path) {
         nineto5_sck::MemoryType::CalendarRam1k => "pico_calendar_ram512",
         nineto5_sck::MemoryType::CalendarRam2k => "pico_calendar_ram1k",
         nineto5_sck::MemoryType::Calendar128 => "pico_calendar_64",
-        nineto5_sck::MemoryType::CalendarRam128 => "pico_calendar_ram64",
         nineto5_sck::MemoryType::Vec => {
             panic!("the Pico host requires a fixed calendar profile, not `vec`")
         }
@@ -91,7 +95,6 @@ fn embedded_calendar(out_dir: &Path) {
 
 fn main() {
     println!("cargo:rustc-check-cfg=cfg(pico_calendar_64)");
-    println!("cargo:rustc-check-cfg=cfg(pico_calendar_ram64)");
     println!("cargo:rustc-check-cfg=cfg(pico_calendar_2k)");
     println!("cargo:rustc-check-cfg=cfg(pico_calendar_16k)");
     println!("cargo:rustc-check-cfg=cfg(pico_calendar_8k)");

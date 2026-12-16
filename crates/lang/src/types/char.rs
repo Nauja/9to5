@@ -1,3 +1,4 @@
+use super::calendar_type::CalendarType;
 use crate::{CalendarTypeDescriptor, CalendarValue, MachineError, Memory};
 use core::ops::Not;
 use nineto5_core::asciichar;
@@ -78,7 +79,7 @@ impl super::calendar_type::DecodeCalendarValue for CharType {
 impl TryFrom<CalendarTypeDescriptor> for CharType {
     type Error = MachineError;
     fn try_from(value: CalendarTypeDescriptor) -> Result<Self, Self::Error> {
-        if value == CalendarTypeDescriptor::Char {
+        if value.is_char() {
             Ok(Self)
         } else {
             Err(MachineError::Runtime)

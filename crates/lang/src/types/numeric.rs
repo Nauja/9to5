@@ -39,15 +39,15 @@ impl TryFrom<CalendarTypeDescriptor> for NumericType {
 
     fn try_from(value: CalendarTypeDescriptor) -> Result<Self, Self::Error> {
         if matches!(
-            value,
-            CalendarTypeDescriptor::Bool
-                | CalendarTypeDescriptor::Char
-                | CalendarTypeDescriptor::Label
-                | CalendarTypeDescriptor::U7
-                | CalendarTypeDescriptor::I7
-                | CalendarTypeDescriptor::U14
-                | CalendarTypeDescriptor::I14
-                | CalendarTypeDescriptor::F14
+            value.tag(),
+            CalendarTypeTag::Bool
+                | CalendarTypeTag::Char
+                | CalendarTypeTag::Label
+                | CalendarTypeTag::U7
+                | CalendarTypeTag::I7
+                | CalendarTypeTag::U14
+                | CalendarTypeTag::I14
+                | CalendarTypeTag::F14
         ) {
             Ok(Self { descriptor: value })
         } else {
@@ -67,27 +67,17 @@ impl super::calendar_type::DecodeCalendarValue for NumericType {
         memory: &dyn Memory,
         address: crate::u14,
     ) -> Result<Self::Value, MachineError> {
-        let value = match self.descriptor {
-            CalendarTypeDescriptor::Bool => {
-                Numeric::Bool(BoolType.decode_value_from(memory, address)?)
-            }
-            CalendarTypeDescriptor::Char => {
-                Numeric::Char(CharType.decode_value_from(memory, address)?)
-            }
-            CalendarTypeDescriptor::Label => {
+        let value = match self.descriptor.tag() {
+            CalendarTypeTag::Bool => Numeric::Bool(BoolType.decode_value_from(memory, address)?),
+            CalendarTypeTag::Char => Numeric::Char(CharType.decode_value_from(memory, address)?),
+            CalendarTypeTag::Label => {
                 Numeric::Label(super::LabelType.decode_value_from(memory, address)?)
             }
-            CalendarTypeDescriptor::U7 => Numeric::U7(U7Type.decode_value_from(memory, address)?),
-            CalendarTypeDescriptor::I7 => Numeric::I7(I7Type.decode_value_from(memory, address)?),
-            CalendarTypeDescriptor::U14 => {
-                Numeric::U14(U14Type.decode_value_from(memory, address)?)
-            }
-            CalendarTypeDescriptor::I14 => {
-                Numeric::I14(I14Type.decode_value_from(memory, address)?)
-            }
-            CalendarTypeDescriptor::F14 => {
-                Numeric::F14(F14Type.decode_value_from(memory, address)?)
-            }
+            CalendarTypeTag::U7 => Numeric::U7(U7Type.decode_value_from(memory, address)?),
+            CalendarTypeTag::I7 => Numeric::I7(I7Type.decode_value_from(memory, address)?),
+            CalendarTypeTag::U14 => Numeric::U14(U14Type.decode_value_from(memory, address)?),
+            CalendarTypeTag::I14 => Numeric::I14(I14Type.decode_value_from(memory, address)?),
+            CalendarTypeTag::F14 => Numeric::F14(F14Type.decode_value_from(memory, address)?),
             _ => return Err(MachineError::Runtime),
         };
         Ok(value)

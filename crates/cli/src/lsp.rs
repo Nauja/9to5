@@ -9,10 +9,10 @@ use std::sync::OnceLock;
 use nineto5_ast::{
     dump::format_schedule,
     parse_schedule,
-    parser::{ParseError, is_label_name, is_record_field_type_name, parse_schedule_header},
+    parser::{is_label_name, is_record_field_type_name, parse_schedule_header, ParseError},
 };
-use nineto5_sck::{HomeScheduleLoader, SourcePacker, schedule_name_from_slug};
-use serde_json::{Value, json};
+use nineto5_sck::{schedule_name_from_slug, HomeScheduleLoader, SourcePacker};
+use serde_json::{json, Value};
 
 #[derive(Clone)]
 struct Document {
@@ -251,9 +251,21 @@ fn publish_diagnostics(writer: &mut impl Write, uri: &str, doc: &Document) -> io
                 .and_then(|uri| uri.to_file_path().ok());
             let result = if let Some(root) = file_path.as_deref().and_then(std::path::Path::parent)
             {
-                nineto5_sck::compile_packer(nineto5_sck::SourcePacker::from_source(root, &doc.text))
+                nineto5_sck::compile_packer_with_setup(
+                    nineto5_sck::SourcePacker::from_source(root, &doc.text),
+                    true,
+                    true,
+                    crate::compiler::builtin_syscall_mapping(),
+                    crate::compiler::configure_compiler,
+                )
             } else {
-                nineto5_sck::compile_packer(nineto5_sck::MemPacker::new(&doc.text, BTreeMap::new()))
+                nineto5_sck::compile_packer_with_setup(
+                    nineto5_sck::MemPacker::new(&doc.text, BTreeMap::new()),
+                    true,
+                    true,
+                    crate::compiler::builtin_syscall_mapping(),
+                    crate::compiler::configure_compiler,
+                )
             };
             if let Err(error) = result {
                 if let Some(batch) = error.downcast_ref::<nineto5_sck::CompileDiagnosticsError>() {
@@ -1005,12 +1017,10 @@ mod tests {
             let file = std::fs::read_to_string(target.uri.to_file_path().unwrap()).unwrap();
             let line = file.lines().nth(target.symbol.line).unwrap();
             assert_eq!(&line[target.symbol.start..target.symbol.end], expected);
-            assert!(
-                target.hover(3)["contents"]["value"]
-                    .as_str()
-                    .unwrap()
-                    .contains(expected)
-            );
+            assert!(target.hover(3)["contents"]["value"]
+                .as_str()
+                .unwrap()
+                .contains(expected));
         }
     }
 
@@ -1034,16 +1044,12 @@ mod tests {
     fn resolves_record_types_and_schedule_labels() {
         let text = "record Point:\n  U7 x\n\nMon 30 Nov 2026 Start:\n  on Position\nPoint Position = Point(x=2)\n";
         let found = symbols(text);
-        assert!(
-            found
-                .iter()
-                .any(|symbol| symbol.name == "Point" && symbol.kind == 5)
-        );
-        assert!(
-            found
-                .iter()
-                .any(|symbol| symbol.name == "Start" && symbol.kind == 13)
-        );
+        assert!(found
+            .iter()
+            .any(|symbol| symbol.name == "Point" && symbol.kind == 5));
+        assert!(found
+            .iter()
+            .any(|symbol| symbol.name == "Start" && symbol.kind == 13));
         let position_line = 4;
         let position_column = text
             .lines()

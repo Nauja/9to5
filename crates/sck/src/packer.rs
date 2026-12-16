@@ -7,7 +7,7 @@ use anyhow::{Context, Result};
 use nineto5_lang::Package;
 
 use crate::{
-    Compiler, SyscallMapping, compile_packer_with_setup, compile_path_with_source_options, loader,
+    compile_packer_with_setup, compile_path_with_source_options, loader, Compiler, SyscallMapping,
 };
 
 /// Compile sources at `input_path` and serialize the fixed U14 calendar image
@@ -266,10 +266,7 @@ fn ensure_selected_profile_fits(package: &Package) -> Result<()> {
     if requested == Some(nineto5_lang::MemoryType::Vec) {
         return Ok(());
     }
-    let target = requested.unwrap_or(nineto5_lang::MemoryType::Calendar32k);
-    crate::print_calendar_metadata_with_limits(package, crate::CalendarLimits::for_type(target));
-    println!();
-    let reason = if requested.is_some() {
+    let reason = if let Some(target) = requested {
         format!(
             "selected calendar type {} cannot fit this image",
             target.name()
@@ -277,10 +274,10 @@ fn ensure_selected_profile_fits(package: &Package) -> Result<()> {
     } else {
         format!(
             "no fixed calendar profile can fit this image (largest profile checked: {})",
-            target.name()
+            nineto5_lang::MemoryType::Calendar32k.name()
         )
     };
-    anyhow::bail!("{reason}; memory usage is shown above")
+    anyhow::bail!("{reason}")
 }
 
 #[cfg(feature = "packer")]

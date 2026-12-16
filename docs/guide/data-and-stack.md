@@ -42,14 +42,17 @@ type-table index, followed by the value's payload bytes. `unshelve` reads the
 type index, uses the type table to determine the payload span, and converts the
 value to the destination type.
 
+That prefix exists only on the normal stack. Values stored at RAM labels begin
+at their payload byte; the label-type table supplies their type.
+
 `shelve` pushes a value together with its type index. Numeric values can
 therefore be shelved with one integer type and unshelved into another without
 manually packing or unpacking their cells. Operations that depend on width or
 signedness use the destination label's type; untyped addresses use the default
 `u7` integer behavior.
 
-After a value is consumed, the machine clears its type-index byte before
-advancing `SP`.
+After a value is consumed, the machine advances `SP` past its type-index byte
+and payload.
 
 Integer operation width and signedness come from the data pointer's
 `CalendarTypeDescriptor`, defaulting to `u7`. `peek` reads one input character and

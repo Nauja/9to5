@@ -70,9 +70,10 @@ impl<
 where
     SPI: SpiDevice<u8>,
 {
-    const LABELS_START: usize = 2 * TYPE_CAPACITY;
+    const LABELS_START: usize = CalendarTypeDescriptor::WORD_COUNT * TYPE_CAPACITY;
     const LABEL_KINDS_START: usize = Self::LABELS_START + LABEL_CAPACITY;
-    const PROGRAM_START: usize = 2 * TYPE_CAPACITY + 2 * LABEL_CAPACITY;
+    const PROGRAM_START: usize =
+        CalendarTypeDescriptor::WORD_COUNT * TYPE_CAPACITY + 2 * LABEL_CAPACITY;
     const METADATA_START: usize = Self::PROGRAM_START + PROGRAM_CAPACITY;
     const RAM_START: usize = (Self::METADATA_START + Calendar32k::METADATA_WORDS) * WORD_BYTES;
 
@@ -85,9 +86,12 @@ where
         };
         let mut memory = memory;
         for index in 0..TYPE_CAPACITY {
-            let tag = memory.read_image_word(2 * index)?;
-            let span = memory.read_image_word(2 * index + 1)?;
-            memory.types[index] = CalendarTypeDescriptor::from_words(tag, span)
+            let start = CalendarTypeDescriptor::WORD_COUNT * index;
+            let tag = memory.read_image_word(start)?;
+            let payload = memory.read_image_word(start + 1)?;
+            let span = memory.read_image_word(start + 2)?;
+            let indices = memory.read_image_raw_word((start + 3) as u14)?;
+            memory.types[index] = CalendarTypeDescriptor::from_words(tag, payload, span, indices)
                 .ok_or(MemoryError::OutOfRange)?;
         }
         Ok(memory)
@@ -158,10 +162,14 @@ where
 
     fn read_image_word(&self, index: usize) -> Result<u14, MemoryError> {
         let index = u14::try_from(index).map_err(|_| MemoryError::OutOfRange)?;
+        Ok(self.read_image_raw_word(index)? & U14_MAX)
+    }
+
+    fn read_image_raw_word(&self, index: u14) -> Result<u14, MemoryError> {
         let address = Self::byte_address(index)?;
         let mut bytes = [0; WORD_BYTES];
         self.read_bytes(address, &mut bytes)?;
-        Ok(u14::from(u16::from_le_bytes(bytes)) & U14_MAX)
+        Ok(u14::from(u16::from_le_bytes(bytes)))
     }
 }
 
@@ -211,7 +219,9 @@ where
         &self,
         index: crate::CalendarTypeIndex,
     ) -> Result<&CalendarTypeDescriptor, MemoryError> {
-        self.types.get(usize::from(index)).ok_or(MemoryError::OutOfRange)
+        self.types
+            .get(usize::from(index))
+            .ok_or(MemoryError::OutOfRange)
     }
 
     fn get_label(&self, index: u14) -> Result<Label, MemoryError> {
@@ -221,14 +231,7 @@ where
         }
         let day = self.read_image_word(Self::LABELS_START + index)?;
         let kind = self.read_image_word(Self::LABEL_KINDS_START + index)? as u8;
-        if self.get_type(kind.into()).ok() == Some(&CalendarTypeDescriptor::Label)
-            && usize::from(day) >= Self::program_end()
-        {
-            return Err(MemoryError::OutOfRange);
-        }
-        if self.get_type(kind.into()).ok() != Some(&CalendarTypeDescriptor::Label)
-            && self.read_ram_byte(day)? != kind
-        {
+        if self.is_label_type(kind.into()) && usize::from(day) >= Self::program_end() {
             return Err(MemoryError::OutOfRange);
         }
         Ok(Label { day, kind })
@@ -254,9 +257,10 @@ where
     SPI: SpiDevice<u8>,
 {
     const TYPES_START: usize = 0;
-    const LABELS_START: usize = 2 * TYPE_CAPACITY;
+    const LABELS_START: usize = CalendarTypeDescriptor::WORD_COUNT * TYPE_CAPACITY;
     const LABEL_KINDS_START: usize = Self::LABELS_START + LABEL_CAPACITY;
-    const PROGRAM_START: usize = 2 * TYPE_CAPACITY + 2 * LABEL_CAPACITY;
+    const PROGRAM_START: usize =
+        CalendarTypeDescriptor::WORD_COUNT * TYPE_CAPACITY + 2 * LABEL_CAPACITY;
     const METADATA_START: usize = Self::PROGRAM_START + PROGRAM_CAPACITY;
     const RAM_START: usize = (Self::METADATA_START + Calendar32k::METADATA_WORDS) * WORD_BYTES;
 
@@ -275,10 +279,13 @@ where
         };
 
         for offset in 0..TYPE_CAPACITY {
-            let tag = memory.read_image_word((Self::TYPES_START + 2 * offset) as u14)?;
-            let span = memory.read_image_word((Self::TYPES_START + 2 * offset + 1) as u14)?;
-            memory.types[offset] =
-                CalendarTypeDescriptor::from_words(tag, span).ok_or(MemoryError::OutOfRange)?;
+            let start = Self::TYPES_START + CalendarTypeDescriptor::WORD_COUNT * offset;
+            let tag = memory.read_image_word(start as u14)?;
+            let payload = memory.read_image_word((start + 1) as u14)?;
+            let span = memory.read_image_word((start + 2) as u14)?;
+            let indices = memory.read_image_raw_word((start + 3) as u14)?;
+            memory.types[offset] = CalendarTypeDescriptor::from_words(tag, payload, span, indices)
+                .ok_or(MemoryError::OutOfRange)?;
         }
         for offset in 0..LABEL_CAPACITY {
             memory.labels[offset] = memory.read_image_word((Self::LABELS_START + offset) as u14)?;
@@ -308,10 +315,14 @@ where
     }
 
     fn read_image_word(&self, index: u14) -> Result<u14, MemoryError> {
+        Ok(self.read_image_raw_word(index)? & U14_MAX)
+    }
+
+    fn read_image_raw_word(&self, index: u14) -> Result<u14, MemoryError> {
         let address = Self::byte_address(index)?;
         let mut bytes = [0; WORD_BYTES];
         self.read_bytes(address, &mut bytes)?;
-        Ok(u14::from(u16::from_le_bytes(bytes)) & U14_MAX)
+        Ok(u14::from(u16::from_le_bytes(bytes)))
     }
 
     fn read_bytes(&self, address: u16, bytes: &mut [u8]) -> Result<(), MemoryError> {
@@ -413,14 +424,7 @@ where
             .get(usize::from(index))
             .ok_or(MemoryError::OutOfRange)?;
         let kind = self.label_kinds[usize::from(index)] as u8;
-        if self.get_type(kind.into()).ok() == Some(&CalendarTypeDescriptor::Label)
-            && usize::from(day) >= Self::program_end()
-        {
-            return Err(MemoryError::OutOfRange);
-        }
-        if self.get_type(kind.into()).ok() != Some(&CalendarTypeDescriptor::Label)
-            && self.read_ram_byte(day)? != kind
-        {
+        if self.is_label_type(kind.into()) && usize::from(day) >= Self::program_end() {
             return Err(MemoryError::OutOfRange);
         }
         Ok(Label { day, kind })

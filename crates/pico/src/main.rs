@@ -26,13 +26,17 @@ use hal::pac;
 #[cfg(not(feature = "embedded-calendar"))]
 use hal::spi::Spi;
 use hal::uart::{DataBits, StopBits, UartConfig, UartPeripheral};
+use nineto5_cli::syscall::{
+    BuiltinSyscallHandler, BuiltinSyscallHandlerBuilder, EmbeddedReadService,
+    EmptyCalendarCustomTypeRegistry, GpioService, PrintService, ReadService, TimeService,
+    WritePrintServiceBuilder,
+};
 use nineto5_core::u7;
 #[cfg(not(feature = "embedded-calendar"))]
 use nineto5_lang::SD_BLOCK_SIZE;
 use nineto5_lang::{
-    EmbeddedReadService, EmptyCalendarCustomTypeRegistry, GpioService, Machine, MachineOptions,
-    MachineStatus, Memory, MemoryError, PrintService, ReadService, SdBlockDevice, SdMemory,
-    SyscallFlow, SyscallHandler, SyscallHandlerBuilder, TimeService, WritePrintServiceBuilder,
+    Machine, MachineOptions, MachineStatus, Memory, MemoryError, SdBlockDevice, SdMemory,
+    SyscallFlow, SyscallHandler,
 };
 use panic_halt as _;
 use rp2040_hal as hal;
@@ -58,8 +62,6 @@ use nineto5_lang::Calendar4k as PicoCalendar;
 use nineto5_lang::Calendar512 as PicoCalendar;
 #[cfg(pico_calendar_4k)]
 use nineto5_lang::Calendar8k as PicoCalendar;
-#[cfg(pico_calendar_ram64)]
-use nineto5_lang::CalendarRam128 as PicoCalendar;
 #[cfg(pico_calendar_ram8k)]
 use nineto5_lang::CalendarRam16k as PicoCalendar;
 #[cfg(pico_calendar_ram512)]
@@ -561,7 +563,7 @@ impl<C: PicoClockService> TimeService for PicoTimeService<C> {
 }
 
 struct PicoSyscallHandler<P: PrintService, R: ReadService, G: GpioService, T: TimeService> {
-    language: SyscallHandler<P, R, G, T>,
+    language: BuiltinSyscallHandler<P, R, G, T>,
 }
 
 impl<P: PrintService, R: ReadService, G: GpioService, T: TimeService>
@@ -569,7 +571,7 @@ impl<P: PrintService, R: ReadService, G: GpioService, T: TimeService>
 {
     fn new(print_service: P, read_service: R, gpio: G, time: T) -> Self {
         Self {
-            language: SyscallHandlerBuilder::default()
+            language: BuiltinSyscallHandlerBuilder::default()
                 .print_service(print_service)
                 .read_service(read_service)
                 .gpio_service(gpio)
@@ -605,6 +607,18 @@ impl<P: PrintService, R: ReadService, G: GpioService, T: TimeService>
         _machine: &mut Machine<M>,
     ) -> Result<Option<SyscallFlow>, nineto5_lang::MachineError> {
         Ok(None)
+    }
+}
+
+impl<P: PrintService, R: ReadService, G: GpioService, T: TimeService> SyscallHandler
+    for PicoSyscallHandler<P, R, G, T>
+{
+    fn dispatch<M: Memory>(
+        &self,
+        id: nineto5_core::u14,
+        machine: &mut Machine<M>,
+    ) -> Result<Option<SyscallFlow>, nineto5_lang::MachineError> {
+        PicoSyscallHandler::dispatch(self, id, machine)
     }
 }
 
@@ -781,7 +795,8 @@ fn main() -> ! {
             { PicoCalendar::TYPES_CAPACITY },
             { PicoCalendar::LABELS_CAPACITY },
             { PicoCalendar::PROGRAM_WORD_CAPACITY },
-        >::new(EmbeddedCalendar(EMBEDDED_IMAGE), 0).unwrap();
+        >::new(EmbeddedCalendar(EMBEDDED_IMAGE), 0)
+        .unwrap();
         memory.copy_to_calendar(&mut calendar).unwrap();
     }
     #[cfg(not(feature = "embedded-calendar"))]
@@ -815,7 +830,8 @@ fn main() -> ! {
             { PicoCalendar::TYPES_CAPACITY },
             { PicoCalendar::LABELS_CAPACITY },
             { PicoCalendar::PROGRAM_WORD_CAPACITY },
-        >::new(calendar_file, 0).unwrap();
+        >::new(calendar_file, 0)
+        .unwrap();
 
         // SdMemory is only used here as the startup image loader; runtime reads
         // and writes use the calendar owned by the Machine.

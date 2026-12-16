@@ -85,7 +85,8 @@ impl BranchExpression {
     }
 }
 
-/// Label-table index stored in the three-byte instruction operand area.
+/// U14 base stored in an instruction operand. It is a label-table index for
+/// ordinary label operands and a precomputed RAM address for record paths.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[repr(C, packed)]
 pub struct LabelBase {
@@ -211,8 +212,24 @@ pub enum RecordPathStep {
     Reference,
     /// Resolve to the declared array length; this also terminates the path.
     Length,
-    /// Ends a variable-length record path in the instruction word program.
+    /// Legacy explicit terminator, retained for decoding older packages.
     Stop,
+}
+
+/// First word used for a terminal record-path type segment. The low seven bits
+/// contain the type index, so this segment is also the path terminator.
+pub const RECORD_PATH_TYPE_BASE: u14 = 0x80;
+
+pub const fn encode_record_path_type(type_index: crate::CalendarTypeIndex) -> u14 {
+    RECORD_PATH_TYPE_BASE | type_index as u14
+}
+
+pub fn decode_record_path_type(word: u14) -> Option<crate::CalendarTypeIndex> {
+    if (RECORD_PATH_TYPE_BASE..=0xff).contains(&word) {
+        crate::CalendarTypeIndex::try_from(word & 0x7f).ok()
+    } else {
+        None
+    }
 }
 
 /// A record-path operation and its optional program payloads.
@@ -328,8 +345,8 @@ pub fn decode_branch_expression(words: &[u14]) -> Option<(BranchExpression, usiz
     Some((expression, if id <= 5 { 3 } else { 2 }))
 }
 
-/// Program opcode. Its ID and any small enum/character argument are stored in
-/// separate u14 program words; the in-memory representation is exactly two bytes.
+/// Program opcode. Its ID and any small enum/character argument are packed into
+/// one u14 program word; the in-memory representation is exactly two bytes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[repr(u8)]
 pub enum Bytecode {
@@ -513,6 +530,13 @@ impl Bytecode {
         })
     }
 
+    /// Pack the opcode tag and its seven-bit argument into one program word.
+    pub fn opcode_word(self) -> u14 {
+        let id = self.opcode_id();
+        let argument = self.opcode_argument().unwrap_or(0);
+        id | (argument << 7)
+    }
+
     pub fn opcode_has_argument(id: u14) -> bool {
         matches!(
             id,
@@ -564,6 +588,23 @@ impl Bytecode {
         // the tag and argument were validated against the enum's declarations.
         // Its two-byte layout is enforced by the size assertion below.
         Some(unsafe { core::mem::transmute::<[u8; 2], Self>([tag, value]) })
+    }
+
+    /// Decode an opcode tag and argument packed into one program word.
+    pub fn from_opcode_word(word: u14) -> Option<Self> {
+        if word > nineto5_core::U14_MAX {
+            return None;
+        }
+        let id = word & u14::from(U7_MAX);
+        let argument = (word >> 7) & u14::from(U7_MAX);
+        let argument = if Self::opcode_has_argument(id) {
+            Some(u14::from(argument))
+        } else if argument == 0 {
+            None
+        } else {
+            return None;
+        };
+        Self::from_opcode_words(id, argument)
     }
 
     pub fn extended_kind(self) -> Option<ExtendedArgKind> {
@@ -885,6 +926,7 @@ impl Default for Bytecode {
 #[cfg(test)]
 mod label_base_tests {
     use super::{Bytecode, LabelBase};
+
     #[test]
     fn label_base_stores_the_full_index_without_mode_flags() {
         assert_eq!(core::mem::size_of::<LabelBase>(), 2);
@@ -893,6 +935,21 @@ mod label_base_tests {
         for bits in 0..=u16::MAX {
             let base = LabelBase::new(bits);
             assert_eq!(base.get(), bits);
+        }
+    }
+
+    #[test]
+    fn opcode_tag_and_argument_round_trip_in_one_u14_word() {
+        for opcode in [
+            Bytecode::Halt(super::BranchCondition::Always),
+            Bytecode::OnLabel(2),
+            Bytecode::ShelveImmediate(super::ImmediateArgKind::U14),
+            Bytecode::DispatchSyscall(39),
+            Bytecode::BookData,
+        ] {
+            let word = opcode.opcode_word();
+            assert!(word <= nineto5_core::U14_MAX);
+            assert_eq!(Bytecode::from_opcode_word(word), Some(opcode));
         }
     }
 }

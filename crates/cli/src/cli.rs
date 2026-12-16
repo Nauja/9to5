@@ -5,28 +5,54 @@ use std::fs;
 use std::io::IsTerminal;
 use std::path::{Path, PathBuf};
 
-use anyhow::{Context, Result, bail};
+use anyhow::{bail, Context, Result};
 use clap::Args;
-use nineto5_core::{U14_MAX, u14, working_hour_at};
+use nineto5_core::{u14, working_hour_at, U14_MAX};
 use nineto5_lang::bytecode::{
-    BranchExpression, Bytecode, ImmediateArgKind, RecordPathStep, decode_branch_expression,
-    decode_record_path_step,
+    decode_branch_expression, decode_record_path_step, decode_record_path_type, BranchExpression,
+    Bytecode, ImmediateArgKind, RecordPathStep,
 };
+use nineto5_lang::types::CalendarTypeTag;
 use nineto5_lang::{
-    BITS_PER_DAY, Calendar, CalendarType, CalendarTypeDescriptor, Memory, Numeric, Package,
+    Calendar, CalendarType, CalendarTypeDescriptor, Memory, MemoryType, Numeric, Package,
+    BITS_PER_DAY,
 };
 
-#[cfg(feature = "bf")]
-use crate::BfPacker;
-#[cfg(feature = "packer")]
-use crate::write_pack_with_source_options_and_png_month_limit_and_setup;
-pub use crate::{CalendarLimits, print_calendar_metadata_with_limits};
-#[cfg(feature = "parser")]
-use crate::{Compiler, SyscallMapping};
-use crate::{unpack_path, unpacker_from_path};
+#[cfg(feature = "sck")]
+use nineto5_sck::write_pack_with_source_options_and_png_month_limit_and_setup;
+#[cfg(feature = "sck")]
+use nineto5_sck::BfPacker;
+use nineto5_sck::{unpack_path, unpacker_from_path};
+#[cfg(feature = "sck")]
+use nineto5_sck::{Compiler, SyscallMapping};
+
+/// Section limits for displaying a dynamically compiled calendar against a
+/// selected fixed profile.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CalendarLimits {
+    pub rom_words: usize,
+    pub type_slots: usize,
+    pub label_slots: usize,
+    pub program_words: usize,
+    pub program_start_words: usize,
+    pub ram_bytes: usize,
+}
+
+impl CalendarLimits {
+    pub fn for_type(calendar_type: MemoryType) -> Self {
+        Self {
+            rom_words: calendar_type.memory_words(),
+            type_slots: calendar_type.type_capacity(),
+            label_slots: calendar_type.label_capacity(),
+            program_words: calendar_type.program_capacity(),
+            program_start_words: calendar_type.program_start(),
+            ram_bytes: calendar_type.ram_capacity(),
+        }
+    }
+}
 
 /// `pack` — compile a schedule into a `.9t5c` package or calendar PNG.
-#[cfg(feature = "packer")]
+#[cfg(feature = "sck")]
 #[derive(Debug, Args)]
 pub struct PackArgs {
     /// Path to source to pack, or a `.9t5c` package when `--png` is used.
@@ -57,17 +83,17 @@ pub struct PackArgs {
     pub syscalls: Vec<String>,
 
     /// Write a calendar PNG of the entry schedule with the package embedded.
-    #[cfg(feature = "png")]
+    #[cfg(feature = "sck")]
     #[arg(long)]
     pub png: bool,
 
     /// Render only the first month in the calendar PNG (keeps the embedded calendar complete).
-    #[cfg(feature = "png")]
+    #[cfg(feature = "sck")]
     #[arg(long, requires = "png")]
     pub png_single_month: bool,
 }
 
-#[cfg(feature = "packer")]
+#[cfg(feature = "sck")]
 impl PackArgs {
     /// Resolve the output path, pack using `syscalls`, and print `wrote …` on success.
     pub fn run(self, syscalls: SyscallMapping) -> Result<()> {
@@ -88,15 +114,15 @@ impl PackArgs {
     ) -> Result<()> {
         add_cli_syscalls(&mut syscalls, &self.syscalls)?;
 
-        #[cfg(feature = "png")]
+        #[cfg(feature = "sck")]
         let want_png = self.png;
-        #[cfg(not(feature = "png"))]
+        #[cfg(not(feature = "sck"))]
         let want_png = false;
 
         let output = resolve_pack_output(&self.schedule, self.output, want_png);
-        #[cfg(feature = "png")]
+        #[cfg(feature = "sck")]
         let png_single_month = self.png_single_month;
-        #[cfg(not(feature = "png"))]
+        #[cfg(not(feature = "sck"))]
         let png_single_month = false;
         write_pack_with_source_options_and_png_month_limit_and_setup(
             &self.schedule,
@@ -107,7 +133,10 @@ impl PackArgs {
             !self.no_source,
             png_single_month,
             syscalls,
-            setup,
+            |compiler| {
+                crate::compiler::configure_compiler(compiler)?;
+                setup(compiler)
+            },
         )?;
         eprintln!("wrote {}", output.display());
         let output_str = output
@@ -174,7 +203,7 @@ impl FormatArgs {
     }
 }
 
-#[cfg(feature = "packer")]
+#[cfg(feature = "sck")]
 fn add_cli_syscalls(syscalls: &mut SyscallMapping, arguments: &[String]) -> Result<()> {
     let mut cli_syscalls = SyscallMapping::new();
     for argument in arguments {
@@ -218,7 +247,7 @@ fn add_cli_syscalls(syscalls: &mut SyscallMapping, arguments: &[String]) -> Resu
 }
 
 /// `convert` — translate Brainfuck or Ook! source to a single `.9t5` schedule.
-#[cfg(feature = "bf")]
+#[cfg(feature = "sck")]
 #[derive(Debug, Args)]
 pub struct ConvertArgs {
     /// Path to a `.b` / `.bf` Brainfuck source or `.ook` Ook! source.
@@ -229,7 +258,7 @@ pub struct ConvertArgs {
     pub output: Option<PathBuf>,
 }
 
-#[cfg(feature = "bf")]
+#[cfg(feature = "sck")]
 impl ConvertArgs {
     /// Convert the source to one 9to5 schedule and write it to disk.
     pub fn run(self) -> Result<()> {
@@ -258,7 +287,7 @@ impl ConvertArgs {
     }
 }
 
-#[cfg(feature = "packer")]
+#[cfg(feature = "sck")]
 fn resolve_pack_output(schedule_path: &Path, output: Option<PathBuf>, png: bool) -> PathBuf {
     output.unwrap_or_else(|| {
         let stem = schedule_path
@@ -292,7 +321,7 @@ pub struct UnpackArgs {
 }
 
 impl UnpackArgs {
-    /// Extract the calendar via [`crate::unpack_path`], write sources, print the output dir.
+    /// Extract the calendar via [`nineto5_sck::unpack_path`], write sources, print the output dir.
     pub fn run(self) -> Result<()> {
         let package =
             unpack_path(&self.input).with_context(|| format!("unpacking {}", self.input.trim()))?;
@@ -411,7 +440,7 @@ pub struct InfoArgs {
 impl InfoArgs {
     /// Compile source inputs when needed, then print entry and schedule metadata.
     pub fn run(self) -> Result<()> {
-        self.run_with_compiler_setup(SyscallMapping::new(), |_| Ok(()))
+        self.run_with_compiler_setup(crate::compiler::builtin_syscall_mapping(), |_| Ok(()))
     }
 
     /// Like [`Self::run`], while allowing an embedding host to register global
@@ -440,9 +469,13 @@ impl InfoArgs {
             .unwrap_or_default()
             .to_ascii_lowercase();
         if matches!(extension.as_str(), "9t5" | "b" | "bf" | "ook") {
-            let packer = crate::packer_from_path(path)
+            let packer = nineto5_sck::packer_from_path(path)
                 .with_context(|| format!("opening {}", path.display()))?;
-            let package = crate::compile_packer_with_setup(packer, true, true, syscalls, setup)
+            let package =
+                nineto5_sck::compile_packer_with_setup(packer, true, true, syscalls, |compiler| {
+                    crate::compiler::configure_compiler(compiler)?;
+                    setup(compiler)
+                })
                 .with_context(|| format!("compiling {}", path.display()))?;
             print_calendar_metadata_with_labels(
                 &package,
@@ -666,6 +699,17 @@ fn print_calendar_metadata_with_labels(
         color,
         limits.is_some() && total_labels > label_capacity,
     );
+    let program_percent = if program_capacity_words == 0 {
+        0.0
+    } else {
+        program_words as f64 / program_capacity_words as f64 * 100.0
+    };
+    print_limited_info_field(
+        "Program:",
+        &format!("{program_words} / {program_capacity_words} W ({program_percent:.2}%)"),
+        color,
+        limits.is_some() && program_words > program_capacity_words,
+    );
     let ram_percent = if ram_capacity_bytes == 0 {
         0.0
     } else {
@@ -676,12 +720,6 @@ fn print_calendar_metadata_with_labels(
         &format!("{calendar_used_ram_bytes} / {ram_capacity_bytes} B ({ram_percent:.2}%)"),
         color,
         limits.is_some() && calendar_used_ram_bytes > ram_capacity_bytes,
-    );
-    print_limited_info_field(
-        "Program:",
-        &format!("{program_words} / {program_capacity_words} W"),
-        color,
-        limits.is_some() && program_words > program_capacity_words,
     );
     println!("{}", info_paint("Schedules:", "1;36", color));
     for (index, schedule) in package.source_map.schedules.iter().enumerate() {
@@ -959,11 +997,7 @@ fn print_program(
             .iter()
             .take(type_count)
             .enumerate()
-            .filter_map(|(index, kind)| {
-                nineto5_lang::calendar::PRIMITIVE_CALENDAR_TYPES
-                    .contains(kind)
-                    .then_some(index)
-            })
+            .filter_map(|(index, kind)| kind.is_primitive().then_some(index))
             .collect();
         let builtin_count = builtin_indices.len();
         if group_by_schedule {
@@ -972,9 +1006,11 @@ fn print_program(
                 .into_iter()
                 .enumerate()
             {
-                if package.types().get(index).is_some_and(|kind| {
-                    nineto5_lang::calendar::PRIMITIVE_CALENDAR_TYPES.contains(kind)
-                }) {
+                if package
+                    .types()
+                    .get(index)
+                    .is_some_and(|kind| kind.is_primitive())
+                {
                     continue;
                 }
                 types_by_schedule
@@ -1481,12 +1517,7 @@ fn print_opcode_row(
     let Some(&word) = package.program_words().get(relative_offset) else {
         return;
     };
-    let opcode_argument = if Bytecode::opcode_has_argument(word) {
-        package.program_words().get(relative_offset + 1).copied()
-    } else {
-        None
-    };
-    let decoded = Bytecode::from_opcode_words(word, opcode_argument)
+    let decoded = Bytecode::from_opcode_word(word)
         .map(|opcode| {
             let mut words = vec![format!("{opcode:?}")];
             words.extend(decode_instruction_args(package, offset, opcode));
@@ -1571,11 +1602,7 @@ fn type_schedule_owners(package: &Package, type_count: usize) -> Vec<Option<usiz
         .iter()
         .take(type_count)
         .enumerate()
-        .filter_map(|(index, kind)| {
-            nineto5_lang::calendar::PRIMITIVE_CALENDAR_TYPES
-                .contains(kind)
-                .then_some(index)
-        })
+        .filter_map(|(index, kind)| kind.is_primitive().then_some(index))
         .collect();
     let mut owners = vec![None; type_count];
     let schedule_indices: BTreeMap<String, usize> = package
@@ -1792,7 +1819,7 @@ fn print_memory_label_targets(
     let calendar = package;
     for (target_index, (_, target, source)) in targets.iter().enumerate() {
         let target_kind = calendar.types().get(usize::from(target.kind)).copied();
-        let events = if options.events && target_kind == Some(CalendarTypeDescriptor::Label) {
+        let events = if options.events && target_kind.is_some_and(|kind| kind.is_label()) {
             label_event_lines(package, source)
         } else {
             Vec::new()
@@ -1848,7 +1875,7 @@ fn decode_instruction_args(package: &Package, offset: u14, opcode: Bytecode) -> 
     let Some(relative_offset) = usize::from(offset).checked_sub(package.program_start()) else {
         return vec!["<invalid instruction address>".to_owned()];
     };
-    let mut cursor = relative_offset + 1 + usize::from(opcode.opcode_argument().is_some());
+    let mut cursor = relative_offset + 1;
     let mut args = Vec::new();
 
     if opcode.has_operand() {
@@ -1858,6 +1885,10 @@ fn decode_instruction_args(package: &Package, offset: u14, opcode: Bytecode) -> 
         cursor += 1;
         if let Some(kind) = opcode.immediate_kind() {
             args.push(format_immediate(kind, operand));
+        } else if opcode.extended_kind().is_some() {
+            // Record-field instructions carry the resolved RAM byte address
+            // directly; this operand is no longer a label-table base.
+            args.push(format!("RAM(0x{operand:04X})"));
         } else {
             args.push(format!("LabelBase(0x{operand:04X})"));
         }
@@ -1934,17 +1965,17 @@ fn format_branch_expression(expression: BranchExpression) -> String {
         GreaterLabel(base) => format!("GreaterLabel(LabelBase(0x{:04X}))", base.get()),
         LessEqualLabel(base) => format!("LessEqualLabel(LabelBase(0x{:04X}))", base.get()),
         GreaterEqualLabel(base) => format!("GreaterEqualLabel(LabelBase(0x{:04X}))", base.get()),
-        EqualRecordField(base) => format!("EqualRecordField(LabelBase(0x{:04X}))", base.get()),
+        EqualRecordField(base) => format!("EqualRecordField(RAM(0x{:04X}))", base.get()),
         NotEqualRecordField(base) => {
-            format!("NotEqualRecordField(LabelBase(0x{:04X}))", base.get())
+            format!("NotEqualRecordField(RAM(0x{:04X}))", base.get())
         }
-        LessRecordField(base) => format!("LessRecordField(LabelBase(0x{:04X}))", base.get()),
-        GreaterRecordField(base) => format!("GreaterRecordField(LabelBase(0x{:04X}))", base.get()),
+        LessRecordField(base) => format!("LessRecordField(RAM(0x{:04X}))", base.get()),
+        GreaterRecordField(base) => format!("GreaterRecordField(RAM(0x{:04X}))", base.get()),
         LessEqualRecordField(base) => {
-            format!("LessEqualRecordField(LabelBase(0x{:04X}))", base.get())
+            format!("LessEqualRecordField(RAM(0x{:04X}))", base.get())
         }
         GreaterEqualRecordField(base) => {
-            format!("GreaterEqualRecordField(LabelBase(0x{:04X}))", base.get())
+            format!("GreaterEqualRecordField(RAM(0x{:04X}))", base.get())
         }
     }
 }
@@ -1955,6 +1986,10 @@ fn read_record_path(package: &Package, cursor: &mut usize) -> Option<Vec<String>
     loop {
         let &word = program.get(*cursor)?;
         *cursor += 1;
+        if let Some(type_index) = decode_record_path_type(word) {
+            path.push(format!("Type({type_index}) [end]"));
+            return Some(path);
+        }
         let step = decode_record_path_step(word)?;
         match step {
             RecordPathStep::Offset => {
@@ -2061,8 +2096,10 @@ fn address_range(start: i32, end: i32) -> String {
 }
 
 fn label_group(calendar: &Package, target: &nineto5_lang::Label) -> LabelGroup {
-    if calendar.types().get(usize::from(target.kind)).copied()
-        == Some(CalendarTypeDescriptor::Label)
+    if calendar
+        .types()
+        .get(usize::from(target.kind))
+        .is_some_and(|kind| kind.is_label())
     {
         LabelGroup::Rom
     } else {
@@ -2075,21 +2112,24 @@ fn label_kind_name(
     types: &[CalendarTypeDescriptor],
     records: &[nineto5_lang::RecordType],
 ) -> String {
-    match types.get(usize::from(index)).copied() {
-        Some(CalendarTypeDescriptor::Label) => "label".to_owned(),
-        Some(CalendarTypeDescriptor::Bool) => "bool".to_owned(),
-        Some(CalendarTypeDescriptor::Char) => "char".to_owned(),
-        Some(CalendarTypeDescriptor::U7) => "u7".to_owned(),
-        Some(CalendarTypeDescriptor::I7) => "i7".to_owned(),
-        Some(CalendarTypeDescriptor::U14) => "u14".to_owned(),
-        Some(CalendarTypeDescriptor::Type) => "type".to_owned(),
-        Some(CalendarTypeDescriptor::I14) => "i14".to_owned(),
-        Some(CalendarTypeDescriptor::F14) => "f14".to_owned(),
-        Some(kind) if kind.is_pointer() => {
+    let Some(kind) = types.get(usize::from(index)).copied() else {
+        return "<invalid-type>".to_owned();
+    };
+    match kind.tag() {
+        CalendarTypeTag::Label => "label".to_owned(),
+        CalendarTypeTag::Bool => "bool".to_owned(),
+        CalendarTypeTag::Char => "char".to_owned(),
+        CalendarTypeTag::U7 => "u7".to_owned(),
+        CalendarTypeTag::I7 => "i7".to_owned(),
+        CalendarTypeTag::U14 => "u14".to_owned(),
+        CalendarTypeTag::Type => "type".to_owned(),
+        CalendarTypeTag::I14 => "i14".to_owned(),
+        CalendarTypeTag::F14 => "f14".to_owned(),
+        CalendarTypeTag::Pointer => {
             let target = kind.pointer_target().unwrap_or_default();
             format!("{}*", label_kind_name(u14::from(target), types, records))
         }
-        Some(kind) if kind.is_array() => {
+        CalendarTypeTag::Array => {
             let element = kind.array_element().unwrap_or_default();
             format!(
                 "{}[{}]",
@@ -2097,8 +2137,8 @@ fn label_kind_name(
                 array_length_for_cli(index, u14::from(element), types),
             )
         }
-        Some(kind) if kind.is_record() => record_name_for_kind(index, kind, records),
-        Some(_) | None => "<invalid-type>".to_owned(),
+        _ if kind.is_record() => record_name_for_kind(index, kind, records),
+        _ => "<invalid-type>".to_owned(),
     }
 }
 
@@ -2185,7 +2225,7 @@ fn calendar_used_words(package: &Package) -> usize {
     let type_words = usize::try_from(type_words)
         .unwrap_or(usize::MAX)
         .min(package.type_capacity())
-        .saturating_mul(2);
+        .saturating_mul(nineto5_lang::CalendarTypeDescriptor::WORD_COUNT);
     let label_words = package
         .source_map
         .label_count()
@@ -2251,7 +2291,7 @@ fn schedule_memory_sizes_bytes(package: &Package) -> Vec<usize> {
     let mut words = vec![0usize; schedules.len()];
 
     // Each linked label uses one address word and one type word. Data labels
-    // also own their type prefix and payload bytes in RAM.
+    // also own their payload bytes in RAM.
     for label_index in package.source_map.label_indices() {
         let Some(label_source) = package.source_map.labels.get(&label_index) else {
             continue;
@@ -2273,7 +2313,7 @@ fn schedule_memory_sizes_bytes(package: &Package) -> Vec<usize> {
         }
     }
 
-    // Each unified type descriptor occupies two words. Shared types are
+    // Each unified type descriptor occupies four words. Shared types are
     // attributed once to the first owning schedule in the source map.
     let type_count = usize::try_from(package.source_map.type_count)
         .unwrap_or(usize::MAX)
@@ -2283,7 +2323,7 @@ fn schedule_memory_sizes_bytes(package: &Package) -> Vec<usize> {
         .flatten()
     {
         if let Some(size) = words.get_mut(owner as usize) {
-            *size = size.saturating_add(2);
+            *size = size.saturating_add(nineto5_lang::CalendarTypeDescriptor::WORD_COUNT);
         }
     }
 
@@ -2327,7 +2367,7 @@ fn schedule_memory_sizes_bytes(package: &Package) -> Vec<usize> {
 }
 
 fn is_code_label(package: &Package, kind: u8) -> bool {
-    package.get_type(kind).ok() == Some(&CalendarTypeDescriptor::Label)
+    package.is_label_type(kind)
 }
 
 fn is_program_label(package: &Package, index: u14) -> bool {

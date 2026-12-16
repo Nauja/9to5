@@ -2,16 +2,16 @@
 
 use crate::calendar::Calendar;
 use crate::calendar::{
-    Calendar1k, Calendar2k, Calendar4k, Calendar8k, Calendar16k, Calendar32k, Calendar128,
-    Calendar256, Calendar512, CalendarMetadata, CalendarRam1k, CalendarRam2k, CalendarRam4k,
-    CalendarRam8k, CalendarRam16k, CalendarRam32k, CalendarRam128, CalendarRam256, CalendarRam512,
+    Calendar128, Calendar16k, Calendar1k, Calendar256, Calendar2k, Calendar32k, Calendar4k,
+    Calendar512, Calendar8k, CalendarMetadata, CalendarRam16k, CalendarRam1k, CalendarRam256,
+    CalendarRam2k, CalendarRam32k, CalendarRam4k, CalendarRam512, CalendarRam8k,
 };
 use crate::memory::{Memory, MemoryError};
 use crate::source_map::SourceMap;
 use crate::std::string::String;
 use crate::std::vec;
 use crate::std::vec::Vec;
-use crate::{U7_MAX, U14_MAX, u7, u14};
+use crate::{u14, u7, U14_MAX, U7_MAX};
 use num_enum::{IntoPrimitive, TryFromPrimitive};
 use serde::{Deserialize, Serialize};
 use zerocopy::{AsBytes, FromBytes};
@@ -67,7 +67,6 @@ impl From<postcard::Error> for PackageDecodeError {
 #[repr(u8)]
 pub enum MemoryType {
     Calendar128 = 0,
-    CalendarRam128 = 1,
     Calendar256 = 2,
     CalendarRam256 = 3,
     Calendar512 = 4,
@@ -110,7 +109,6 @@ impl MemoryType {
             Self::CalendarRam1k => "ram1k",
             Self::CalendarRam2k => "ram2k",
             Self::Calendar128 => "128",
-            Self::CalendarRam128 => "ram128",
             Self::CalendarRam32k => "ram32k",
         }
     }
@@ -123,7 +121,6 @@ impl MemoryType {
         match self {
             Self::Calendar32k => Calendar32k::MEMORY_WORDS,
             Self::Calendar128 => Calendar128::MEMORY_WORDS,
-            Self::CalendarRam128 => CalendarRam128::MEMORY_WORDS,
             Self::Calendar16k => Calendar16k::MEMORY_WORDS,
             Self::Calendar8k => Calendar8k::MEMORY_WORDS,
             Self::Calendar4k => Calendar4k::MEMORY_WORDS,
@@ -148,7 +145,6 @@ impl MemoryType {
         match self {
             Self::Calendar32k => Calendar32k::RAM_CAPACITY,
             Self::Calendar128 => Calendar128::RAM_CAPACITY,
-            Self::CalendarRam128 => CalendarRam128::RAM_CAPACITY,
             Self::Calendar16k => Calendar16k::RAM_CAPACITY,
             Self::Calendar8k => Calendar8k::RAM_CAPACITY,
             Self::Calendar4k => Calendar4k::RAM_CAPACITY,
@@ -172,7 +168,6 @@ impl MemoryType {
         match self {
             Self::Calendar32k => Calendar32k::TYPE_CAPACITY,
             Self::Calendar128 => Calendar128::TYPE_CAPACITY,
-            Self::CalendarRam128 => CalendarRam128::TYPE_CAPACITY,
             Self::Calendar16k => Calendar16k::TYPE_CAPACITY,
             Self::Calendar8k => Calendar8k::TYPE_CAPACITY,
             Self::Calendar4k => Calendar4k::TYPE_CAPACITY,
@@ -196,7 +191,6 @@ impl MemoryType {
         match self {
             Self::Calendar32k => Calendar32k::LABEL_CAPACITY,
             Self::Calendar128 => Calendar128::LABEL_CAPACITY,
-            Self::CalendarRam128 => CalendarRam128::LABEL_CAPACITY,
             Self::Calendar16k => Calendar16k::LABEL_CAPACITY,
             Self::Calendar8k => Calendar8k::LABEL_CAPACITY,
             Self::Calendar4k => Calendar4k::LABEL_CAPACITY,
@@ -217,7 +211,7 @@ impl MemoryType {
     }
 
     pub const fn program_start(self) -> usize {
-        2 * self.type_capacity() + 2 * self.label_capacity()
+        crate::CalendarTypeDescriptor::WORD_COUNT * self.type_capacity() + 2 * self.label_capacity()
     }
 
     pub const fn program_capacity(self) -> usize {
@@ -237,7 +231,7 @@ impl MemoryType {
     }
 
     pub const fn labels_start(self) -> usize {
-        2 * self.type_capacity()
+        crate::CalendarTypeDescriptor::WORD_COUNT * self.type_capacity()
     }
 
     pub const fn label_kinds_start(self) -> usize {
@@ -265,7 +259,6 @@ impl MemoryType {
             "ram1k" => Some(Self::CalendarRam1k),
             "ram2k" => Some(Self::CalendarRam2k),
             "128" => Some(Self::Calendar128),
-            "ram128" => Some(Self::CalendarRam128),
             _ => None,
         }
     }
@@ -343,15 +336,15 @@ impl Default for Package {
     fn default() -> Self {
         let calendar_type = MemoryType::default();
         let mut calendar = vec![0; calendar_type.memory_words()];
-        for index in 0..calendar_type.type_capacity() {
-            let [tag, span] = Into::<[u16; 2]>::into(crate::CalendarTypeDescriptor::Empty);
-            calendar[calendar_type.types_start() + index * 2] = tag;
-            calendar[calendar_type.types_start() + index * 2 + 1] = span;
-        }
-        for (index, kind) in crate::calendar::PRIMITIVE_CALENDAR_TYPES.iter().enumerate() {
-            let [tag, span] = (*kind).into();
-            calendar[calendar_type.types_start() + index * 2] = tag;
-            calendar[calendar_type.types_start() + index * 2 + 1] = span;
+        let descriptors = vec![crate::CalendarTypeDescriptor::Empty; calendar_type.type_capacity()];
+        for (index, descriptor) in descriptors.iter().enumerate() {
+            let [tag, payload, span, indices] = (*descriptor).into();
+            let start =
+                calendar_type.types_start() + index * crate::CalendarTypeDescriptor::WORD_COUNT;
+            calendar[start] = tag;
+            calendar[start + 1] = payload;
+            calendar[start + 2] = span;
+            calendar[start + 3] = indices;
         }
         let types = decode_type_table(&calendar, calendar_type.type_capacity());
         Self {
@@ -369,16 +362,24 @@ impl Default for Package {
 }
 
 fn decode_type_table(words: &[u14], count: usize) -> Vec<crate::CalendarTypeDescriptor> {
-    (0..count)
+    let types: Vec<_> = (0..count)
         .map(|index| {
-            let start = 2 * index;
-            match (words.get(start), words.get(start + 1)) {
-                (Some(&tag), Some(&span)) => crate::CalendarTypeDescriptor::from_words(tag, span)
-                    .unwrap_or(crate::CalendarTypeDescriptor::Empty),
+            let start = crate::CalendarTypeDescriptor::WORD_COUNT * index;
+            match (
+                words.get(start),
+                words.get(start + 1),
+                words.get(start + 2),
+                words.get(start + 3),
+            ) {
+                (Some(&tag), Some(&payload), Some(&span), Some(&indices)) => {
+                    crate::CalendarTypeDescriptor::from_words(tag, payload, span, indices)
+                        .unwrap_or(crate::CalendarTypeDescriptor::Empty)
+                }
                 _ => crate::CalendarTypeDescriptor::Empty,
             }
         })
-        .collect()
+        .collect();
+    types
 }
 
 impl Package {
@@ -405,9 +406,11 @@ impl Package {
             let type_count = usize::try_from(source_map.type_count).unwrap_or(usize::MAX);
             let label_count = source_map.label_count();
             let program_count = if source_map.program_size == 0 {
-                calendar
-                    .len()
-                    .saturating_sub(2 * type_count + 2 * label_count + CalendarMetadata::WORD_COUNT)
+                calendar.len().saturating_sub(
+                    crate::CalendarTypeDescriptor::WORD_COUNT * type_count
+                        + 2 * label_count
+                        + CalendarMetadata::WORD_COUNT,
+                )
             } else {
                 usize::from(source_map.program_size)
             };
@@ -550,7 +553,7 @@ impl Package {
     }
 
     pub const fn program_start(&self) -> usize {
-        2 * self.type_capacity() + 2 * self.label_capacity()
+        crate::CalendarTypeDescriptor::WORD_COUNT * self.type_capacity() + 2 * self.label_capacity()
     }
 
     pub const fn program_end(&self) -> usize {
@@ -571,7 +574,7 @@ impl Package {
     }
 
     pub const fn labels_start(&self) -> usize {
-        2 * self.type_capacity()
+        crate::CalendarTypeDescriptor::WORD_COUNT * self.type_capacity()
     }
 
     pub const fn label_kinds_start(&self) -> usize {
@@ -585,6 +588,9 @@ impl Package {
         #[cfg(not(feature = "source-map"))]
         let source_map = Vec::new();
 
+        // SCK is responsible for emitting valid U7/U14 values. Preserve each
+        // image slot byte-for-byte here because descriptor fields may occupy
+        // the full 16-bit storage slot even when their logical parts are U7.
         if (self.calendar_type != MemoryType::Vec
             && self.rom.len() != self.calendar_type.memory_words()
             || self.calendar_type == MemoryType::Vec
@@ -592,11 +598,9 @@ impl Package {
                     || self.label_count > MemoryType::Vec.label_capacity()
                     || self.program_start() + self.program_count > usize::from(U14_MAX) + 1
                     || self.rom.len() != self.program_end() + CalendarMetadata::WORD_COUNT))
-            || self.rom.iter().any(|word| *word > U14_MAX)
             || (self.calendar_type != MemoryType::Vec
                 && self.ram.len() != self.calendar_type.ram_capacity())
             || self.ram.len() > usize::from(U14_MAX) + 1
-            || self.ram.iter().any(|byte| *byte > 0x7f)
             || source_map.len() > u32::MAX as usize
             || self.version.len() > u8::MAX as usize
         {
@@ -680,7 +684,10 @@ impl Package {
                 let program_count = count(4);
                 if type_count > MemoryType::Vec.type_capacity()
                     || label_count > MemoryType::Vec.label_capacity()
-                    || 2 * type_count + 2 * label_count + program_count > usize::from(U14_MAX) + 1
+                    || crate::CalendarTypeDescriptor::WORD_COUNT * type_count
+                        + 2 * label_count
+                        + program_count
+                        > usize::from(U14_MAX) + 1
                 {
                     return Err(invalid());
                 }
@@ -694,7 +701,10 @@ impl Package {
                 )
             };
         let memory_words = if calendar_type == MemoryType::Vec {
-            2 * type_count + 2 * label_count + program_count + CalendarMetadata::WORD_COUNT
+            crate::CalendarTypeDescriptor::WORD_COUNT * type_count
+                + 2 * label_count
+                + program_count
+                + CalendarMetadata::WORD_COUNT
         } else {
             calendar_type.memory_words()
         };
@@ -728,15 +738,10 @@ impl Package {
                 PackageDecodeError::InvalidPackage(postcard::Error::DeserializeUnexpectedEnd)
             })?
             .to_vec();
-        if ram.iter().any(|byte| *byte > 0x7f) {
-            return Err(invalid());
-        }
         let mut words = Vec::with_capacity(memory_words);
         for pair in bytes[image_start..image_end].chunks_exact(2) {
+            // Retain full storage slots; SCK validates the logical field values.
             let word = u14::from_le_bytes([pair[0], pair[1]]);
-            if word > U14_MAX {
-                return Err(invalid());
-            }
             words.push(word);
         }
         let (_source_start, _source_end) = if bytes.len() == ram_end {
@@ -809,6 +814,30 @@ impl Calendar for Package {
         self.types.clone()
     }
 
+    fn set_type(
+        &mut self,
+        index: usize,
+        descriptor: crate::CalendarTypeDescriptor,
+    ) -> Result<(), MemoryError> {
+        if index >= self.types.len() {
+            return Err(MemoryError::OutOfRange);
+        }
+        self.types[index] = descriptor;
+        for (index, descriptor) in self.types.iter().enumerate() {
+            let [tag, payload, span, indices] = (*descriptor).into();
+            let start = crate::CalendarTypeDescriptor::WORD_COUNT * index;
+            let words = self
+                .rom
+                .get_mut(start..start + crate::CalendarTypeDescriptor::WORD_COUNT)
+                .ok_or(MemoryError::OutOfRange)?;
+            words[0] = tag;
+            words[1] = payload;
+            words[2] = span;
+            words[3] = indices;
+        }
+        Ok(())
+    }
+
     fn program_words(&self) -> &[u14] {
         &self.rom[self.program_start()..self.metadata_start()]
     }
@@ -864,14 +893,7 @@ impl Memory for Package {
             .get(self.label_kinds_start() + label_index)
             .ok_or(MemoryError::OutOfRange)? as u7;
         let program_end = self.metadata_start();
-        if self.get_type(kind.into()).ok() == Some(&crate::CalendarTypeDescriptor::Label)
-            && usize::from(day) >= program_end
-        {
-            return Err(MemoryError::OutOfRange);
-        }
-        if self.get_type(kind.into()).ok() != Some(&crate::CalendarTypeDescriptor::Label)
-            && self.read_ram_byte(day)? != kind
-        {
+        if self.is_label_type(kind.into()) && usize::from(day) >= program_end {
             return Err(MemoryError::OutOfRange);
         }
         Ok(crate::calendar::Label { day, kind })

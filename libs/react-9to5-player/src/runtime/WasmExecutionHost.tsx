@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { loadSckRuntime, type CalendarPackage, type MachineSnapshot, type SckMachine } from '9to5-sck';
 import { applySnapshot } from '../calendar';
-import { advanceWeekdays, hostToUnixDay, unixToHostDay } from '../calendar/time';
+import { advanceWeekdays } from '../calendar/time';
 import { serializeSchedule } from '../calendar/serialize';
 import { assetURL } from '../assetURL';
 import { useApp, useDispatch } from '../state/store';
@@ -83,11 +83,10 @@ export function WasmExecutionHost({
       // including data labels whose value is itself a label pointer.
       if (!sourceLabel?.is_data) continue;
       for (let offset = 0; offset < target.span; offset++) {
-        const dataDay = programMapSize + target.day + 1 + offset;
+        const dataDay = programMapSize + target.day + offset;
         const byte = snap.dayBytes?.[String(dataDay)];
         if (byte !== undefined) {
-          const sourceUnixDay = hostToUnixDay(sourceLabel.source_day);
-          labelValueBytes[String(unixToHostDay(advanceWeekdays(sourceUnixDay, offset)))] = byte;
+          labelValueBytes[String(advanceWeekdays(sourceLabel.source_day, offset))] = byte;
         }
       }
     }

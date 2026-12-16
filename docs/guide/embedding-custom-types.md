@@ -3,26 +3,36 @@
 An embedding host can register record layouts with SCK before compiling a
 schedule, then provide matching Rust value types to the runtime. The compiler
 assigns each used type a local type-table index. Hosts identify custom record
-types by stable seven-bit tags, so the same tag must describe the same layout
+types by stable tags, so the same tag must describe the same layout
 whenever compiled calendars and hosts exchange values.
 
 ## Register a record with SCK
 
 Enable SCK's `packer` feature, then register the host record before adding
-schedule source. Field types use `TypeExpr`; SCK calculates field offsets and
-the record's payload span from that layout.
+schedule source. Field types use `HostFieldType` values; SCK calculates field
+offsets and the record's payload span. These host configuration APIs use
+descriptors and layout metadata instead of SCK's compile-time `TypeExpr`
+representation.
+
+Convert primitive descriptors with `.into()`. Use `HostFieldType::Array {
+element, length }` for fixed-size arrays and
+`HostFieldType::Pointer(target)` for pointer fields. The nested value is another
+`HostFieldType`, so layouts can combine these forms without depending on local
+type-table indices. For example, a 16-byte buffer field is
+`HostFieldType::Array { element: Box::new(T::U7.into()), length: 16 }`.
 
 ```rust,ignore
 use nineto5_core::u14;
-use nineto5_sck::{Compiler, SyscallMapping, TypeExpr};
+use nineto5_lang::CalendarTypeDescriptor as T;
+use nineto5_sck::{Compiler, HostFieldType, SyscallMapping};
 
-let mut compiler = Compiler::new();
-let position_id = compiler.register_host_record_type(
+let mut compiler = Compiler::builder().build()?;
+compiler.register_host_record_type(
     "Position",
     13,
     vec![
-        ("x".into(), TypeExpr::U7),
-        ("y".into(), TypeExpr::U7),
+        ("x".into(), T::U7.into()),
+        ("y".into(), T::U7.into()),
     ],
 )?;
 
@@ -30,17 +40,28 @@ let mut syscalls = SyscallMapping::new();
 syscalls.insert_typed(
     "draw_position".into(),
     u14::from(32),
-    vec![TypeExpr::Record(position_id)],
+    vec![HostFieldType::Value(T::HostRecord(13, 2).unwrap())],
     Vec::new(),
 );
-compiler = compiler.syscall_mapping(syscalls);
+compiler.syscall_mapping = Some(syscalls);
 ```
 
+This mapping is host-provided compiler metadata. SCK does not define a builtin
+syscall enum or assume that a name has a fixed ID or stack effect. The runtime
+host must implement the same ID and contract. The CLI exposes its standard ID
+enum and default mapping from `nineto5_cli::syscall::Syscall` and
+`nineto5_cli::compiler::builtin_syscall_mapping()`; a host can extend or
+reconfigure that mapping before compiling. Hosts with their own syscall set
+can start from `SyscallMapping::new()` instead.
+
 Pass the configured compiler to your normal source-compilation flow. The
-returned ID is an SCK record identifier for type expressions; it is not the
-runtime type-table index. The schedule can use `Position` as a type name without
-a source `record` declaration. Register nested host records before records that
-refer to them.
+returned ID is an SCK-local record identifier, not the runtime type-table
+index. Use a `CalendarTypeDescriptor::HostRecord(tag, span)` in syscall stack
+contracts to refer to a host type by its stable tag instead of that local ID.
+The declared span must match the registered field layout. A generic record
+descriptor (tag 11) accepts any source-defined record. The schedule can use
+`Position` as a type name without a source `record` declaration. Register
+nested host records before records that refer to them.
 
 ## Choose a stable tag
 
@@ -48,20 +69,23 @@ Tags are part of the host and schedule ABI:
 
 - Tags 0–10 are built-in types.
 - Tag 11 is the generic record representation for records declared in source.
-- Tag 12 is the built-in `Bcd` record (`second`, `minute`, `hour`, each `u7`).
-- Tags 13–127 are available for other host-defined record types.
+- Tags 12–16383 are available for host-defined record types.
 
-SCK registers `Bcd` automatically. Do not register another type with tag 12.
-Each other tag must be unique in a compiler session. A compiled calendar only
-needs a type-table entry for types used by its labels or other used types. The
-table index is local to that calendar; the tag is the stable host identity.
+SCK does not reserve tag 12 or assign meaning to any host tag. The CLI assigns
+tag 12 to its `Bcd` record because its built-in `time` syscall returns that
+type. Other hosts can assign tag 12 to a different record shape. Each host
+record tag must be unique in a compiler session and its runtime registry. A
+compiled calendar only needs a type-table entry for types used by its labels or
+other used types. The table index is local to that calendar; the tag is the
+stable host identity.
 
 ## Implement the runtime value and type marker
 
 Implement `CalendarValue` for the host value and `DecodeCalendarValue` for its
 type marker. The marker validates the descriptor and decodes the payload; the
 value encodes its payload and formats itself. The descriptor's custom record
-kind is `Custom(tag - 11)`, so tag 13 uses `Custom(2)`.
+kind is `Custom(tag - 11)`, so tag 12 uses `Custom(1)` and tag 13 uses
+`Custom(2)`.
 
 ```rust,ignore
 use core::fmt::Write as _;
@@ -148,6 +172,60 @@ impl CalendarValue for Position {
 }
 ```
 
+## Configure SCK to always emit custom built-ins
+
+Use the compiler builder's `builtin_types` setting when a descriptor must be
+present in every calendar compiled by that compiler. The host supplies all
+nine primitive descriptors and any custom descriptors, assigning each one a
+type-table index. SCK recognizes primitive types by their tags; it does not
+reserve particular indices for them. The descriptors may be supplied in any
+order and may use any unique seven-bit indices. Unassigned slots are kept as
+empty entries. Custom descriptors are emitted even when a schedule does not
+use them.
+
+```rust,ignore
+use nineto5_lang::CalendarTypeDescriptor;
+use nineto5_sck::{Compiler, HostFieldType};
+
+// This host assigns Position index 0 and places primitive types at indices 1–9.
+let mut builtin_types = vec![
+    POSITION_DESCRIPTOR.with_indices(0, 0),
+    CalendarTypeDescriptor::Label.with_indices(1, 1),
+    CalendarTypeDescriptor::Bool.with_indices(2, 2),
+    CalendarTypeDescriptor::Char.with_indices(3, 3),
+    CalendarTypeDescriptor::U7.with_indices(4, 4),
+    CalendarTypeDescriptor::I7.with_indices(5, 5),
+    CalendarTypeDescriptor::U14.with_indices(6, 6),
+    CalendarTypeDescriptor::I14.with_indices(7, 7),
+    CalendarTypeDescriptor::F14.with_indices(8, 8),
+    CalendarTypeDescriptor::Type.with_indices(9, 9),
+];
+
+let mut compiler = Compiler::builder()
+    .packer(Box::new(packer))
+    .builtin_types(builtin_types)
+    .build()?;
+let position_id = compiler.register_host_record_type(
+    "Position",
+    13,
+    vec![
+        ("x".into(), CalendarTypeDescriptor::U7.into()),
+        ("y".into(), CalendarTypeDescriptor::U7.into()),
+    ],
+)?;
+```
+
+The SCK discovers the registered record descriptor when it is used. It does
+not register a source-level name or field layout from a descriptor alone, so call
+`register_host_record_type` as well when schedules need to declare or construct
+the record. A bare `Compiler::builder()` does not assign or reserve primitive
+indices; each host must provide all nine primitive descriptors in
+`builtin_types`. Primitive indices can be above 8, with skipped indices kept
+empty. The CLI's
+`nineto5_cli::compiler::configure_compiler` helper selects its own primitive
+mapping and registers the `Bcd` layout used by the CLI's `time` syscall; SCK
+itself has no such host-specific registration.
+
 The host can then use the current stack API in its syscall handler. `pop_value`
 checks the descriptor and decodes the payload; `push_value` writes a value back
 onto the stack:
@@ -207,13 +285,14 @@ marker for formatting; `decode_value_from` constructs an erased
 syscall handling, a print registry is not required: the syscall can decode it
 through `Stack::pop_value::<PositionType>()`.
 
-## Built-in Bcd example
+## CLI Bcd example
 
-The `time` syscall demonstrates a built-in host record. It pushes a `Bcd`
-record using tag 12 and stores `second`, `minute`, and `hour` in that order,
+The CLI's `time` syscall demonstrates a host-provided record. The CLI crate
+provides its `Bcd` value, `BcdType` marker, and custom type registry. It pushes
+a `Bcd` record using tag 12 and stores `second`, `minute`, and `hour` in that order,
 each as packed BCD in a `u7`. For example, 23:45:59 is encoded as `0x59`,
-`0x45`, and `0x23`. The language crate provides `Bcd` and `BcdType`; hosts
-without a wall clock can report a runtime error for `time`.
+`0x45`, and `0x23`. Hosts without a wall clock can report a runtime error for
+`time`; the language crate has no built-in Bcd type or tag assignment.
 
 ## Limits
 

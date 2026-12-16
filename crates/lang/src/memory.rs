@@ -7,7 +7,7 @@ use crate::types::{
     NumericType,
 };
 use crate::{CalendarTypeDescriptor, CalendarTypeIndex, MachineError};
-use nineto5_core::{u14, u7, U14_MAX, U7_MAX};
+use nineto5_core::{u14, u7, U14_MAX};
 
 /// A memory access rejected because the address is outside the calendar range.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -39,24 +39,10 @@ pub trait Memory {
     fn stack_pointer_start(&self) -> u14;
     /// Read one descriptor from the fixed type table.
     fn get_type(&self, index: CalendarTypeIndex) -> Result<&CalendarTypeDescriptor, MemoryError>;
-    /// Find a type-table index for a calendar type marker.
-    fn get_type_index<T: CalendarType + ?Sized>(
-        &self,
-        calendar_type: &T,
-    ) -> Result<CalendarTypeIndex, MachineError>
-    where
-        Self: Sized,
-    {
-        let mut index = 0;
-        while index <= u14::from(U7_MAX) {
-            let type_index =
-                CalendarTypeIndex::try_from(index).map_err(|_| MachineError::Runtime)?;
-            if self.get_type(type_index).ok() == Some(calendar_type.descriptor()) {
-                return Ok(type_index);
-            }
-            index = index.checked_add(1).ok_or(MachineError::Runtime)?;
-        }
-        Err(MachineError::Runtime)
+    /// Whether `index` refers to a code label type. Invalid indices return false.
+    fn is_label_type(&self, index: CalendarTypeIndex) -> bool {
+        self.get_type(index)
+            .is_ok_and(|descriptor| descriptor.is_label())
     }
     /// Decode a label entry by index from the label tables.
     fn get_label(&self, index: u14) -> Result<Label, MemoryError>;
@@ -69,7 +55,7 @@ pub trait Memory {
     /// Write one byte to the dedicated RAM address space.
     fn write_ram_byte(&mut self, address: u14, value: u7) -> Result<(), MemoryError>;
 
-    /// Read the type-table index stored immediately before a value's payload.
+    /// Read the stack type-table index stored immediately before its payload.
     fn read_type(&self, address: u14) -> Result<CalendarTypeIndex, MachineError> {
         let type_address = address.checked_sub(1).ok_or(MachineError::Runtime)?;
         self.read_ram_byte(type_address)
@@ -233,8 +219,7 @@ pub trait Memory {
     where
         Self: Sized,
     {
-        let descriptor = &<V::Type as CalendarPrimitiveType<V::Scalar>>::DESCRIPTOR;
-        let type_index = self.get_type_index(descriptor)?;
+        let type_index = <V::Type as CalendarPrimitiveType<V::Scalar>>::DESCRIPTOR.type_index;
         let type_address = address.checked_sub(1).ok_or(MachineError::Runtime)?;
         self.write_ram_byte(type_address, type_index)
             .map_err(MachineError::Memory)?;
@@ -296,7 +281,7 @@ pub trait Memory {
     where
         Self: Sized,
     {
-        let type_index = self.get_type_index(value.calendar_type())?;
+        let type_index = value.calendar_type().descriptor().type_index;
         let type_address = address.checked_sub(1).ok_or(MachineError::Runtime)?;
         self.write_ram_byte(type_address, type_index)
             .map_err(MachineError::Memory)?;

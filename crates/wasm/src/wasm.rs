@@ -7,16 +7,19 @@
 //! Schedules are supplied in-memory via [`MemPacker`]. PNG calendar
 //! embed/extract is provided by the Rust PNG codec; rendering stays native.
 
+use nineto5_cli::syscall::{
+    BuiltinSyscallHandler, BuiltinSyscallHandlerBuilder, IoReadError, NullGpioService,
+    PrintService, ReadService, Syscall, TimeService,
+};
 use nineto5_core::u14;
 use nineto5_lang::types::CalendarPrimitiveValue;
 use nineto5_lang::{
-    CalendarType, CalendarTypeDescriptor, IoReadError, Machine, MachineError, MachineOptions,
-    MachineStatus, Memory, NullGpioService, PrintService, ReadService, RecordType, Stack, Syscall,
-    SyscallFlow, SyscallHandler, SyscallHandlerBuilder, TimeService,
+    CalendarType, CalendarTypeDescriptor, Machine, MachineError, MachineOptions, MachineStatus,
+    Memory, RecordType, Stack, SyscallFlow, SyscallHandler,
 };
-use nineto5_sck::{MemPacker, Package, compile_packer};
-use serde::Serialize;
+use nineto5_sck::{compile_packer_with_setup, MemPacker, Package};
 use serde::de::DeserializeOwned;
+use serde::Serialize;
 use std::collections::BTreeMap;
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex};
@@ -71,7 +74,14 @@ fn schedules_from_js(schedules: JsValue) -> Result<BTreeMap<String, String>, JsV
 pub fn compile_schedule(schedule: &str, schedules: JsValue) -> Result<JsValue, JsValue> {
     let schedules = schedules_from_js(schedules)?;
     let loader = MemPacker::new(schedule.to_owned(), schedules);
-    let package: Package = compile_packer(loader).map_err(|e| err_js(e.to_string()))?;
+    let package: Package = compile_packer_with_setup(
+        loader,
+        true,
+        true,
+        nineto5_cli::compiler::builtin_syscall_mapping(),
+        nineto5_cli::compiler::configure_compiler,
+    )
+    .map_err(|e| err_js(e.to_string()))?;
     to_js(&package)
 }
 
@@ -93,8 +103,14 @@ pub fn load_calendar_png(png: &[u8]) -> Result<JsValue, JsValue> {
 #[wasm_bindgen(js_name = runSchedule)]
 pub fn run_schedule(schedule: &str, input: &str, schedules: JsValue) -> Result<JsValue, JsValue> {
     let sources = schedules_from_js(schedules)?;
-    let package = compile_packer(MemPacker::new(schedule.to_owned(), sources))
-        .map_err(|error| err_js(error.to_string()))?;
+    let package = compile_packer_with_setup(
+        MemPacker::new(schedule.to_owned(), sources),
+        true,
+        true,
+        nineto5_cli::compiler::builtin_syscall_mapping(),
+        nineto5_cli::compiler::configure_compiler,
+    )
+    .map_err(|error| err_js(error.to_string()))?;
     let output = Arc::new(Mutex::new(String::new()));
     let host = BrowserIo {
         input: Arc::new(Mutex::new(input.as_bytes().to_vec().into())),
@@ -196,13 +212,13 @@ impl TimeService for BrowserTimeService {
 }
 
 struct BrowserSyscallHandler {
-    language: SyscallHandler<BrowserIo, BrowserIo, NullGpioService, BrowserTimeService>,
+    language: BuiltinSyscallHandler<BrowserIo, BrowserIo, NullGpioService, BrowserTimeService>,
 }
 
 impl BrowserSyscallHandler {
     fn new(io: BrowserIo) -> Self {
         Self {
-            language: SyscallHandlerBuilder::default()
+            language: BuiltinSyscallHandlerBuilder::default()
                 .print_service(io.clone())
                 .read_service(io)
                 .gpio_service(NullGpioService)
@@ -229,6 +245,16 @@ impl BrowserSyscallHandler {
         _machine: &mut Machine<M>,
     ) -> Result<Option<SyscallFlow>, MachineError> {
         Ok(None)
+    }
+}
+
+impl SyscallHandler for BrowserSyscallHandler {
+    fn dispatch<M: Memory>(
+        &self,
+        id: nineto5_core::u14,
+        machine: &mut Machine<M>,
+    ) -> Result<Option<SyscallFlow>, MachineError> {
+        BrowserSyscallHandler::dispatch(self, id, machine)
     }
 }
 
@@ -446,7 +472,7 @@ impl WasmMachine {
                     "global": source.is_some_and(|label| label.global),
                     "day": target.day,
                     "kind": target.kind,
-                    "span": self.package.get_type(target.kind).map(|kind| kind.type_span()).unwrap_or(1),
+                    "span": self.package.get_type(target.kind).map(|kind| kind.value_span).unwrap_or(1),
                 }))
             })
             .collect();
@@ -480,15 +506,12 @@ impl WasmMachine {
             .labels
             .iter()
             .filter_map(|(index, _)| self.package.get_label(*index).ok())
-            .filter(|label| {
-                self.package.get_type(label.kind).ok()
-                    != Some(nineto5_lang::CalendarTypeDescriptor::Label)
-            })
+            .filter(|label| !self.package.is_label_type(label.kind))
             .filter_map(|label| {
                 self.package
                     .get_type(label.kind)
                     .ok()
-                    .map(|kind| usize::from(label.day) + 1 + usize::from(kind.type_span()))
+                    .map(|kind| usize::from(label.day) + usize::from(kind.value_span))
             })
             .max()
             .unwrap_or(0)
