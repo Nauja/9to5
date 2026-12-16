@@ -1,7 +1,7 @@
 //! Slot / calendar time math. Port of `lang/src/time.ts`.
 //!
 //! A calendar slot address is `day * 24 + hour`, where `day` is counted from
-//! 0001-01-01. Dates before that origin have negative day indices. All math is UTC/civil.
+//! 1970-01-01. All math is UTC/civil.
 
 use nineto5_core::{
     HOURS_PER_DAY as CORE_HOURS_PER_DAY, WORK_END as CORE_WORK_END, WORK_START as CORE_WORK_START,
@@ -28,14 +28,14 @@ pub fn hour_of(slot: SlotAddress) -> i64 {
     slot.rem_euclid(HOURS_PER_DAY)
 }
 
-/// 0 = Monday … 6 = Sunday. Day 0 (0001-01-01) is a Monday.
+/// 0 = Monday … 6 = Sunday. Day 0 (1970-01-01) is a Thursday.
 pub fn weekday_of(day: i64) -> Weekday {
-    day.rem_euclid(7) as Weekday
+    nineto5_core::weekday_of(day.max(0) as u32)
 }
 
 /// The Monday (day index) of the week containing `day`.
 pub fn monday_of(day: i64) -> i64 {
-    day - weekday_of(day) as i64
+    i64::from(nineto5_core::monday_of(day.max(0) as u32))
 }
 
 /// Short weekday name for a day index ("Mon".."Sun").
@@ -61,9 +61,9 @@ pub fn week_of_label(monday: i64) -> String {
     format!("Week of {dom} {full} {year}")
 }
 
-// ---- day index -> civil date from 0001-01-01 (Howard Hinnant's algorithm) ----
+// ---- day index -> civil date from 1970-01-01 ----
 
-/// Proleptic-Gregorian (year, month 1-based, day) for a day index from 0001-01-01.
+/// Gregorian (year, month 1-based, day) for a day index from 1970-01-01.
 pub fn civil_from_days(z: i64) -> (i64, i64, i64) {
     let (year, month, day) = nineto5_core::date::civil_from_days(z.max(0) as u32);
     (i64::from(year), i64::from(month), i64::from(day))
@@ -85,7 +85,8 @@ mod tests {
     use super::*;
 
     #[test]
-    fn origin_is_monday() {
-        assert_eq!(weekday_of(0), 0);
+    fn unix_epoch_is_thursday() {
+        assert_eq!(weekday_of(0), 3);
+        assert_eq!(monday_of(0), 0);
     }
 }
