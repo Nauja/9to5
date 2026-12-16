@@ -132,10 +132,10 @@ impl CalendarIndex {
             }
 
             if !code_label {
-                // RAM labels start with a type-index byte; the type span
-                // counts payload bytes only.
-                for offset in 1..=span {
-                    let source_day = advance_source_workdays(start_day, offset - 1);
+                // RAM labels point directly at their payload; only stack
+                // values carry a type-index prefix.
+                for offset in 0..span {
+                    let source_day = advance_source_workdays(start_day, offset);
                     index
                         .source_to_addresses
                         .entry(source_day)
@@ -196,16 +196,20 @@ fn schedule_root() -> PathBuf {
 /// Advance a source date by calendar cells while omitting Saturday and Sunday
 /// from the weekday-only TUI layout.
 fn advance_source_workdays(mut day: i64, offset: i32) -> i64 {
-    while day.rem_euclid(7) >= 5 {
+    while is_source_weekend(day) {
         day += 1;
     }
     for _ in 0..offset {
         day += 1;
-        while day.rem_euclid(7) >= 5 {
+        while is_source_weekend(day) {
             day += 1;
         }
     }
     day
+}
+
+fn is_source_weekend(day: i64) -> bool {
+    day >= 0 && nineto5_core::weekday_of(day as u32) >= 5
 }
 
 /// Resolve a compiled memory day to the date it represented in its source
@@ -258,7 +262,7 @@ fn source_day_for_slot<M: Memory>(memory: &M, source_map: &SourceMap, slot: (u14
 fn label_span<M: Memory>(memory: &M, label: &nineto5_lang::Label) -> u14 {
     memory
         .get_type(label.kind)
-        .map(|kind| kind.type_span())
+        .map(|kind| kind.value_span())
         .unwrap_or(1)
 }
 
