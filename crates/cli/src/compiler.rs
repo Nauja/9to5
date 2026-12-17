@@ -1,6 +1,6 @@
 //! Compiler configuration supplied by the CLI host.
 
-use crate::syscall::{Syscall, BCD_TAG};
+use crate::syscall::{bcd::BCD_TYPE_NAME, Syscall, BCD_TAG};
 use nineto5_lang::CalendarTypeDescriptor;
 use nineto5_sck::{
     Compiler, HostFieldType, SyscallMapping, SyscallStackEffect, SyscallStackInput,
@@ -31,22 +31,12 @@ pub fn configure_compiler(compiler: &mut Compiler) -> anyhow::Result<()> {
         compiler.builtin_types = primitive_calendar_types().into();
     }
     compiler.register_host_record_type(
-        "Bcd",
+        BCD_TYPE_NAME,
         BCD_TAG,
-        vec![
-            (
-                "second".into(),
-                HostFieldType::Value(CalendarTypeDescriptor::U7),
-            ),
-            (
-                "minute".into(),
-                HostFieldType::Value(CalendarTypeDescriptor::U7),
-            ),
-            (
-                "hour".into(),
-                HostFieldType::Value(CalendarTypeDescriptor::U7),
-            ),
-        ],
+        crate::syscall::bcd::BCD_FIELDS
+            .iter()
+            .map(|(name, kind)| ((*name).into(), HostFieldType::Value(*kind)))
+            .collect(),
     )?;
     Ok(())
 }

@@ -14,9 +14,10 @@ use super::address::address_parser;
 use super::util::{keyword, keyword_ws, parse_rewind, rich_to_parse_error, ws, ws_opt, PErr};
 use super::value::value_parser;
 
-/// Expected argument forms for an instruction keyword (for semantic parse errors).
-/// Returns `None` for unknown words.
-pub(crate) fn instruction_expected_args(keyword: &str) -> Option<&'static str> {
+/// Expected argument forms for an instruction keyword.
+///
+/// Returns `None` for words that are not standalone instructions or modifiers.
+pub fn instruction_expected_args(keyword: &str) -> Option<&'static str> {
     Some(match keyword {
         "on" => "an address or signed day offset",
         "book" => "nothing, not or flip with an optional value/address, a value, or an address",
