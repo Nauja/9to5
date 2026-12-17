@@ -87,8 +87,8 @@ fn load_calendar(schedule: &Path, home: Option<&Path>) -> Result<Package> {
         .and_then(|ext| ext.to_str())
         .unwrap_or_default();
     if extension.eq_ignore_ascii_case("9t5c") {
-        let bytes = std::fs::read(schedule)
-            .with_context(|| format!("reading {}", schedule.display()))?;
+        let bytes =
+            std::fs::read(schedule).with_context(|| format!("reading {}", schedule.display()))?;
         return Package::from_bytes(&bytes)
             .with_context(|| format!("loading {}", schedule.display()));
     }

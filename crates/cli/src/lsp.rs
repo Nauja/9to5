@@ -4,20 +4,30 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::{self, BufRead, Write};
-use std::sync::OnceLock;
+use std::path::{Path, PathBuf};
+use std::sync::{Mutex, OnceLock};
+use std::time::SystemTime;
 
 use nineto5_ast::{
     dump::format_schedule,
     parse_schedule,
-    parser::{is_label_name, is_record_field_type_name, parse_schedule_header, ParseError},
+    parser::{
+        instruction_expected_args, is_label_name, is_record_field_type_name, parse_address,
+        parse_schedule_header, ParseError,
+    },
+    AddressExpr, HeaderValue, RecordPathStep,
 };
-use nineto5_sck::{schedule_name_from_slug, HomeScheduleLoader, SourcePacker};
+use nineto5_sck::{
+    schedule_name_from_slug, HomeScheduleLoader, HostFieldType, SourcePacker, StackInputAccess,
+    SyscallDefinition, SyscallMapping, SyscallStackInputType, SyscallStackValueType,
+};
 use serde_json::{json, Value};
 
 #[derive(Clone)]
 struct Document {
     text: String,
     version: i64,
+    types: TypeCatalog,
 }
 
 #[derive(Clone)]
@@ -28,6 +38,55 @@ struct Symbol {
     end: usize,
     kind: u32,
     detail: String,
+}
+
+#[derive(Clone)]
+struct RecordFieldInfo {
+    name: String,
+    kind: String,
+}
+
+#[derive(Clone, Default)]
+struct TypeCatalog {
+    records: BTreeMap<String, Vec<RecordFieldInfo>>,
+    labels: BTreeMap<String, String>,
+}
+
+#[derive(Default)]
+struct TypeEnvironment {
+    local: TypeCatalog,
+    qualified: BTreeMap<String, TypeCatalog>,
+    libraries: BTreeMap<String, TypeCatalog>,
+    records: BTreeMap<String, Vec<RecordFieldInfo>>,
+}
+
+#[derive(Clone)]
+struct DependencyTypeInfo {
+    name: String,
+    schedules: Vec<String>,
+    catalog: TypeCatalog,
+}
+
+struct CachedDiskTypeInfo {
+    modified: SystemTime,
+    length: u64,
+    info: DependencyTypeInfo,
+}
+
+static DISK_TYPE_CATALOGS: OnceLock<Mutex<BTreeMap<PathBuf, CachedDiskTypeInfo>>> = OnceLock::new();
+
+impl Document {
+    fn new(text: String, version: i64) -> Self {
+        // Type information must describe the current buffer. If parsing fails,
+        // retain only the host-provided builtins rather than stale declarations
+        // from the last valid edit.
+        let types = parsed_type_catalog(&text).unwrap_or_else(builtin_type_catalog);
+        Self {
+            text,
+            version,
+            types,
+        }
+    }
 }
 
 pub fn run() -> anyhow::Result<()> {
@@ -52,7 +111,7 @@ pub fn run() -> anyhow::Result<()> {
                         "jsonrpc":"2.0", "id":id,
                         "result":{"capabilities":{
                             "textDocumentSync":1,
-                            "completionProvider":{"triggerCharacters":[".", ":"]},
+                            "completionProvider":{"triggerCharacters":[".", ":", ">"]},
                             "hoverProvider":true,
                             "definitionProvider":true,
                             "referencesProvider":true,
@@ -70,7 +129,7 @@ pub fn run() -> anyhow::Result<()> {
                     let uri = string(document, "uri");
                     let text = string(document, "text");
                     let version = document.get("version").and_then(Value::as_i64).unwrap_or(0);
-                    documents.insert(uri.clone(), Document { text, version });
+                    documents.insert(uri.clone(), Document::new(text, version));
                     publish_diagnostics(&mut output, &uri, documents.get(&uri).unwrap())?;
                 }
             }
@@ -85,10 +144,7 @@ pub fn run() -> anyhow::Result<()> {
                         .and_then(Value::as_str)
                     {
                         let version = document.get("version").and_then(Value::as_i64).unwrap_or(0);
-                        let doc = Document {
-                            text: text.to_owned(),
-                            version,
-                        };
+                        let doc = Document::new(text.to_owned(), version);
                         documents.insert(uri.clone(), doc.clone());
                         publish_diagnostics(&mut output, &uri, &doc)?;
                     }
@@ -108,7 +164,7 @@ pub fn run() -> anyhow::Result<()> {
             "textDocument/completion" => {
                 let (uri, doc, line, character) = request_document(&params, &documents);
                 let items = doc
-                    .map(|doc| completions(&doc.text, line, character))
+                    .map(|doc| completions(&uri, doc, &documents, line, character))
                     .unwrap_or_default();
                 respond(&mut output, id, json!({"isIncomplete":false,"items":items}))?;
                 let _ = uri;
@@ -118,7 +174,7 @@ pub fn run() -> anyhow::Result<()> {
                 let result = doc.and_then(|doc| {
                     dependency_target(&documents, &uri, &doc.text, line, character)
                         .map(|target| target.hover(line))
-                        .or_else(|| hover(&uri, &doc.text, line, character))
+                        .or_else(|| hover(&uri, doc, &documents, line, character))
                 });
                 respond(&mut output, id, result.unwrap_or(Value::Null))?;
             }
@@ -437,8 +493,19 @@ fn symbols(text: &str) -> Vec<Symbol> {
             continue;
         }
         if in_record && indent >= 2 && !trimmed.ends_with(':') {
-            if let Some(name) = trimmed.split_whitespace().last() {
-                add_symbol(&mut symbols, line, line_no, name, 8, "record field");
+            let declaration = trimmed
+                .split('#')
+                .next()
+                .unwrap_or_default()
+                .split_once('=')
+                .map_or_else(|| trimmed, |(declaration, _)| declaration)
+                .trim();
+            let mut parts = declaration.split_ascii_whitespace();
+            if let (Some(kind), Some(name)) = (parts.next(), parts.next()) {
+                if parts.next().is_none() {
+                    let detail = format!("record field: {kind}");
+                    add_symbol(&mut symbols, line, line_no, name, 8, &detail);
+                }
             }
             continue;
         }
@@ -462,7 +529,8 @@ fn symbols(text: &str) -> Vec<Symbol> {
                     && is_record_field_type_name(kind)
                     && words.next().is_none_or(|year| year.parse::<i32>().is_ok())
                 {
-                    add_symbol(&mut symbols, declaration, line_no, name, 13, "data label");
+                    let detail = format!("data label: {kind}");
+                    add_symbol(&mut symbols, declaration, line_no, name, 13, &detail);
                 }
             }
         }
@@ -763,66 +831,777 @@ fn document_symbols(text: &str) -> Vec<Value> {
     })).collect()
 }
 
-fn completions(text: &str, _line: usize, _character: usize) -> Vec<Value> {
-    const WORDS: &[(&str, u32)] = &[
-        ("on", 14),
-        ("book", 14),
-        ("overbook", 14),
-        ("underbook", 14),
-        ("recur", 14),
-        ("settle", 14),
-        ("inc", 14),
-        ("dec", 14),
-        ("compare", 14),
-        ("dispatch", 14),
-        ("free", 14),
-        ("merge", 14),
-        ("shift", 14),
-        ("halt", 14),
-        ("return", 14),
-        ("handoff", 14),
-        ("consult", 14),
-        ("swap", 14),
-        ("shelve", 14),
-        ("unshelve", 14),
-        ("discard", 14),
-        ("not", 14),
-        ("flip", 14),
-        ("only-or", 14),
-        ("only-and", 14),
-        ("roll", 14),
-        ("by", 14),
-        ("if", 14),
-        ("as", 14),
-        ("record", 14),
-        ("bool", 7),
-        ("char", 7),
-        ("label", 7),
-        ("type", 7),
-        ("U7", 7),
-        ("I7", 7),
-        ("U14", 7),
-        ("I14", 7),
-        ("f14", 7),
-    ];
-    let mut items: Vec<Value> = WORDS
+fn type_catalog(text: &str) -> TypeCatalog {
+    parsed_type_catalog(text).unwrap_or_else(builtin_type_catalog)
+}
+
+fn parsed_type_catalog(text: &str) -> Option<TypeCatalog> {
+    let schedule = parse_schedule(text.as_bytes()).ok()?;
+    let mut catalog = TypeCatalog::default();
+    for record in schedule.body.records {
+        catalog.records.insert(
+            record.name,
+            record
+                .fields
+                .into_iter()
+                .map(|field| RecordFieldInfo {
+                    name: field.name,
+                    kind: field.kind,
+                })
+                .collect(),
+        );
+    }
+    for entry in schedule
+        .body
+        .entries
+        .into_iter()
+        .filter(|entry| entry.is_data())
+    {
+        let Some(name) = entry.label else {
+            continue;
+        };
+        let kind = entry.declared_kind.or_else(|| match entry.value {
+            Some(HeaderValue::Record { name, .. }) => Some(name),
+            Some(HeaderValue::ArrayRecord { name, len }) => Some(format!("{name}[{len}]")),
+            _ => None,
+        });
+        if let Some(kind) = kind {
+            catalog.labels.insert(name, kind);
+        }
+    }
+    add_builtin_record_types(&mut catalog);
+    Some(catalog)
+}
+
+fn builtin_type_catalog() -> TypeCatalog {
+    let mut catalog = TypeCatalog::default();
+    add_builtin_record_types(&mut catalog);
+    catalog
+}
+
+fn add_builtin_record_types(catalog: &mut TypeCatalog) {
+    catalog.records.insert(
+        crate::syscall::bcd::BCD_TYPE_NAME.to_owned(),
+        crate::syscall::bcd::BCD_FIELDS
+            .iter()
+            .map(|(name, kind)| RecordFieldInfo {
+                name: (*name).to_owned(),
+                kind: kind.tag().name().to_owned(),
+            })
+            .collect(),
+    );
+}
+
+fn type_environment(
+    uri: &str,
+    document: &Document,
+    documents: &BTreeMap<String, Document>,
+) -> TypeEnvironment {
+    let mut environment = TypeEnvironment {
+        local: document.types.clone(),
+        ..TypeEnvironment::default()
+    };
+    environment.records.extend(
+        environment
+            .local
+            .records
+            .iter()
+            .map(|(name, fields)| (name.clone(), fields.clone())),
+    );
+
+    let Some(dependencies) = parse_schedule_header(document.text.as_bytes())
+        .ok()
+        .and_then(|header| header.schedules)
+    else {
+        return environment;
+    };
+    let Some(root) = url::Url::parse(uri)
+        .ok()
+        .and_then(|uri| uri.to_file_path().ok())
+        .and_then(|path| path.parent().map(std::path::Path::to_path_buf))
+    else {
+        return environment;
+    };
+
+    let loader = SourcePacker::from_source(&root, "");
+    let home = HomeScheduleLoader::new();
+    let mut pending = dependencies;
+    pending.reverse();
+    let mut visited = BTreeSet::new();
+    while let Some(dependency) = pending.pop() {
+        if !visited.insert(dependency.to_lowercase()) {
+            continue;
+        }
+        let Some(path) = loader
+            .local_dependency_path(&dependency)
+            .ok()
+            .flatten()
+            .or_else(|| home.dependency_path(&dependency).ok().flatten())
+        else {
+            continue;
+        };
+        let Ok(dependency_uri) = url::Url::from_file_path(&path) else {
+            continue;
+        };
+        let info = if let Some(open) = documents.get(dependency_uri.as_str()) {
+            let Ok(header) = parse_schedule_header(open.text.as_bytes()) else {
+                continue;
+            };
+            DependencyTypeInfo {
+                name: if header.name.is_empty() {
+                    schedule_name_from_slug(&dependency)
+                } else {
+                    header.name
+                },
+                schedules: header.schedules.unwrap_or_default(),
+                catalog: open.types.clone(),
+            }
+        } else {
+            let Some(info) = cached_dependency_type_info(&path, &dependency) else {
+                continue;
+            };
+            info
+        };
+        let name = info.name;
+        let catalog = info.catalog;
+        for (record, fields) in &catalog.records {
+            environment
+                .records
+                .entry(record.clone())
+                .or_insert_with(|| fields.clone());
+        }
+        environment
+            .qualified
+            .insert(name.to_lowercase(), catalog.clone());
+        environment
+            .qualified
+            .insert(dependency.to_lowercase(), catalog.clone());
+        environment.libraries.insert(name, catalog);
+        pending.extend(info.schedules.into_iter().rev());
+    }
+    environment
+}
+
+fn cached_dependency_type_info(path: &Path, dependency: &str) -> Option<DependencyTypeInfo> {
+    let metadata = std::fs::metadata(path).ok()?;
+    let modified = metadata.modified().unwrap_or(SystemTime::UNIX_EPOCH);
+    let length = metadata.len();
+    let cache = DISK_TYPE_CATALOGS.get_or_init(|| Mutex::new(BTreeMap::new()));
+    if let Some(info) = cache
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .get(path)
+        .filter(|cached| cached.modified == modified && cached.length == length)
+        .map(|cached| cached.info.clone())
+    {
+        return Some(info);
+    }
+
+    let source = std::fs::read_to_string(path).ok()?;
+    let header = parse_schedule_header(source.as_bytes()).ok()?;
+    let info = DependencyTypeInfo {
+        name: if header.name.is_empty() {
+            schedule_name_from_slug(dependency)
+        } else {
+            header.name
+        },
+        schedules: header.schedules.unwrap_or_default(),
+        catalog: type_catalog(&source),
+    };
+    cache
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .insert(
+            path.to_path_buf(),
+            CachedDiskTypeInfo {
+                modified,
+                length,
+                info: info.clone(),
+            },
+        );
+    Some(info)
+}
+
+#[derive(Clone)]
+struct TypeShape {
+    name: String,
+    /// Outer-to-inner wrappers, matching the order in which a path consumes
+    /// array indices and pointer dereferences.
+    wrappers: Vec<TypeWrapper>,
+}
+
+#[derive(Clone, Copy)]
+enum TypeWrapper {
+    Array,
+    Pointer,
+}
+
+fn type_shape(kind: &str) -> Option<TypeShape> {
+    let kind = kind.trim();
+    let suffix_start = kind.find(['[', '*']).unwrap_or(kind.len());
+    let name = &kind[..suffix_start];
+    let mut suffix = &kind[suffix_start..];
+    let mut wrappers = Vec::new();
+    while !suffix.is_empty() {
+        if let Some(rest) = suffix.strip_prefix('*') {
+            wrappers.push(TypeWrapper::Pointer);
+            suffix = rest;
+        } else if let Some(rest) = suffix.strip_prefix('[') {
+            let end = rest.find(']')?;
+            let length = &rest[..end];
+            if !length.is_empty() {
+                length.parse::<usize>().ok()?;
+            }
+            wrappers.push(TypeWrapper::Array);
+            suffix = &rest[end + 1..];
+        } else {
+            return None;
+        }
+    }
+    wrappers.reverse();
+    (!name.is_empty()).then(|| TypeShape {
+        name: name.to_owned(),
+        wrappers,
+    })
+}
+
+fn resolve_address_type(address: &AddressExpr, environment: &TypeEnvironment) -> Option<TypeShape> {
+    let (base, steps) = match address {
+        AddressExpr::Label { base, .. } => (base, &[][..]),
+        AddressExpr::RecordPath { base, steps } => (base, steps.as_slice()),
+    };
+    let label_catalog = catalog_for_base(base, environment)?;
+    let mut shape = type_shape(label_catalog.labels.get(&base.name)?)?;
+    for step in steps {
+        match step {
+            RecordPathStep::Field(name) => {
+                if !shape.wrappers.is_empty() {
+                    return None;
+                }
+                let field = label_catalog
+                    .records
+                    .get(&shape.name)
+                    .or_else(|| environment.records.get(&shape.name))?
+                    .iter()
+                    .find(|field| field.name == *name)?;
+                shape = type_shape(&field.kind)?;
+            }
+            RecordPathStep::Index(_) => {
+                if !matches!(shape.wrappers.first(), Some(TypeWrapper::Array)) {
+                    return None;
+                }
+                shape.wrappers.remove(0);
+            }
+            RecordPathStep::Dereference => {
+                if !matches!(shape.wrappers.first(), Some(TypeWrapper::Pointer)) {
+                    return None;
+                }
+                shape.wrappers.remove(0);
+            }
+            RecordPathStep::AsType(kind) => shape = type_shape(kind)?,
+        }
+    }
+    Some(shape)
+}
+
+fn catalog_for_base<'a>(
+    base: &nineto5_ast::LabelExpr,
+    environment: &'a TypeEnvironment,
+) -> Option<&'a TypeCatalog> {
+    if let Some(library) = &base.lib {
+        environment.qualified.get(&library.to_lowercase())
+    } else {
+        Some(&environment.local)
+    }
+}
+
+fn byte_offset_at_utf16_column(text: &str, column: usize) -> usize {
+    let mut utf16 = 0;
+    for (byte, ch) in text.char_indices() {
+        if utf16 >= column {
+            return byte;
+        }
+        utf16 += ch.len_utf16();
+    }
+    text.len()
+}
+
+fn path_suffix(text: &str) -> &str {
+    let start = text
+        .char_indices()
+        .rev()
+        .take_while(|(_, ch)| {
+            ch.is_ascii_alphanumeric() || matches!(ch, '_' | '.' | '[' | ']' | '*' | '>' | '-')
+        })
+        .last()
+        .map_or(text.len(), |(start, _)| start);
+    &text[start..]
+}
+
+fn completion_path(text: &str, line: usize, character: usize) -> Option<(String, String, bool)> {
+    let source_line = line_at(text, line)?;
+    let cursor = byte_offset_at_utf16_column(source_line, character);
+    let prefix = source_line[..cursor].trim_end();
+    let arrow = prefix.rfind("->");
+    let dot = prefix.rfind('.');
+    let (before_separator, member_prefix, dereference) = if prefix.ends_with("->") {
+        (&prefix[..prefix.len() - 2], String::new(), true)
+    } else if prefix.ends_with('.') {
+        (&prefix[..prefix.len() - 1], String::new(), false)
+    } else if arrow.is_some_and(|arrow| dot.is_none_or(|dot| arrow > dot)) {
+        let arrow = arrow.unwrap();
+        (&prefix[..arrow], prefix[arrow + 2..].to_owned(), true)
+    } else if let Some(dot) = dot {
+        (&prefix[..dot], prefix[dot + 1..].to_owned(), false)
+    } else {
+        return None;
+    };
+    let path = path_suffix(before_separator).trim();
+    if path.is_empty() {
+        return None;
+    }
+    Some((path.to_owned(), member_prefix, dereference))
+}
+
+fn contextual_field_items(
+    text: &str,
+    line: usize,
+    character: usize,
+    environment: &TypeEnvironment,
+) -> Option<Vec<Value>> {
+    let (path, member_prefix, dereference) = completion_path(text, line, character)?;
+    let address = parse_address(path.as_bytes())?;
+    let mut shape = resolve_address_type(&address, environment)?;
+    if dereference {
+        if !matches!(shape.wrappers.first(), Some(TypeWrapper::Pointer)) {
+            return None;
+        }
+        shape.wrappers.remove(0);
+    }
+    if !shape.wrappers.is_empty() {
+        return Some(Vec::new());
+    }
+    let base = match &address {
+        AddressExpr::Label { base, .. } | AddressExpr::RecordPath { base, .. } => base,
+    };
+    let catalog = catalog_for_base(base, environment)?;
+    let Some(fields) = catalog
+        .records
+        .get(&shape.name)
+        .or_else(|| environment.records.get(&shape.name))
+    else {
+        return Some(Vec::new());
+    };
+    Some(
+        fields
+            .iter()
+            .filter(|field| field.name.starts_with(&member_prefix))
+            .map(|field| {
+                json!({
+                    "label":field.name,
+                    "kind":5,
+                    "detail":format!("{} field", field.kind),
+                    "documentation":{"kind":"markdown","value":format!("`{}.{}` — field of type `{}`.", shape.name, field.name, field.kind)},
+                    "filterText":field.name
+                })
+            })
+            .collect(),
+    )
+}
+
+fn field_hover(
+    text: &str,
+    line: usize,
+    start: usize,
+    field_name: &str,
+    environment: &TypeEnvironment,
+) -> Option<String> {
+    let source_line = line_at(text, line)?;
+    let cursor = byte_offset_at_utf16_column(source_line, start);
+    let prefix = source_line[..cursor].trim_end();
+    let (before_separator, dereference) = if let Some(before) = prefix.strip_suffix("->") {
+        (before, true)
+    } else if let Some(before) = prefix.strip_suffix('.') {
+        (before, false)
+    } else {
+        return None;
+    };
+    let address = parse_address(path_suffix(before_separator).trim().as_bytes())?;
+    let mut shape = resolve_address_type(&address, environment)?;
+    if dereference {
+        if !matches!(shape.wrappers.first(), Some(TypeWrapper::Pointer)) {
+            return None;
+        }
+        shape.wrappers.remove(0);
+    }
+    if !shape.wrappers.is_empty() {
+        return None;
+    }
+    let base = match &address {
+        AddressExpr::Label { base, .. } | AddressExpr::RecordPath { base, .. } => base,
+    };
+    let catalog = catalog_for_base(base, environment)?;
+    let field = catalog
+        .records
+        .get(&shape.name)
+        .or_else(|| environment.records.get(&shape.name))?
         .iter()
-        .map(|(label, kind)| json!({"label":label,"kind":kind,"detail":"9to5 language"}))
+        .find(|field| field.name == field_name)?;
+    Some(format!(
+        "**{}.{}** — `{}` record field",
+        shape.name, field.name, field.kind
+    ))
+}
+
+fn completions(
+    uri: &str,
+    document: &Document,
+    documents: &BTreeMap<String, Document>,
+    line: usize,
+    character: usize,
+) -> Vec<Value> {
+    let environment = type_environment(uri, document, documents);
+    let text = &document.text;
+    if let Some(items) = contextual_field_items(text, line, character, &environment) {
+        return items;
+    }
+    let Some(source_line) = line_at(text, line) else {
+        return Vec::new();
+    };
+    let cursor = byte_offset_at_utf16_column(source_line, character);
+    let prefix = &source_line[..cursor];
+    let trimmed = prefix.trim_start();
+    let words: Vec<_> = trimmed.split_ascii_whitespace().collect();
+    let partial = if prefix.ends_with(char::is_whitespace) {
+        ""
+    } else {
+        words.last().copied().unwrap_or_default()
+    };
+
+    let mut candidates = Vec::new();
+    let type_context = (inside_record_declaration(text, line)
+        && (words.is_empty() || (words.len() == 1 && !prefix.ends_with(char::is_whitespace))))
+        || words.last().is_some_and(|word| *word == "as")
+        || words.iter().rev().nth(1).is_some_and(|word| *word == "as");
+    if type_context {
+        candidates.extend(
+            crate::compiler::primitive_calendar_types()
+                .iter()
+                .map(|kind| primitive_type_completion(kind.tag())),
+        );
+        candidates.extend(
+            environment
+                .records
+                .iter()
+                .map(|(name, fields)| record_type_completion(name, fields)),
+        );
+    } else if words.is_empty() || (words.len() == 1 && !prefix.ends_with(char::is_whitespace)) {
+        const INSTRUCTIONS: &[&str] = &[
+            "on",
+            "book",
+            "overbook",
+            "underbook",
+            "recur",
+            "settle",
+            "inc",
+            "dec",
+            "compare",
+            "dispatch",
+            "free",
+            "merge",
+            "shift",
+            "halt",
+            "return",
+            "handoff",
+            "consult",
+            "swap",
+            "shelve",
+            "unshelve",
+            "discard",
+            "not",
+            "flip",
+            "only-or",
+            "only-and",
+            "roll",
+            "by",
+            "if",
+            "as",
+            "record",
+        ];
+        candidates.extend(INSTRUCTIONS.iter().map(|name| instruction_completion(name)));
+        candidates.extend(
+            lsp_builtin_syscalls()
+                .iter()
+                .map(|(name, definition)| syscall_completion(name, definition)),
+        );
+    } else if words.first() == Some(&"dispatch") {
+        candidates.extend(
+            lsp_builtin_syscalls()
+                .iter()
+                .map(|(name, definition)| syscall_completion(name, definition)),
+        );
+        candidates.extend(label_completion_items(text, &environment));
+    } else if words.first().is_some_and(|word| {
+        matches!(
+            *word,
+            "on" | "book"
+                | "overbook"
+                | "underbook"
+                | "recur"
+                | "settle"
+                | "inc"
+                | "dec"
+                | "compare"
+                | "free"
+                | "merge"
+                | "shift"
+                | "handoff"
+                | "consult"
+                | "swap"
+                | "shelve"
+                | "unshelve"
+        )
+    }) {
+        candidates.extend(label_completion_items(text, &environment));
+    }
+    candidates
+        .into_iter()
+        .filter(|item| {
+            item.get("label")
+                .and_then(Value::as_str)
+                .is_some_and(|label| label.starts_with(partial))
+        })
+        .collect()
+}
+
+fn inside_record_declaration(text: &str, target_line: usize) -> bool {
+    let mut body = false;
+    let mut in_record = false;
+    for (line_no, line) in text.lines().enumerate().take(target_line + 1) {
+        let trimmed = line.trim();
+        if !body && trimmed == "---" {
+            body = true;
+            continue;
+        }
+        if !body {
+            continue;
+        }
+        if trimmed.starts_with("record ") {
+            in_record = true;
+            if line_no == target_line {
+                return false;
+            }
+            continue;
+        }
+        let indent = line.len() - line.trim_start().len();
+        if line_no == target_line {
+            return in_record && indent >= 2 && !trimmed.starts_with('#');
+        }
+        if trimmed.is_empty() || trimmed.starts_with('#') {
+            continue;
+        }
+        if indent == 0 {
+            in_record = false;
+        }
+    }
+    false
+}
+
+fn label_completion_items(text: &str, environment: &TypeEnvironment) -> Vec<Value> {
+    let mut items: Vec<_> = symbols(text)
+        .into_iter()
+        .filter(|symbol| symbol.kind == 13)
+        .map(|symbol| {
+            let documentation = if let Some(kind) = symbol.detail.strip_prefix("data label: ") {
+                format!(
+                    "`{}` is a data label declared with type `{kind}`.",
+                    symbol.name
+                )
+            } else {
+                format!("`{}` is a {}.", symbol.name, symbol.detail)
+            };
+            json!({
+                "label":symbol.name,
+                "kind":6,
+                "detail":symbol.detail,
+                "documentation":{"kind":"markdown","value":documentation}
+            })
+        })
         .collect();
-    items.extend(
-        syscall_descriptions()
-            .keys()
-            .map(|name| json!({"label":name,"kind":3,"detail":"built-in syscall"})),
-    );
-    items.extend(
-        symbols(text)
-            .into_iter()
-            .map(|symbol| json!({"label":symbol.name,"kind":6,"detail":symbol.detail})),
-    );
+    let mut qualified_labels = BTreeSet::new();
+    for (library, catalog) in &environment.libraries {
+        for (label, kind) in &catalog.labels {
+            let qualified = format!("{library}.{label}");
+            if qualified_labels.insert(qualified.clone()) {
+                items.push(json!({
+                    "label":qualified,
+                    "kind":6,
+                    "detail":format!("dependency label: {kind}"),
+                    "documentation":{"kind":"markdown","value":format!("`{qualified}` is declared as `{kind}` in `{library}`.")}
+                }));
+            }
+        }
+    }
     items
 }
 
-fn hover(uri: &str, text: &str, line: usize, character: usize) -> Option<Value> {
+fn primitive_type_completion(tag: nineto5_lang::CalendarTypeTag) -> Value {
+    let description = primitive_type_description(tag).unwrap_or("Primitive calendar type.");
+    json!({
+        "label":tag.name(),
+        "kind":7,
+        "detail":description,
+        "documentation":{"kind":"markdown","value":format!("`{}` — {description}", tag.name())}
+    })
+}
+
+fn record_type_completion(name: &str, fields: &[RecordFieldInfo]) -> Value {
+    let field_list = fields
+        .iter()
+        .map(|field| format!("- `{}`: `{}`", field.name, field.kind))
+        .collect::<Vec<_>>()
+        .join("\n");
+    let documentation = if field_list.is_empty() {
+        format!("`{name}` record type.")
+    } else {
+        format!(
+            "`{name}` record type with {} fields.\n\n{field_list}",
+            fields.len()
+        )
+    };
+    json!({
+        "label":name,
+        "kind":7,
+        "detail":format!("record type, {} fields", fields.len()),
+        "documentation":{"kind":"markdown","value":documentation}
+    })
+}
+
+fn instruction_completion(name: &str) -> Value {
+    let expected = instruction_expected_args(name);
+    let detail = expected
+        .map(|arguments| format!("expects {arguments}"))
+        .unwrap_or_else(|| "language keyword".to_owned());
+    let documentation = keyword_help(name)
+        .map(str::to_owned)
+        .or_else(|| expected.map(|arguments| format!("Expected arguments: {arguments}.")))
+        .unwrap_or_else(|| format!("`{name}` is a 9to5 language keyword."));
+    json!({
+        "label":name,
+        "kind":14,
+        "detail":detail,
+        "documentation":{"kind":"markdown","value":documentation}
+    })
+}
+
+fn syscall_completion(name: &str, definition: &SyscallDefinition) -> Value {
+    let stack = syscall_stack_signature(definition);
+    let description = syscall_descriptions()
+        .get(name)
+        .map(String::as_str)
+        .unwrap_or("No additional description is available.");
+    json!({
+        "label":name,
+        "kind":3,
+        "detail":stack,
+        "documentation":{"kind":"markdown","value":format!("{description}\n\nStack effect (inputs are listed top-first; outputs are listed in push order):\n\n`{stack}`")}
+    })
+}
+
+fn syscall_stack_signature(definition: &SyscallDefinition) -> String {
+    if let Some(effect) = &definition.effect {
+        let inputs = effect
+            .inputs
+            .iter()
+            .map(|input| {
+                let access = match input.access {
+                    StackInputAccess::Consume => "pop",
+                    StackInputAccess::Peek => "peek",
+                };
+                let kind = match &input.kind {
+                    SyscallStackInputType::Any => "value".to_owned(),
+                    SyscallStackInputType::OneOf(kinds) => host_field_types_name(kinds.iter()),
+                };
+                format!("{access} {kind}")
+            })
+            .collect::<Vec<_>>();
+        let outputs = effect
+            .outputs
+            .iter()
+            .map(|output| match output {
+                SyscallStackValueType::Any => "push value".to_owned(),
+                SyscallStackValueType::OneOf(kinds) => {
+                    format!("push {}", host_field_types_name(kinds.iter()))
+                }
+            })
+            .collect::<Vec<_>>();
+        let inputs = if inputs.is_empty() {
+            "—".to_owned()
+        } else {
+            inputs.join(", ")
+        };
+        let outputs = if outputs.is_empty() {
+            "—".to_owned()
+        } else {
+            outputs.join(", ")
+        };
+        let unknown = if effect.unknown {
+            "; additional stack effect is dynamic"
+        } else {
+            ""
+        };
+        format!("{inputs} → {outputs}{unknown}")
+    } else if definition.inputs.is_empty() && definition.outputs.is_empty() {
+        "stack effect unavailable".to_owned()
+    } else {
+        let inputs = if definition.inputs.is_empty() {
+            "—".to_owned()
+        } else {
+            format!("pop {}", host_field_types_name(definition.inputs.iter()))
+        };
+        let outputs = if definition.outputs.is_empty() {
+            "—".to_owned()
+        } else {
+            format!("push {}", host_field_types_name(definition.outputs.iter()))
+        };
+        format!("{inputs} → {outputs}")
+    }
+}
+
+fn host_field_types_name<'a>(types: impl Iterator<Item = &'a HostFieldType>) -> String {
+    let names = types.map(host_field_type_name).collect::<Vec<_>>();
+    match names.as_slice() {
+        [] => "value".to_owned(),
+        [name] => name.clone(),
+        _ => format!("({})", names.join(" | ")),
+    }
+}
+
+fn host_field_type_name(kind: &HostFieldType) -> String {
+    match kind {
+        HostFieldType::Value(descriptor) => {
+            if descriptor.tag().raw() == crate::syscall::BCD_TAG {
+                crate::syscall::bcd::BCD_TYPE_NAME.to_owned()
+            } else {
+                descriptor.tag().name().to_owned()
+            }
+        }
+        HostFieldType::Array { element, length } => {
+            format!("{}[{length}]", host_field_type_name(element))
+        }
+        HostFieldType::Pointer(target) => format!("{}*", host_field_type_name(target)),
+    }
+}
+
+fn hover(
+    uri: &str,
+    document: &Document,
+    documents: &BTreeMap<String, Document>,
+    line: usize,
+    character: usize,
+) -> Option<Value> {
+    let text = &document.text;
+    let environment = type_environment(uri, document, documents);
     let (word, start, end) = word_at(text, line, character)?;
     let symbol = symbols(text)
         .into_iter()
@@ -830,10 +1609,14 @@ fn hover(uri: &str, text: &str, line: usize, character: usize) -> Option<Value> 
         .max_by_key(|symbol| {
             (
                 symbol.line == line && symbol.start == start,
-                symbol.detail == "data label",
+                symbol.detail.starts_with("data label:"),
             )
         });
-    let contents = if let Some(symbol) = symbol {
+    let contents = if let Some(contents) = field_hover(text, line, start, &word, &environment) {
+        contents
+    } else if let Some(fields) = environment.records.get(&word) {
+        host_type_help(&word).unwrap_or_else(|| record_type_help(&word, fields))
+    } else if let Some(symbol) = symbol {
         format!(
             "**{}** — {}\n\nDefined on line {}.",
             symbol.name,
@@ -841,19 +1624,85 @@ fn hover(uri: &str, text: &str, line: usize, character: usize) -> Option<Value> 
             symbol.line + 1
         )
     } else {
-        keyword_help(&word)
-            .map(str::to_owned)
+        host_type_help(&word)
+            .or_else(|| primitive_type_help(&word))
+            .or_else(|| keyword_help(&word).map(str::to_owned))
             .or_else(|| syscall_help(&word))?
     };
-    let _ = uri;
     Some(
         json!({"contents":{"kind":"markdown","value":contents},"range":{"start":{"line":line,"character":start},"end":{"line":line,"character":end}}}),
     )
 }
 
+fn host_type_help(name: &str) -> Option<String> {
+    if name != crate::syscall::bcd::BCD_TYPE_NAME {
+        return None;
+    }
+    let fields = crate::syscall::bcd::BCD_FIELDS
+        .iter()
+        .map(|(name, kind)| format!("- `{name}: {}`", kind.tag().name()))
+        .collect::<Vec<_>>()
+        .join("\n");
+    Some(format!(
+        "`{}` — CLI host record type (tag {}).\n\nFields:\n{fields}",
+        crate::syscall::bcd::BCD_TYPE_NAME,
+        crate::syscall::BCD_TAG
+    ))
+}
+
+fn record_type_help(name: &str, fields: &[RecordFieldInfo]) -> String {
+    let fields = fields
+        .iter()
+        .map(|field| format!("- `{}`: `{}`", field.name, field.kind))
+        .collect::<Vec<_>>()
+        .join("\n");
+    if fields.is_empty() {
+        format!("`{name}` — record type with no fields.")
+    } else {
+        format!("`{name}` — record type.\n\nFields:\n{fields}")
+    }
+}
+
+fn primitive_type_help(name: &str) -> Option<String> {
+    let tag = crate::compiler::primitive_calendar_types()
+        .into_iter()
+        .map(|kind| kind.tag())
+        .find(|tag| tag.name() == name)?;
+    let description = primitive_type_description(tag)?;
+    Some(format!("`{}` — {description}", tag.name()))
+}
+
+fn primitive_type_description(tag: nineto5_lang::CalendarTypeTag) -> Option<&'static str> {
+    use nineto5_lang::CalendarTypeTag as Tag;
+    Some(match tag {
+        Tag::Label => "A typed pointer to a calendar day.",
+        Tag::Bool => "A boolean value.",
+        Tag::Char => "An ASCII character.",
+        Tag::U7 => "An unsigned 7-bit integer.",
+        Tag::I7 => "A signed 7-bit integer.",
+        Tag::U14 => "An unsigned 14-bit integer.",
+        Tag::I14 => "A signed 14-bit integer.",
+        Tag::F14 => "A 14-bit floating-point number.",
+        Tag::Type => "A runtime type value, used by reflection syscalls.",
+        _ => return None,
+    })
+}
+
 fn syscall_help(name: &str) -> Option<String> {
-    let description = syscall_descriptions().get(name)?;
-    Some(format!("`{name}` — built-in syscall\n\n{description}"))
+    let definition = lsp_builtin_syscalls().get(name)?;
+    let description = syscall_descriptions()
+        .get(name)
+        .map(String::as_str)
+        .unwrap_or("No additional description is available.");
+    let stack = syscall_stack_signature(definition);
+    Some(format!(
+        "`{name}` — built-in syscall\n\n{description}\n\nStack effect (inputs are listed top-first; outputs are listed in push order):\n\n`{stack}`"
+    ))
+}
+
+fn lsp_builtin_syscalls() -> &'static SyscallMapping {
+    static MAPPING: OnceLock<SyscallMapping> = OnceLock::new();
+    MAPPING.get_or_init(crate::compiler::builtin_syscall_mapping)
 }
 
 fn syscall_descriptions() -> &'static BTreeMap<String, String> {
@@ -937,15 +1786,6 @@ fn keyword_help(word: &str) -> Option<&'static str> {
         "if" => "`if condition` controls whether a halt, return, handoff, or consult is taken.",
         "as" => "`as Type` interprets a value using the specified type.",
         "record" => "`record Name:` declares a record type and its fields.",
-        "U7" => "`U7` is an unsigned 7-bit integer type.",
-        "I7" => "`I7` is a signed 7-bit integer type.",
-        "U14" => "`U14` is an unsigned 14-bit integer type.",
-        "I14" => "`I14` is a signed 14-bit integer type.",
-        "f14" => "`f14` is a 14-bit floating-point type.",
-        "bool" => "`bool` is a boolean type.",
-        "char" => "`char` is a character type.",
-        "label" => "`label` is a typed pointer to a calendar day.",
-        "type" => "`type` is the type of runtime type values used by reflection syscalls.",
         _ => return None,
     })
 }
@@ -1029,11 +1869,10 @@ mod tests {
         let entry = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../../public/examples/unsaved schedule.9t5");
         let uri = url::Url::from_file_path(entry).unwrap();
-        let doc = Document {
-            text: "name: Unsaved\nschedules: [hello]\n---\nMon 30 Nov 2026 Main:\n  halt\n"
-                .to_owned(),
-            version: 1,
-        };
+        let doc = Document::new(
+            "name: Unsaved\nschedules: [hello]\n---\nMon 30 Nov 2026 Main:\n  halt\n".to_owned(),
+            1,
+        );
         let mut output = Vec::new();
         publish_diagnostics(&mut output, uri.as_str(), &doc).unwrap();
         let output = String::from_utf8(output).unwrap();

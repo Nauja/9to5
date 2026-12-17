@@ -8,6 +8,14 @@ use nineto5_lang::{
 
 /// Stable host tag assigned to the CLI's BCD time record.
 pub const BCD_TAG: nineto5_core::u14 = 12;
+pub const BCD_TYPE_NAME: &str = "Bcd";
+
+/// Source-level fields and types registered for the CLI's BCD host record.
+pub const BCD_FIELDS: [(&str, CalendarTypeDescriptor); 3] = [
+    ("second", CalendarTypeDescriptor::U7),
+    ("minute", CalendarTypeDescriptor::U7),
+    ("hour", CalendarTypeDescriptor::U7),
+];
 
 static BCD_DESCRIPTOR: CalendarTypeDescriptor =
     CalendarTypeDescriptor::Record(CalendarRecordType::Custom(BCD_TAG - 11), 3);
