@@ -45,6 +45,13 @@ jobs:
         run: cargo test --locked --workspace
       - name: Check embedded host runtime
         run: cargo check --locked -p nineto5-host --no-default-features --features embedded
+      - name: Check host SCK feature switches
+        run: |
+          set -euo pipefail
+          for feature in parser png net packer bf; do
+            echo "Checking nineto5-host feature: ${feature}"
+            cargo check --locked -p nineto5-host --no-default-features --features "${feature}"
+          done
       - name: Check embedded CLI services
         run: cargo check --locked -p nineto5-cli --lib --no-default-features --features embedded
       - name: Build SCK
