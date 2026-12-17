@@ -199,8 +199,15 @@ let package_from_source = compiler.compile()?;
 // Call set_entry_schedule(name) to explicitly select a different entry.
 
 // Pack source without named syscall instructions → serialized `.9t5c` bytes.
-// For named syscalls, use the corresponding pack API that accepts a mapping.
+// For custom compiler options, configure one options value instead of choosing
+// among a growing set of pack function variants.
 let bytes = pack_path("path/to/schedule.9t5")?;
+
+let options = PackOptions::builder()
+    .include_source_map(false)
+    .syscalls(SyscallMapping::new())
+    .build()?;
+let bytes = pack_path_with_options("path/to/schedule.9t5", &options)?;
 
 // Extract a packaged calendar image (`.9t5c` / PNG / URL)
 let extracted_package = unpack_path("path/to/calendar.9t5c")?;

@@ -19,10 +19,10 @@ use nineto5_lang::{
 };
 
 #[cfg(feature = "sck")]
-use nineto5_sck::write_pack_with_source_options_and_png_month_limit_and_setup;
-#[cfg(feature = "sck")]
 use nineto5_sck::BfPacker;
 use nineto5_sck::{unpack_path, unpacker_from_path};
+#[cfg(feature = "sck")]
+use nineto5_sck::{write_pack_with_setup, PackOptions};
 #[cfg(feature = "sck")]
 use nineto5_sck::{Compiler, SyscallMapping};
 
@@ -124,15 +124,19 @@ impl PackArgs {
         let png_single_month = self.png_single_month;
         #[cfg(not(feature = "sck"))]
         let png_single_month = false;
-        write_pack_with_source_options_and_png_month_limit_and_setup(
+        let mut pack_options = PackOptions::builder()
+            .include_source_map(!self.no_source_map)
+            .include_source(!self.no_source)
+            .as_png(want_png)
+            .png_single_month(png_single_month)
+            .syscalls(syscalls);
+        if let Some(home_dir) = self.home_dir {
+            pack_options = pack_options.home_dir(home_dir);
+        }
+        write_pack_with_setup(
             &self.schedule,
             &output,
-            want_png,
-            self.home_dir.as_deref(),
-            !self.no_source_map,
-            !self.no_source,
-            png_single_month,
-            syscalls,
+            &pack_options.build()?,
             |compiler| {
                 crate::compiler::configure_compiler(compiler)?;
                 setup(compiler)
