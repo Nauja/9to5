@@ -50,7 +50,7 @@ width sets its byte offset in the packed record, and arrays repeat the complete
 record layout. A record label initializer can override defaults, such as
 `Point(x=2, y=6)`. Fields without defaults start at zero.
 
-<!-- example: docs/data-types/records.9t5 -->
+::source-example{src="docs/data-types/records.9t5"}
 
 Declare a pointer by adding `*` to a type, such as `u7* Cursor` or
 `Point** Node`. Each pointer occupies two payload bytes for its U14 RAM address;
@@ -61,7 +61,7 @@ for an inferred length or `[count]` for a fixed length.
 
 A typed label can have an initial value without an explicit date:
 
-<!-- source: docs/data-types/data-labels.9t5 -->
+::source-embed{src="docs/data-types/data-labels.9t5"}
 
 All typed value labels are writable. Labels without a value type identify code
 entry points; there is no `const` keyword. Labels can be referenced before

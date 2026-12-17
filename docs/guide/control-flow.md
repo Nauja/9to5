@@ -17,7 +17,7 @@ and compare register. The machine has a fixed 128-frame return stack.
 This program branches around a call when `Value` is zero. Otherwise, it calls
 `Increment`, which updates the value and returns:
 
-<!-- example: docs/control-flow/branch-call-return.9t5 -->
+::source-example{src="docs/control-flow/branch-call-return.9t5"}
 
 Conditions support `==`, `!=`, `<`, `>`, `<=`, and `>=`; without an inline value, these compare against the value saved by `compare` or by the last inline handoff/consult comparison. To compare with zero using a relation, write an inline value (`if == 0`) or execute `compare 0` first. The `true` and `false` conditions directly test whether the current data pointer value is nonzero or zero. A false condition lets execution continue to the next instruction.
 

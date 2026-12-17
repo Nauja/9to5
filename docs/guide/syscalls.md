@@ -14,7 +14,7 @@ data stack. Clock and delay behavior for the CLI's `sleep`, `time`, and
 This example combines `print`, `println`, and `flush` to write text through
 the host I/O service:
 
-<!-- example: docs/syscalls/text-output.9t5 -->
+::source-example{src="docs/syscalls/text-output.9t5"}
 
 ## Text input and output
 

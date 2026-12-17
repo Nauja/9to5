@@ -31,7 +31,7 @@ with a comparison against 0. On return, the original comparison is restored:
 since `Value` is 3, the program prints `L`. Without saving the compare register
 in the return frame, it would compare against 0 and print `H` instead.
 
-<!-- example: docs/data-and-stack/compare-register.9t5 -->
+::source-example{src="docs/data-and-stack/compare-register.9t5"}
 
 ## Normal stack
 

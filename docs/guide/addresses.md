@@ -18,7 +18,7 @@ pointer to a typed value's payload.
 Here, the `Index` label selects an element of `Values`; `on` moves the data
 pointer to that element, and `book` writes through the resulting address:
 
-<!-- example: docs/addresses/indexed-value.9t5 -->
+::source-example{src="docs/addresses/indexed-value.9t5"}
 
 Numeric indices are unsigned seven-bit values (`0..127`), written in brackets,
 such as `Friday[2]`; a label inside brackets supplies a dynamic index, as in
@@ -39,7 +39,7 @@ The following example writes `300` through a `u14` view of two seven-bit
 fields. It then reads the same cells as a `u14` and reads the high field
 directly, printing `300` and `2`.
 
-<!-- example: docs/addresses/type-override.9t5 -->
+::source-example{src="docs/addresses/type-override.9t5"}
 
 `&` is a value form that returns the U14 address reached by an address path.
 For value labels and their fields, this is a RAM byte offset; for code labels,
@@ -58,7 +58,7 @@ not supported.
 This program stores `&Position` in a pointer, then updates the `x` field
 through that pointer:
 
-<!-- example: docs/addresses/pointer-path.9t5 -->
+::source-example{src="docs/addresses/pointer-path.9t5"}
 
 Instruction addresses start from labels; there are no host-date or cursor-
 relative address forms.

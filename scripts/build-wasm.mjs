@@ -7,6 +7,7 @@ const siteRoot = fileURLToPath(new URL('../', import.meta.url));
 const buildDir = path.resolve(siteRoot, process.env.CARGO_TARGET_DIR || 'target');
 const outputDir = path.join(siteRoot, 'public', 'wasm');
 const target = 'wasm32-unknown-unknown';
+const lowMemory = process.argv.includes('--low-memory');
 
 if (spawnSync('wasm-bindgen', ['--version'], { stdio: 'ignore' }).error?.code === 'ENOENT') {
   console.error('Install wasm-bindgen with cargo install wasm-bindgen-cli --version 0.2.100 --locked');
@@ -27,11 +28,21 @@ try {
     const cargoArgs = [
       command, '--locked', '-p', crate, '--target', target, '--release',
       ...flags, '--features', 'wasm',
+      ...(lowMemory ? ['--jobs', '1'] : []),
     ];
     execFileSync('cargo', cargoArgs, {
       cwd: siteRoot,
       // Browser workloads benefit from speed over the release profile's size optimization.
-      env: { ...process.env, CARGO_TARGET_DIR: targetDir, CARGO_PROFILE_RELEASE_OPT_LEVEL: '3' },
+      env: {
+        ...process.env,
+        CARGO_TARGET_DIR: targetDir,
+        CARGO_PROFILE_RELEASE_OPT_LEVEL: '3',
+        ...(lowMemory ? {
+          CARGO_BUILD_JOBS: '1',
+          CARGO_PROFILE_RELEASE_LTO: 'false',
+          CARGO_PROFILE_RELEASE_CODEGEN_UNITS: '16',
+        } : {}),
+      },
       stdio: 'inherit',
     });
 

@@ -43,7 +43,7 @@ const samples: SampleMeta[] = [
   {
     "slug": "docs/addresses/type-override",
     "name": "TypeOverride",
-    "blurb": "Interpret the same calendar cells through different types"
+    "blurb": "Interpret the same calendar cells through a different type"
   },
   {
     "slug": "docs/calendar-model/implicit-slots",
@@ -67,7 +67,7 @@ const samples: SampleMeta[] = [
   },
   {
     "slug": "docs/data-types/data-labels",
-    "name": "data-labels",
+    "name": "DataLabels",
     "blurb": ""
   },
   {
@@ -77,7 +77,7 @@ const samples: SampleMeta[] = [
   },
   {
     "slug": "docs/embed-on-the-web/highlighted-source",
-    "name": "highlighted-source",
+    "name": "HighlightedSource",
     "blurb": ""
   },
   {
@@ -134,6 +134,11 @@ const samples: SampleMeta[] = [
     "slug": "stack-verifier",
     "name": "StackVerifier",
     "blurb": "Demonstrate SCK stack verifier"
+  },
+  {
+    "slug": "time",
+    "name": "Time",
+    "blurb": "Print BCD time"
   }
 ];
 export default samples;

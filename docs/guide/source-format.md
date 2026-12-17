@@ -21,11 +21,11 @@ language and CLI do not assign them additional meaning.
 
 This header belongs to a minimal runnable schedule that demonstrates metadata:
 
-<!-- example: docs/source-format/metadata.9t5 -->
+::source-example{src="docs/source-format/metadata.9t5"}
 
 This program loads `Helpers` and calls its `Done` code label:
 
-<!-- source: docs/source-format/dependency-use.9t5 -->
+::source-embed{src="docs/source-format/dependency-use.9t5"}
 
 The `schedules` header lists source dependencies. Bare labels resolve in the
 current schedule first, then among explicitly exported global labels; use
@@ -61,12 +61,12 @@ continues on later workdays, skipping Saturday and Sunday.
 This eight-instruction program continues onto the next workday without another
 header:
 
-<!-- example: docs/source-format/multi-day.9t5 -->
+::source-example{src="docs/source-format/multi-day.9t5"}
 
 Labels and initial data values can be placed on a day header. A header with a
 value-bearing header cannot have instructions beneath it:
 
-<!-- source: docs/source-format/dated-value.9t5 -->
+::source-embed{src="docs/source-format/dated-value.9t5"}
 
 Labels are capitalized. Prefix a label with `_` to make it private to that
 schedule. A pointer label declares its target type before the name, for

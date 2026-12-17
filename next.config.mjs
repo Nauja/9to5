@@ -8,6 +8,7 @@ const nineToFiveAstRoot = path.resolve(dir, 'libs/9to5-ast');
 const nineToFiveSckRoot = path.resolve(dir, 'libs/9to5-sck');
 const editorRoot = path.resolve(dir, 'libs/react-9to5-editor');
 const playerRoot = path.resolve(dir, 'libs/react-9to5-player');
+const lowMemoryBuild = process.env.NINETO5_LOW_MEMORY === '1';
 // Set NEXT_PUBLIC_BASE_PATH (e.g. "/9to5") when deploying under a GitHub Pages project subpath.
 const basePath = process.env.NEXT_PUBLIC_BASE_PATH || '';
 // Keep `next build` output from replacing chunks used by a running dev server.
@@ -32,7 +33,7 @@ const DOWNLOAD_URL_SCK_WINDOWS =
 
 /** @type {import('next').NextConfig} */
 const nextConfig = {
-  experimental: { externalDir: true },
+  experimental: { externalDir: true, ...(lowMemoryBuild ? { cpus: 1 } : {}) },
   distDir,
   output: 'export',
   trailingSlash: true,
