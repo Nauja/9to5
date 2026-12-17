@@ -1,48 +1,80 @@
 //! Package and calendar serialization APIs, enabled by the `packer` feature.
 
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
 use nineto5_lang::Package;
 
 use crate::{
-    compile_packer_with_setup, compile_path_with_source_options, loader, Compiler, SyscallMapping,
+    compile_packer_with_setup, compile_path_with_source_options_and_syscalls, loader, Compiler,
+    SyscallMapping,
 };
+
+/// Options shared by package serialization and PNG output.
+#[derive(Debug, Clone, derive_builder::Builder)]
+#[builder(pattern = "owned", default)]
+pub struct PackOptions {
+    /// Home directory used to resolve `schedules:` dependencies.
+    #[builder(default, setter(strip_option))]
+    pub home_dir: Option<PathBuf>,
+    /// Include per-instruction source locations in the package.
+    #[builder(default = "true")]
+    pub include_source_map: bool,
+    /// Include the full source text in the package.
+    #[builder(default = "true")]
+    pub include_source: bool,
+    /// Embed the compiled package in a PNG instead of writing `.9t5c` bytes.
+    #[builder(default)]
+    pub as_png: bool,
+    /// Limit generated PNG artwork to the first month of the entry schedule.
+    #[builder(default)]
+    pub png_single_month: bool,
+    /// Host-defined source syscall names and IDs.
+    #[builder(default)]
+    pub syscalls: SyscallMapping,
+}
+
+impl Default for PackOptions {
+    fn default() -> Self {
+        Self {
+            home_dir: None,
+            include_source_map: true,
+            include_source: true,
+            as_png: false,
+            png_single_month: false,
+            syscalls: SyscallMapping::new(),
+        }
+    }
+}
+
+impl PackOptions {
+    /// Start configuring pack options with their defaults.
+    pub fn builder() -> PackOptionsBuilder {
+        PackOptionsBuilder::default()
+    }
+}
 
 /// Compile sources at `input_path` and serialize the fixed U14 calendar image
 /// followed by postcard source-map metadata (`.9t5c` / PNG `9to5` payload).
 #[cfg(feature = "packer")]
 pub fn pack_path(input_path: impl AsRef<Path>) -> Result<Vec<u8>> {
-    pack_path_with_home(input_path, None)
+    pack_path_with_options(input_path, &PackOptions::default())
 }
 
-/// Like [`pack_path`], with an optional home for `schedules:` lookup.
-#[cfg(feature = "packer")]
-pub fn pack_path_with_home(input_path: impl AsRef<Path>, home: Option<&Path>) -> Result<Vec<u8>> {
-    pack_path_with_options(input_path, home, true)
-}
-
-/// Like [`pack_path_with_home`], optionally including per-slot source maps.
+/// Compile sources at `input_path` using `options` and serialize the package.
 #[cfg(feature = "packer")]
 pub fn pack_path_with_options(
     input_path: impl AsRef<Path>,
-    home: Option<&Path>,
-    include_source_map: bool,
+    options: &PackOptions,
 ) -> Result<Vec<u8>> {
-    pack_path_with_source_options(input_path, home, include_source_map, true)
-}
-
-/// Like [`pack_path_with_options`], also controlling full schedule source storage.
-#[cfg(feature = "packer")]
-pub fn pack_path_with_source_options(
-    input_path: impl AsRef<Path>,
-    home: Option<&Path>,
-    include_source_map: bool,
-    include_source: bool,
-) -> Result<Vec<u8>> {
-    let calendar =
-        compile_path_with_source_options(input_path, home, include_source_map, include_source)?;
+    let calendar = compile_path_with_source_options_and_syscalls(
+        input_path,
+        options.home_dir.as_deref(),
+        options.include_source_map,
+        options.include_source,
+        options.syscalls.clone(),
+    )?;
     ensure_selected_profile_fits(&calendar)?;
     calendar.to_bytes().context("serializing Package")
 }
@@ -50,151 +82,46 @@ pub fn pack_path_with_source_options(
 /// Compile sources and write a `.9t5c` bytecode calendar to `output_path`.
 #[cfg(feature = "packer")]
 pub fn write_9to5(input_path: impl AsRef<Path>, output_path: impl AsRef<Path>) -> Result<()> {
-    write_9to5_with_home(input_path, output_path, None)
+    write_9to5_with_options(input_path, output_path, &PackOptions::default())
 }
 
-/// Like [`write_9to5`], with an optional home for `schedules:` lookup.
+/// Compile sources and write a `.9t5c` package using `options`.
 #[cfg(feature = "packer")]
-pub fn write_9to5_with_home(
+pub fn write_9to5_with_options(
     input_path: impl AsRef<Path>,
     output_path: impl AsRef<Path>,
-    home: Option<&Path>,
+    options: &PackOptions,
 ) -> Result<()> {
     let output_path = output_path.as_ref();
-    let bytes = pack_path_with_home(input_path, home)?;
+    let bytes = pack_path_with_options(input_path, options)?;
     write_bytes(output_path, &bytes)
 }
 
-/// Compile sources and write a `.9t5c` calendar, or a PNG containing the
-/// calendar embedded when `as_png` is true (`png` feature). In PNG mode, an
-/// existing `.9t5c` package is rendered directly without recompiling sources.
+/// Compile sources and write a `.9t5c` calendar or PNG using `options`.
+///
+/// In PNG mode, an existing `.9t5c` package is rendered directly without
+/// recompiling sources.
 #[cfg(feature = "packer")]
 pub fn write_pack(
     input_path: impl AsRef<Path>,
     output_path: impl AsRef<Path>,
-    as_png: bool,
+    options: &PackOptions,
 ) -> Result<()> {
-    write_pack_with_home(input_path, output_path, as_png, None)
+    write_pack_with_setup(input_path, output_path, options, |_| Ok(()))
 }
 
-/// Like [`write_pack`], with an optional home for `schedules:` lookup.
+/// Like [`write_pack`], allowing the host to configure the compiler before
+/// compilation (for example, by registering custom record types).
 #[cfg(feature = "packer")]
-pub fn write_pack_with_home(
+pub fn write_pack_with_setup(
     input_path: impl AsRef<Path>,
     output_path: impl AsRef<Path>,
-    as_png: bool,
-    home: Option<&Path>,
-) -> Result<()> {
-    write_pack_with_options(input_path, output_path, as_png, home, true)
-}
-
-/// Like [`write_pack_with_home`], optionally including per-slot source maps.
-#[cfg(feature = "packer")]
-pub fn write_pack_with_options(
-    input_path: impl AsRef<Path>,
-    output_path: impl AsRef<Path>,
-    as_png: bool,
-    home: Option<&Path>,
-    include_source_map: bool,
-) -> Result<()> {
-    write_pack_with_source_options(
-        input_path,
-        output_path,
-        as_png,
-        home,
-        include_source_map,
-        true,
-    )
-}
-
-/// Like [`write_pack_with_options`], also controlling full schedule source storage.
-#[cfg(feature = "packer")]
-pub fn write_pack_with_source_options(
-    input_path: impl AsRef<Path>,
-    output_path: impl AsRef<Path>,
-    as_png: bool,
-    home: Option<&Path>,
-    include_source_map: bool,
-    include_source: bool,
-) -> Result<()> {
-    write_pack_with_source_options_and_png_month_limit(
-        input_path,
-        output_path,
-        as_png,
-        home,
-        include_source_map,
-        include_source,
-        false,
-    )
-}
-
-/// Like [`write_pack_with_source_options`], optionally limiting PNG artwork to
-/// the first month of the entry schedule.
-#[cfg(feature = "packer")]
-pub fn write_pack_with_source_options_and_png_month_limit(
-    input_path: impl AsRef<Path>,
-    output_path: impl AsRef<Path>,
-    as_png: bool,
-    home: Option<&Path>,
-    include_source_map: bool,
-    include_source: bool,
-    png_single_month: bool,
-) -> Result<()> {
-    write_pack_with_source_options_and_png_month_limit_and_syscalls(
-        input_path,
-        output_path,
-        as_png,
-        home,
-        include_source_map,
-        include_source,
-        png_single_month,
-        SyscallMapping::new(),
-    )
-}
-
-/// Like [`write_pack_with_source_options_and_png_month_limit`], using syscall
-/// names supplied by the embedding host.
-#[cfg(feature = "packer")]
-pub fn write_pack_with_source_options_and_png_month_limit_and_syscalls(
-    input_path: impl AsRef<Path>,
-    output_path: impl AsRef<Path>,
-    as_png: bool,
-    home: Option<&Path>,
-    include_source_map: bool,
-    include_source: bool,
-    png_single_month: bool,
-    syscalls: SyscallMapping,
-) -> Result<()> {
-    write_pack_with_source_options_and_png_month_limit_and_setup(
-        input_path,
-        output_path,
-        as_png,
-        home,
-        include_source_map,
-        include_source,
-        png_single_month,
-        syscalls,
-        |_| Ok(()),
-    )
-}
-
-/// Like [`write_pack_with_source_options_and_png_month_limit_and_syscalls`],
-/// with a host hook for registering schedules and compiler options.
-#[cfg(feature = "packer")]
-pub fn write_pack_with_source_options_and_png_month_limit_and_setup(
-    input_path: impl AsRef<Path>,
-    output_path: impl AsRef<Path>,
-    as_png: bool,
-    home: Option<&Path>,
-    include_source_map: bool,
-    include_source: bool,
-    png_single_month: bool,
-    syscalls: SyscallMapping,
+    options: &PackOptions,
     setup: impl FnOnce(&mut Compiler) -> Result<()>,
 ) -> Result<()> {
     let input_path = input_path.as_ref();
     let output_path = output_path.as_ref();
-    if as_png {
+    if options.as_png {
         #[cfg(feature = "png")]
         {
             use nineto5_png::{calendar_to_png_with_month_limit, embed_calendar_buffer};
@@ -210,43 +137,40 @@ pub fn write_pack_with_source_options_and_png_month_limit_and_setup(
                 crate::unpack_path(path)
                     .with_context(|| format!("loading {}", input_path.display()))?
             } else {
-                let loader = loader::from_path_with_home(input_path, home)
+                let loader = loader::from_path_with_home(input_path, options.home_dir.as_deref())
                     .with_context(|| format!("opening {}", input_path.display()))?;
                 let calendar = compile_packer_with_setup(
                     loader,
-                    include_source_map,
-                    include_source,
-                    syscalls.clone(),
+                    options.include_source_map,
+                    options.include_source,
+                    options.syscalls.clone(),
                     setup,
                 )?;
                 ensure_selected_profile_fits(&calendar)?;
                 calendar
             };
-            let png_bytes = calendar_to_png_with_month_limit(&calendar, png_single_month)
-                .with_context(|| format!("rendering calendar for {}", input_path.display()))?;
+            let png_bytes =
+                calendar_to_png_with_month_limit(&calendar, options.png_single_month)
+                    .with_context(|| format!("rendering calendar for {}", input_path.display()))?;
             let embedded = embed_calendar_buffer(&png_bytes, &calendar)
                 .context("embedding .9t5c calendar into PNG")?;
             write_bytes(output_path, &embedded)
         }
         #[cfg(not(feature = "png"))]
         {
-            let _ = (
-                input_path,
-                output_path,
-                home,
-                include_source_map,
-                include_source,
-                png_single_month,
-                syscalls,
-                setup,
-            );
+            let _ = (input_path, output_path, options, setup);
             anyhow::bail!("PNG pack requires the nineto5-sck `png` feature");
         }
     } else {
-        let loader = loader::from_path_with_home(input_path, home)
+        let loader = loader::from_path_with_home(input_path, options.home_dir.as_deref())
             .with_context(|| format!("opening {}", input_path.display()))?;
-        let calendar =
-            compile_packer_with_setup(loader, include_source_map, include_source, syscalls, setup)?;
+        let calendar = compile_packer_with_setup(
+            loader,
+            options.include_source_map,
+            options.include_source,
+            options.syscalls.clone(),
+            setup,
+        )?;
         ensure_selected_profile_fits(&calendar)?;
         let bytes = calendar.to_bytes().context("serializing Package")?;
         write_bytes(output_path, &bytes)

@@ -1315,7 +1315,7 @@ dependencies = [
 
 [[package]]
 name = "nineto5-bf"
-version = "0.2.1"
+version = "0.3.0"
 dependencies = [
  "nineto5-core",
  "thiserror",
@@ -1389,7 +1389,7 @@ dependencies = [
 
 [[package]]
 name = "nineto5-png"
-version = "0.2.1"
+version = "0.3.0"
 dependencies = [
  "ab_glyph",
  "image",
