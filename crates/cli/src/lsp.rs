@@ -2,24 +2,27 @@
 //! The server reuses the language parser, compiler, and formatter rather than
 //! duplicating their syntax rules in the editor.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{hash_map::DefaultHasher, BTreeMap, BTreeSet};
+use std::hash::{Hash, Hasher};
 use std::io::{self, BufRead, Write};
 use std::path::{Path, PathBuf};
-use std::sync::{Mutex, OnceLock};
-use std::time::SystemTime;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{mpsc, Arc, Condvar, Mutex, OnceLock};
+use std::time::Duration;
 
 use nineto5_ast::{
     dump::format_schedule,
     parse_schedule,
     parser::{
         instruction_expected_args, is_label_name, is_record_field_type_name, parse_address,
-        parse_schedule_header, ParseError,
+        parse_schedule_header, ParseError, INSTRUCTION_COMPLETION_KEYWORDS,
     },
     AddressExpr, HeaderValue, RecordPathStep,
 };
 use nineto5_sck::{
-    schedule_name_from_slug, HomeScheduleLoader, HostFieldType, SourcePacker, StackInputAccess,
-    SyscallDefinition, SyscallMapping, SyscallStackInputType, SyscallStackValueType,
+    schedule_name_from_slug, HomeScheduleLoader, HostFieldType, LoadedSchedule, Packer,
+    PackerError, SourcePacker, StackInputAccess, SyscallDefinition, SyscallMapping,
+    SyscallStackInputType, SyscallStackValueType,
 };
 use serde_json::{json, Value};
 
@@ -28,6 +31,7 @@ struct Document {
     text: String,
     version: i64,
     types: TypeCatalog,
+    symbols: Vec<Symbol>,
 }
 
 #[derive(Clone)]
@@ -38,6 +42,7 @@ struct Symbol {
     end: usize,
     kind: u32,
     detail: String,
+    container: Option<String>,
 }
 
 #[derive(Clone)]
@@ -68,8 +73,7 @@ struct DependencyTypeInfo {
 }
 
 struct CachedDiskTypeInfo {
-    modified: SystemTime,
-    length: u64,
+    fingerprint: u64,
     info: DependencyTypeInfo,
 }
 
@@ -82,6 +86,7 @@ impl Document {
         // from the last valid edit.
         let types = parsed_type_catalog(&text).unwrap_or_else(builtin_type_catalog);
         Self {
+            symbols: symbols(&text),
             text,
             version,
             types,
@@ -90,13 +95,64 @@ impl Document {
 }
 
 pub fn run() -> anyhow::Result<()> {
-    let stdin = io::stdin();
+    enum Incoming {
+        Message(Value),
+        Error(String),
+        Eof,
+    }
+
+    let (incoming_tx, incoming_rx) = mpsc::channel();
+    std::thread::spawn(move || {
+        let stdin = io::stdin();
+        let mut input = stdin.lock();
+        loop {
+            match read_message(&mut input) {
+                Ok(Some(message)) => {
+                    if incoming_tx.send(Incoming::Message(message)).is_err() {
+                        break;
+                    }
+                }
+                Ok(None) => {
+                    let _ = incoming_tx.send(Incoming::Eof);
+                    break;
+                }
+                Err(error) => {
+                    let _ = incoming_tx.send(Incoming::Error(error.to_string()));
+                    break;
+                }
+            }
+        }
+    });
+
+    let (diagnostics_tx, diagnostics_rx) = mpsc::channel::<DiagnosticUpdate>();
+    let generation = Arc::new(AtomicU64::new(0));
+    let diagnostic_queue = Arc::new(DiagnosticQueue::default());
+    spawn_diagnostic_worker(diagnostic_queue.clone(), diagnostics_tx, generation.clone());
+
     let stdout = io::stdout();
-    let mut input = stdin.lock();
     let mut output = stdout.lock();
     let mut documents = BTreeMap::<String, Document>::new();
 
-    while let Some(message) = read_message(&mut input)? {
+    loop {
+        while let Ok(update) = diagnostics_rx.try_recv() {
+            if update.generation != generation.load(Ordering::SeqCst) {
+                continue;
+            }
+            send(
+                &mut output,
+                json!({
+                    "jsonrpc":"2.0",
+                    "method":"textDocument/publishDiagnostics",
+                    "params":{"uri":update.uri,"version":update.version,"diagnostics":update.diagnostics}
+                }),
+            )?;
+        }
+        let message = match incoming_rx.recv_timeout(Duration::from_millis(20)) {
+            Ok(Incoming::Message(message)) => message,
+            Ok(Incoming::Error(error)) => anyhow::bail!("reading LSP message: {error}"),
+            Ok(Incoming::Eof) | Err(mpsc::RecvTimeoutError::Disconnected) => break,
+            Err(mpsc::RecvTimeoutError::Timeout) => continue,
+        };
         let method = message
             .get("method")
             .and_then(Value::as_str)
@@ -130,7 +186,7 @@ pub fn run() -> anyhow::Result<()> {
                     let text = string(document, "text");
                     let version = document.get("version").and_then(Value::as_i64).unwrap_or(0);
                     documents.insert(uri.clone(), Document::new(text, version));
-                    publish_diagnostics(&mut output, &uri, documents.get(&uri).unwrap())?;
+                    schedule_diagnostics(&diagnostic_queue, &generation, &documents);
                 }
             }
             "textDocument/didChange" => {
@@ -143,10 +199,20 @@ pub fn run() -> anyhow::Result<()> {
                         .and_then(|change| change.get("text"))
                         .and_then(Value::as_str)
                     {
-                        let version = document.get("version").and_then(Value::as_i64).unwrap_or(0);
+                        let current_version = documents
+                            .get(&uri)
+                            .map(|current| current.version)
+                            .unwrap_or(-1);
+                        let version = document
+                            .get("version")
+                            .and_then(Value::as_i64)
+                            .unwrap_or_else(|| current_version.saturating_add(1));
+                        if version <= current_version {
+                            continue;
+                        }
                         let doc = Document::new(text.to_owned(), version);
                         documents.insert(uri.clone(), doc.clone());
-                        publish_diagnostics(&mut output, &uri, &doc)?;
+                        schedule_diagnostics(&diagnostic_queue, &generation, &documents);
                     }
                 }
             }
@@ -156,10 +222,14 @@ pub fn run() -> anyhow::Result<()> {
                     .and_then(Value::as_str)
                     .unwrap_or_default();
                 documents.remove(uri);
+                schedule_diagnostics(&diagnostic_queue, &generation, &documents);
                 send(
                     &mut output,
                     json!({"jsonrpc":"2.0","method":"textDocument/publishDiagnostics","params":{"uri":uri,"diagnostics":[]}}),
                 )?;
+            }
+            "workspace/didChangeWatchedFiles" => {
+                schedule_diagnostics(&diagnostic_queue, &generation, &documents);
             }
             "textDocument/completion" => {
                 let (uri, doc, line, character) = request_document(&params, &documents);
@@ -183,22 +253,20 @@ pub fn run() -> anyhow::Result<()> {
                 let result = doc.and_then(|doc| {
                     dependency_target(&documents, &uri, &doc.text, line, character)
                         .map(|target| target.location())
-                        .or_else(|| definition(&uri, &doc.text, line, character))
+                        .or_else(|| definition(&uri, doc, &documents, line, character))
                 });
                 respond(&mut output, id, result.unwrap_or(Value::Null))?;
             }
             "textDocument/references" => {
                 let (uri, doc, line, character) = request_document(&params, &documents);
                 let result = doc
-                    .map(|doc| references(&uri, &doc.text, line, character))
+                    .map(|doc| references(&uri, doc, &documents, line, character))
                     .unwrap_or_default();
                 respond(&mut output, id, Value::Array(result))?;
             }
             "textDocument/documentSymbol" => {
                 let (uri, doc, _, _) = request_document(&params, &documents);
-                let result = doc
-                    .map(|doc| document_symbols(&doc.text))
-                    .unwrap_or_default();
+                let result = doc.map(document_symbols).unwrap_or_default();
                 respond(&mut output, id, Value::Array(result))?;
                 let _ = uri;
             }
@@ -215,11 +283,103 @@ pub fn run() -> anyhow::Result<()> {
                 respond(&mut output, id, Value::Array(edits))?;
                 let _ = uri;
             }
-            _ if id.is_some() => respond(&mut output, id, Value::Null)?,
+            _ if id.is_some() => send(
+                &mut output,
+                json!({
+                    "jsonrpc":"2.0",
+                    "id":id,
+                    "error":{"code":-32601,"message":format!("method not found: {method}")}
+                }),
+            )?,
             _ => {}
         }
     }
     Ok(())
+}
+
+#[derive(Clone)]
+struct DiagnosticJob {
+    generation: u64,
+    documents: BTreeMap<String, Document>,
+}
+
+struct DiagnosticUpdate {
+    generation: u64,
+    uri: String,
+    version: i64,
+    diagnostics: Vec<Value>,
+}
+
+#[derive(Default)]
+struct DiagnosticQueue {
+    latest: Mutex<Option<DiagnosticJob>>,
+    ready: Condvar,
+}
+
+fn schedule_diagnostics(
+    queue: &DiagnosticQueue,
+    generation: &AtomicU64,
+    documents: &BTreeMap<String, Document>,
+) {
+    let current = generation.fetch_add(1, Ordering::SeqCst) + 1;
+    *queue.latest.lock().expect("diagnostic queue poisoned") = Some(DiagnosticJob {
+        generation: current,
+        documents: documents.clone(),
+    });
+    queue.ready.notify_one();
+}
+
+fn spawn_diagnostic_worker(
+    queue: Arc<DiagnosticQueue>,
+    updates: mpsc::Sender<DiagnosticUpdate>,
+    generation: Arc<AtomicU64>,
+) {
+    std::thread::spawn(move || loop {
+        let mut pending = queue.latest.lock().expect("diagnostic queue poisoned");
+        while pending.is_none() {
+            pending = queue
+                .ready
+                .wait(pending)
+                .expect("diagnostic queue poisoned");
+        }
+        let mut job = pending.take().expect("pending diagnostic job");
+        loop {
+            let (next, timeout) = queue
+                .ready
+                .wait_timeout(pending, Duration::from_millis(120))
+                .expect("diagnostic queue poisoned");
+            pending = next;
+            if let Some(newer) = pending.take() {
+                job = newer;
+            } else if timeout.timed_out() {
+                break;
+            }
+        }
+        drop(pending);
+        if generation.load(Ordering::SeqCst) != job.generation {
+            continue;
+        }
+        for (uri, document) in &job.documents {
+            if generation.load(Ordering::SeqCst) != job.generation {
+                break;
+            }
+            let diagnostics = diagnostics_for(uri, document, &job.documents);
+            if generation.load(Ordering::SeqCst) != job.generation {
+                break;
+            }
+            if updates
+                .send(DiagnosticUpdate {
+                    generation: job.generation,
+                    uri: uri.clone(),
+                    version: document.version,
+                    diagnostics,
+                })
+                .is_err()
+            {
+                return;
+            }
+        }
+    });
 }
 
 fn read_message(reader: &mut impl BufRead) -> io::Result<Option<Value>> {
@@ -294,7 +454,11 @@ fn request_document<'a>(
     (uri, doc, line, character)
 }
 
-fn publish_diagnostics(writer: &mut impl Write, uri: &str, doc: &Document) -> io::Result<()> {
+fn diagnostics_for(
+    uri: &str,
+    doc: &Document,
+    documents: &BTreeMap<String, Document>,
+) -> Vec<Value> {
     let mut diagnostics = Vec::new();
     match parse_schedule(doc.text.as_bytes()) {
         Ok(_) if uri.starts_with("nineto5-package-source:") => {
@@ -308,7 +472,7 @@ fn publish_diagnostics(writer: &mut impl Write, uri: &str, doc: &Document) -> io
             let result = if let Some(root) = file_path.as_deref().and_then(std::path::Path::parent)
             {
                 nineto5_sck::compile_packer_with_setup(
-                    nineto5_sck::SourcePacker::from_source(root, &doc.text),
+                    OverlayPacker::new(root, &doc.text, documents),
                     &nineto5_host::compiler::compile_options(),
                     |compiler| {
                         nineto5_host::compiler::configure_compiler(compiler)?;
@@ -356,6 +520,43 @@ fn publish_diagnostics(writer: &mut impl Write, uri: &str, doc: &Document) -> io
                             "message":diagnostic.message
                         }));
                     }
+                    let dependency_errors = batch.diagnostics.iter().filter(|diagnostic| {
+                        schedule
+                            .as_deref()
+                            .is_some_and(|schedule| diagnostic.schedule != schedule)
+                    });
+                    for diagnostic in dependency_errors {
+                        let related =
+                            documents
+                                .iter()
+                                .find_map(|(dependency_uri, dependency_doc)| {
+                                    (schedule_name_for_document(dependency_uri, dependency_doc)
+                                .as_deref()
+                                == Some(diagnostic.schedule.as_str()))
+                            .then(|| json!({
+                                "location":{
+                                    "uri":dependency_uri,
+                                    "range":source_range(
+                                        &dependency_doc.text,
+                                        diagnostic.location.line_no.saturating_sub(1) as usize,
+                                        diagnostic.location.column as usize,
+                                        diagnostic.location.length as usize,
+                                    )
+                                },
+                                "message":diagnostic.message
+                            }))
+                                });
+                        let mut item = json!({
+                            "range":{"start":{"line":0,"character":0},"end":{"line":0,"character":1}},
+                            "severity":1,
+                            "source":"9to5",
+                            "message":format!("dependency {}: {}", diagnostic.schedule, diagnostic.message)
+                        });
+                        if let Some(related) = related {
+                            item["relatedInformation"] = json!([related]);
+                        }
+                        diagnostics.push(item);
+                    }
                 } else if let Some(error) =
                     error.downcast_ref::<nineto5_sck::StackVerificationError>()
                 {
@@ -388,10 +589,90 @@ fn publish_diagnostics(writer: &mut impl Write, uri: &str, doc: &Document) -> io
             diagnostics.push(json!({"range":{"start":offset_position(&doc.text,start),"end":offset_position(&doc.text,end)},"severity":1,"source":"9to5","message":error.to_string()}));
         }
     }
-    send(
-        writer,
-        json!({"jsonrpc":"2.0","method":"textDocument/publishDiagnostics","params":{"uri":uri,"version":doc.version,"diagnostics":diagnostics}}),
-    )
+    diagnostics
+}
+
+fn schedule_name_for_document(uri: &str, doc: &Document) -> Option<String> {
+    parse_schedule_header(doc.text.as_bytes())
+        .ok()
+        .map(|header| header.name)
+        .filter(|name| !name.is_empty())
+        .or_else(|| {
+            url::Url::parse(uri)
+                .ok()?
+                .to_file_path()
+                .ok()?
+                .file_name()?
+                .to_str()
+                .map(schedule_name_from_slug)
+        })
+}
+
+struct OverlayPacker {
+    source: SourcePacker,
+    overlays: BTreeMap<PathBuf, String>,
+}
+
+impl OverlayPacker {
+    fn new(root: &Path, entry: &str, documents: &BTreeMap<String, Document>) -> Self {
+        let overlays = documents
+            .iter()
+            .filter_map(|(uri, document)| {
+                url::Url::parse(uri)
+                    .ok()?
+                    .to_file_path()
+                    .ok()
+                    .map(|path| (normalize_path(path), document.text.clone()))
+            })
+            .collect();
+        Self {
+            source: SourcePacker::from_source(root, entry),
+            overlays,
+        }
+    }
+
+    fn open_schedule(&self, path: &Path) -> Option<Result<LoadedSchedule, PackerError>> {
+        let source = self.overlays.get(&normalize_path(path))?.clone();
+        Some(
+            parse_schedule(source.as_bytes())
+                .map(|schedule| LoadedSchedule { schedule, source })
+                .map_err(|error| PackerError::SourceDecode(error.to_string())),
+        )
+    }
+}
+
+impl Packer for OverlayPacker {
+    fn load_entry_schedule_header(
+        &mut self,
+    ) -> Result<nineto5_ast::SourceScheduleHeader, PackerError> {
+        self.source.load_entry_schedule_header()
+    }
+
+    fn entry_schedule_name_hint(&self) -> Option<String> {
+        self.source.entry_schedule_name_hint()
+    }
+
+    fn load_entry_schedule(&mut self) -> Result<LoadedSchedule, PackerError> {
+        self.source.load_entry_schedule()
+    }
+
+    fn load_schedule(&mut self, name: &str) -> Result<LoadedSchedule, PackerError> {
+        if let Some(path) = self.source.local_dependency_path(name)? {
+            if let Some(schedule) = self.open_schedule(&path) {
+                return schedule;
+            }
+        }
+        if let Some(path) = HomeScheduleLoader::new().dependency_path(name)? {
+            if let Some(schedule) = self.open_schedule(&path) {
+                return schedule;
+            }
+        }
+        self.source.load_schedule(name)
+    }
+}
+
+fn normalize_path(path: impl AsRef<Path>) -> PathBuf {
+    std::fs::canonicalize(path.as_ref()).unwrap_or_else(|_| path.as_ref().to_path_buf())
 }
 
 fn scalar_column_to_utf16(line: &str, column: usize) -> usize {
@@ -478,6 +759,7 @@ fn word_at(text: &str, line: usize, character: usize) -> Option<(String, usize, 
 fn symbols(text: &str) -> Vec<Symbol> {
     let mut symbols = Vec::new();
     let mut in_record = false;
+    let mut record_name = None;
     for (line_no, line) in text.lines().enumerate() {
         let trimmed = line.trim();
         if trimmed.is_empty() || trimmed.starts_with('#') {
@@ -490,7 +772,8 @@ fn symbols(text: &str) -> Vec<Symbol> {
                 .strip_prefix("record ")
                 .map(|s| s.trim_end_matches(':').trim())
             {
-                add_symbol(&mut symbols, line, line_no, name, 5, "record type");
+                add_symbol(&mut symbols, line, line_no, name, 5, "record type", None);
+                record_name = Some(name.to_owned());
             }
             continue;
         }
@@ -506,13 +789,22 @@ fn symbols(text: &str) -> Vec<Symbol> {
             if let (Some(kind), Some(name)) = (parts.next(), parts.next()) {
                 if parts.next().is_none() {
                     let detail = format!("record field: {kind}");
-                    add_symbol(&mut symbols, line, line_no, name, 8, &detail);
+                    add_symbol(
+                        &mut symbols,
+                        line,
+                        line_no,
+                        name,
+                        8,
+                        &detail,
+                        record_name.clone(),
+                    );
                 }
             }
             continue;
         }
         if indent == 0 {
             in_record = false;
+            record_name = None;
         }
         if trimmed.ends_with(':') {
             let heading = trimmed
@@ -521,7 +813,15 @@ fn symbols(text: &str) -> Vec<Symbol> {
                 .last()
                 .unwrap_or_default();
             if !heading.is_empty() {
-                add_symbol(&mut symbols, line, line_no, heading, 13, "schedule label");
+                add_symbol(
+                    &mut symbols,
+                    line,
+                    line_no,
+                    heading,
+                    13,
+                    "schedule label",
+                    None,
+                );
             }
         } else {
             let declaration = line.split(['=', '#']).next().unwrap_or("").trim_end();
@@ -532,7 +832,7 @@ fn symbols(text: &str) -> Vec<Symbol> {
                     && words.next().is_none_or(|year| year.parse::<i32>().is_ok())
                 {
                     let detail = format!("data label: {kind}");
-                    add_symbol(&mut symbols, declaration, line_no, name, 13, &detail);
+                    add_symbol(&mut symbols, declaration, line_no, name, 13, &detail, None);
                 }
             }
         }
@@ -547,27 +847,23 @@ fn add_symbol(
     name: &str,
     kind: u32,
     detail: &str,
+    container: Option<String>,
 ) {
-    let Some(start) = line
+    let Some(start_byte) = line
         .strip_suffix(name)
         .map(str::len)
         .or_else(|| line.find(name))
     else {
         return;
     };
-    if symbols
-        .iter()
-        .any(|item| item.name == name && item.kind == kind)
-    {
-        return;
-    }
     symbols.push(Symbol {
         name: name.to_owned(),
         line: line_no,
-        start,
-        end: start + name.len(),
+        start: line[..start_byte].encode_utf16().count(),
+        end: line[..start_byte + name.len()].encode_utf16().count(),
         kind,
         detail: detail.to_owned(),
+        container,
     });
 }
 
@@ -781,7 +1077,10 @@ fn dependency_target(
             .is_none_or(|library| name.eq_ignore_ascii_case(library))
         {
             let symbol = if let Some(label) = label {
-                symbols(&source)
+                documents
+                    .get(uri.as_str())
+                    .map(|document| document.symbols.clone())
+                    .unwrap_or_else(|| symbols(&source))
                     .into_iter()
                     .find(|symbol| symbol.kind == 13 && symbol.name == label)?
             } else {
@@ -822,15 +1121,27 @@ fn dependency_name_symbol(source: &str, name: &str) -> Symbol {
         end,
         kind: 2,
         detail: "dependency schedule".to_owned(),
+        container: None,
     }
 }
 
-fn document_symbols(text: &str) -> Vec<Value> {
-    symbols(text).into_iter().map(|symbol| json!({
-        "name":symbol.name,"kind":symbol.kind,"detail":symbol.detail,
-        "range":{"start":{"line":symbol.line,"character":symbol.start},"end":{"line":symbol.line,"character":symbol.end}},
-        "selectionRange":{"start":{"line":symbol.line,"character":symbol.start},"end":{"line":symbol.line,"character":symbol.end}}
-    })).collect()
+fn document_symbols(document: &Document) -> Vec<Value> {
+    document
+        .symbols
+        .iter()
+        .cloned()
+        .map(|symbol| {
+            let mut item = json!({
+                "name":symbol.name,"kind":symbol.kind,"detail":symbol.detail,
+                "range":{"start":{"line":symbol.line,"character":symbol.start},"end":{"line":symbol.line,"character":symbol.end}},
+                "selectionRange":{"start":{"line":symbol.line,"character":symbol.start},"end":{"line":symbol.line,"character":symbol.end}}
+            });
+            if let Some(container) = symbol.container {
+                item["containerName"] = json!(container);
+            }
+            item
+        })
+        .collect()
 }
 
 fn type_catalog(text: &str) -> TypeCatalog {
@@ -988,21 +1299,21 @@ fn type_environment(
 }
 
 fn cached_dependency_type_info(path: &Path, dependency: &str) -> Option<DependencyTypeInfo> {
-    let metadata = std::fs::metadata(path).ok()?;
-    let modified = metadata.modified().unwrap_or(SystemTime::UNIX_EPOCH);
-    let length = metadata.len();
+    let source = std::fs::read_to_string(path).ok()?;
+    let mut hasher = DefaultHasher::new();
+    source.hash(&mut hasher);
+    let fingerprint = hasher.finish();
     let cache = DISK_TYPE_CATALOGS.get_or_init(|| Mutex::new(BTreeMap::new()));
     if let Some(info) = cache
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner())
         .get(path)
-        .filter(|cached| cached.modified == modified && cached.length == length)
+        .filter(|cached| cached.fingerprint == fingerprint)
         .map(|cached| cached.info.clone())
     {
         return Some(info);
     }
 
-    let source = std::fs::read_to_string(path).ok()?;
     let header = parse_schedule_header(source.as_bytes()).ok()?;
     let info = DependencyTypeInfo {
         name: if header.name.is_empty() {
@@ -1019,8 +1330,7 @@ fn cached_dependency_type_info(path: &Path, dependency: &str) -> Option<Dependen
         .insert(
             path.to_path_buf(),
             CachedDiskTypeInfo {
-                modified,
-                length,
+                fingerprint,
                 info: info.clone(),
             },
         );
@@ -1214,6 +1524,33 @@ fn contextual_field_items(
     )
 }
 
+fn field_owner_at(
+    text: &str,
+    line: usize,
+    start: usize,
+    environment: &TypeEnvironment,
+) -> Option<String> {
+    let source_line = line_at(text, line)?;
+    let cursor = byte_offset_at_utf16_column(source_line, start);
+    let prefix = source_line[..cursor].trim_end();
+    let (before_separator, dereference) = if let Some(before) = prefix.strip_suffix("->") {
+        (before, true)
+    } else if let Some(before) = prefix.strip_suffix('.') {
+        (before, false)
+    } else {
+        return None;
+    };
+    let address = parse_address(path_suffix(before_separator).trim().as_bytes())?;
+    let mut shape = resolve_address_type(&address, environment)?;
+    if dereference {
+        if !matches!(shape.wrappers.first(), Some(TypeWrapper::Pointer)) {
+            return None;
+        }
+        shape.wrappers.remove(0);
+    }
+    shape.wrappers.is_empty().then_some(shape.name)
+}
+
 fn field_hover(
     text: &str,
     line: usize,
@@ -1301,39 +1638,11 @@ fn completions(
                 .map(|(name, fields)| record_type_completion(name, fields)),
         );
     } else if words.is_empty() || (words.len() == 1 && !prefix.ends_with(char::is_whitespace)) {
-        const INSTRUCTIONS: &[&str] = &[
-            "on",
-            "book",
-            "overbook",
-            "underbook",
-            "recur",
-            "settle",
-            "inc",
-            "dec",
-            "compare",
-            "dispatch",
-            "free",
-            "merge",
-            "shift",
-            "halt",
-            "return",
-            "handoff",
-            "consult",
-            "swap",
-            "shelve",
-            "unshelve",
-            "discard",
-            "not",
-            "flip",
-            "only-or",
-            "only-and",
-            "roll",
-            "by",
-            "if",
-            "as",
-            "record",
-        ];
-        candidates.extend(INSTRUCTIONS.iter().map(|name| instruction_completion(name)));
+        candidates.extend(
+            INSTRUCTION_COMPLETION_KEYWORDS
+                .iter()
+                .map(|name| instruction_completion(name)),
+        );
         candidates.extend(
             lsp_builtin_syscalls()
                 .iter()
@@ -1345,7 +1654,7 @@ fn completions(
                 .iter()
                 .map(|(name, definition)| syscall_completion(name, definition)),
         );
-        candidates.extend(label_completion_items(text, &environment));
+        candidates.extend(label_completion_items(&document.symbols, &environment));
     } else if words.first().is_some_and(|word| {
         matches!(
             *word,
@@ -1367,7 +1676,7 @@ fn completions(
                 | "unshelve"
         )
     }) {
-        candidates.extend(label_completion_items(text, &environment));
+        candidates.extend(label_completion_items(&document.symbols, &environment));
     }
     candidates
         .into_iter()
@@ -1412,9 +1721,10 @@ fn inside_record_declaration(text: &str, target_line: usize) -> bool {
     false
 }
 
-fn label_completion_items(text: &str, environment: &TypeEnvironment) -> Vec<Value> {
-    let mut items: Vec<_> = symbols(text)
-        .into_iter()
+fn label_completion_items(symbols: &[Symbol], environment: &TypeEnvironment) -> Vec<Value> {
+    let mut items: Vec<_> = symbols
+        .iter()
+        .cloned()
         .filter(|symbol| symbol.kind == 13)
         .map(|symbol| {
             let documentation = if let Some(kind) = symbol.detail.strip_prefix("data label: ") {
@@ -1491,12 +1801,50 @@ fn instruction_completion(name: &str) -> Value {
         .map(str::to_owned)
         .or_else(|| expected.map(|arguments| format!("Expected arguments: {arguments}.")))
         .unwrap_or_else(|| format!("`{name}` is a 9to5 language keyword."));
+    let insert_text = instruction_snippet(name);
     json!({
         "label":name,
         "kind":14,
         "detail":detail,
-        "documentation":{"kind":"markdown","value":documentation}
+        "documentation":{"kind":"markdown","value":documentation},
+        "insertText":insert_text,
+        "insertTextFormat":2
     })
+}
+
+fn instruction_snippet(name: &str) -> String {
+    let snippet = match name {
+        "on" => "on ${1:address}",
+        "book" => "book ${1:value}",
+        "overbook" | "underbook" => name,
+        "free" => "free ${1:value}",
+        "shelve" => "shelve ${1:value}",
+        "recur" => "recur ${1:value}",
+        "compare" => "compare ${1:value}",
+        "dispatch" => "dispatch ${1:syscall}",
+        "inc" => "inc ${1:address}",
+        "dec" => "dec ${1:address}",
+        "swap" => "swap ${1:address}",
+        "settle" => "settle ${1:address}",
+        "merge" => "merge ${1:value}",
+        "shift" => "shift by ${1:count}",
+        "halt" | "return" => "${1:condition}",
+        "handoff" | "consult" => "${1:address} if ${2:condition}",
+        "unshelve" => "unshelve ${1:address}",
+        "if" => "if ${1:condition}",
+        "as" => "as ${1:Type}",
+        "record" => "record ${1:Name}:\n  ${2:Type} ${3:field}",
+        "by" => "by ${1:count}",
+        "discard" | "not" | "flip" | "only-or" | "only-and" | "roll" => name,
+        _ => name,
+    };
+    if matches!(name, "halt" | "return") {
+        format!("{name} if ${{1:condition}}")
+    } else if matches!(name, "handoff" | "consult") {
+        format!("{name} {snippet}")
+    } else {
+        snippet.to_owned()
+    }
 }
 
 fn syscall_completion(name: &str, definition: &SyscallDefinition) -> Value {
@@ -1606,8 +1954,10 @@ fn hover(
     let text = &document.text;
     let environment = type_environment(uri, document, documents);
     let (word, start, end) = word_at(text, line, character)?;
-    let symbol = symbols(text)
-        .into_iter()
+    let symbol = document
+        .symbols
+        .iter()
+        .cloned()
         .filter(|symbol| symbol.name == word)
         .max_by_key(|symbol| {
             (
@@ -1793,34 +2143,253 @@ fn keyword_help(word: &str) -> Option<&'static str> {
     })
 }
 
-fn definition(uri: &str, text: &str, line: usize, character: usize) -> Option<Value> {
+fn definition(
+    uri: &str,
+    document: &Document,
+    documents: &BTreeMap<String, Document>,
+    line: usize,
+    character: usize,
+) -> Option<Value> {
+    let text = &document.text;
     let (word, _, _) = word_at(text, line, character)?;
-    let symbol = symbols(text)
-        .into_iter()
-        .find(|symbol| symbol.name == word)?;
+    let declarations = document
+        .symbols
+        .iter()
+        .cloned()
+        .filter(|symbol| symbol.name == word)
+        .collect::<Vec<_>>();
+    let environment = type_environment(uri, document, documents);
+    let field_container =
+        field_owner_at(text, line, word_at(text, line, character)?.1, &environment);
+    let symbol = field_container
+        .as_ref()
+        .and_then(|container| {
+            declarations.iter().find(|symbol| {
+                symbol.kind == 8 && symbol.container.as_deref() == Some(container.as_str())
+            })
+        })
+        .or_else(|| {
+            declarations.iter().find(|symbol| {
+                symbol.line == line && (symbol.start..symbol.end).contains(&character)
+            })
+        })
+        .or_else(|| {
+            declarations
+                .iter()
+                .filter(|symbol| symbol.line <= line)
+                .max_by_key(|symbol| (symbol.line, symbol.start))
+        })
+        .or_else(|| declarations.first())?;
     Some(
         json!({"uri":uri,"range":{"start":{"line":symbol.line,"character":symbol.start},"end":{"line":symbol.line,"character":symbol.end}}}),
     )
 }
 
-fn references(uri: &str, text: &str, line: usize, character: usize) -> Vec<Value> {
-    let Some((word, _, _)) = word_at(text, line, character) else {
+fn references(
+    uri: &str,
+    document: &Document,
+    documents: &BTreeMap<String, Document>,
+    line: usize,
+    character: usize,
+) -> Vec<Value> {
+    let Some((word, word_start, _)) = word_at(&document.text, line, character) else {
         return Vec::new();
     };
-    let mut locations = Vec::new();
-    for (line_no, source_line) in text.lines().enumerate() {
-        for (start, _) in source_line.match_indices(&word) {
-            let before = source_line[..start].chars().next_back();
-            let after = source_line[start + word.len()..].chars().next();
-            if before.is_some_and(|ch| ch.is_alphanumeric() || ch == '_')
-                || after.is_some_and(|ch| ch.is_alphanumeric() || ch == '_')
-            {
-                continue;
+
+    if let Some(target) = dependency_target(documents, uri, &document.text, line, character) {
+        let target_uri = target.uri.to_string();
+        let target_text = documents
+            .get(&target_uri)
+            .map(|document| document.text.clone())
+            .or_else(|| std::fs::read_to_string(target.uri.to_file_path().ok()?).ok());
+        let mut locations = target_text
+            .as_deref()
+            .map(|text| code_identifier_locations(&target_uri, text, &target.symbol.name))
+            .unwrap_or_default();
+        if target.symbol.kind == 13 {
+            for (open_uri, open_doc) in documents {
+                locations.extend(qualified_identifier_locations(
+                    open_uri,
+                    &open_doc.text,
+                    &target.library,
+                    &target.symbol.name,
+                ));
             }
-            locations.push(json!({"uri":uri,"range":{"start":{"line":line_no,"character":start},"end":{"line":line_no,"character":start + word.len()}}}));
+        } else if target.symbol.kind == 2 {
+            locations.push(target.location());
+            let names = [target.library.clone(), target.library.to_lowercase()];
+            for (open_uri, open_doc) in documents {
+                for (line_no, source_line) in open_doc.text.lines().enumerate() {
+                    for character in 0..=source_line.encode_utf16().count() {
+                        if let Some((_, start, end)) =
+                            schedule_list_reference(&open_doc.text, line_no, character, &names)
+                        {
+                            locations.push(json!({"uri":open_uri,"range":{"start":{"line":line_no,"character":start},"end":{"line":line_no,"character":end}}}));
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+        return unique_locations(locations);
+    }
+
+    let mut locations = code_identifier_locations(uri, &document.text, &word);
+    let local_label = document.symbols.iter().any(|symbol| {
+        symbol.name == word && symbol.kind == 13 && symbol.detail.starts_with("data label:")
+    });
+    if local_label {
+        if let Some(library) = schedule_name_for_document(uri, document) {
+            for (open_uri, open_doc) in documents {
+                locations.extend(qualified_identifier_locations(
+                    open_uri,
+                    &open_doc.text,
+                    &library,
+                    &word,
+                ));
+            }
+        }
+    }
+    let environment = type_environment(uri, document, documents);
+    if let Some(container) = field_owner_at(&document.text, line, word_start, &environment) {
+        let field_declarations = document
+            .symbols
+            .iter()
+            .cloned()
+            .filter(|symbol| {
+                symbol.kind == 8
+                    && symbol.name == word
+                    && symbol.container.as_deref() == Some(container.as_str())
+            })
+            .map(|symbol| (symbol.line, symbol.start))
+            .collect::<BTreeSet<_>>();
+        return unique_locations(
+            locations
+                .into_iter()
+                .filter(|location| {
+                    let at_line = location
+                        .pointer("/range/start/line")
+                        .and_then(Value::as_u64)
+                        .unwrap_or(0) as usize;
+                    let at_start = location
+                        .pointer("/range/start/character")
+                        .and_then(Value::as_u64)
+                        .unwrap_or(0) as usize;
+                    field_declarations.contains(&(at_line, at_start))
+                        || field_owner_at(&document.text, at_line, at_start, &environment)
+                            .as_deref()
+                            == Some(container.as_str())
+                })
+                .collect(),
+        );
+    }
+    unique_locations(locations)
+}
+
+fn code_identifier_locations(uri: &str, text: &str, name: &str) -> Vec<Value> {
+    text.lines()
+        .enumerate()
+        .flat_map(|(line_no, line)| {
+            code_identifiers(line)
+                .into_iter()
+                .filter(move |(token, _, _)| token == name)
+                .map(move |(_, start, end)| {
+                    json!({"uri":uri,"range":{"start":{"line":line_no,"character":start},"end":{"line":line_no,"character":end}}})
+                })
+        })
+        .collect()
+}
+
+fn qualified_identifier_locations(uri: &str, text: &str, library: &str, label: &str) -> Vec<Value> {
+    let mut locations = Vec::new();
+    for (line_no, line) in text.lines().enumerate() {
+        let tokens = code_identifiers(line);
+        for pair in tokens.windows(2) {
+            if pair[0].0 == library
+                && pair[1].0 == label
+                && line[pair[0].2..pair[1].1].trim() == "."
+            {
+                locations.push(json!({"uri":uri,"range":{"start":{"line":line_no,"character":pair[1].1},"end":{"line":line_no,"character":pair[1].2}}}));
+            }
         }
     }
     locations
+}
+
+fn code_identifiers(line: &str) -> Vec<(String, usize, usize)> {
+    let mut identifiers = Vec::new();
+    let mut quoted = None;
+    let mut escaped = false;
+    let mut start = None;
+    for (byte, ch) in line.char_indices() {
+        if let Some(delimiter) = quoted {
+            if escaped {
+                escaped = false;
+            } else if ch == '\\' {
+                escaped = true;
+            } else if ch == delimiter {
+                quoted = None;
+            }
+            continue;
+        }
+        if ch == '#' {
+            break;
+        }
+        if matches!(ch, '\'' | '"') {
+            if let Some(begin) = start.take() {
+                push_identifier(line, begin, byte, &mut identifiers);
+            }
+            quoted = Some(ch);
+            continue;
+        }
+        if ch.is_alphanumeric() || matches!(ch, '_' | '-') {
+            start.get_or_insert(byte);
+        } else if let Some(begin) = start.take() {
+            push_identifier(line, begin, byte, &mut identifiers);
+        }
+    }
+    if let Some(begin) = start {
+        push_identifier(line, begin, line.len(), &mut identifiers);
+    }
+    identifiers
+}
+
+fn push_identifier(line: &str, start: usize, end: usize, output: &mut Vec<(String, usize, usize)>) {
+    let value = &line[start..end];
+    output.push((
+        value.to_owned(),
+        line[..start].encode_utf16().count(),
+        line[..end].encode_utf16().count(),
+    ));
+}
+
+fn unique_locations(locations: Vec<Value>) -> Vec<Value> {
+    let mut seen = BTreeSet::new();
+    locations
+        .into_iter()
+        .filter(|location| {
+            let key = (
+                location
+                    .pointer("/uri")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default()
+                    .to_owned(),
+                location
+                    .pointer("/range/start/line")
+                    .and_then(Value::as_u64)
+                    .unwrap_or(0),
+                location
+                    .pointer("/range/start/character")
+                    .and_then(Value::as_u64)
+                    .unwrap_or(0),
+                location
+                    .pointer("/range/end/character")
+                    .and_then(Value::as_u64)
+                    .unwrap_or(0),
+            );
+            seen.insert(key)
+        })
+        .collect()
 }
 
 #[cfg(test)]
@@ -1899,8 +2468,15 @@ mod tests {
             .unwrap()
             .find("Position")
             .unwrap();
-        let location =
-            definition("file:///demo.9t5", text, position_line, position_column + 2).unwrap();
+        let document = Document::new(text.to_owned(), 1);
+        let location = definition(
+            "file:///demo.9t5",
+            &document,
+            &BTreeMap::new(),
+            position_line,
+            position_column + 2,
+        )
+        .unwrap();
         assert_eq!(location["range"]["start"]["line"], 5);
     }
 

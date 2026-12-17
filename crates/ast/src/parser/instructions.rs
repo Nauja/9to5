@@ -14,6 +14,43 @@ use super::address::address_parser;
 use super::util::{keyword, keyword_ws, parse_rewind, rich_to_parse_error, ws, ws_opt, PErr};
 use super::value::value_parser;
 
+/// Top-level instruction words and modifiers offered by editor completions.
+///
+/// Keep this list alongside the parser's instruction grammar so language
+/// clients do not need to maintain a separate keyword catalog.
+pub const INSTRUCTION_COMPLETION_KEYWORDS: &[&str] = &[
+    "on",
+    "book",
+    "overbook",
+    "underbook",
+    "recur",
+    "settle",
+    "inc",
+    "dec",
+    "compare",
+    "dispatch",
+    "free",
+    "merge",
+    "shift",
+    "halt",
+    "return",
+    "handoff",
+    "consult",
+    "swap",
+    "shelve",
+    "unshelve",
+    "discard",
+    "not",
+    "flip",
+    "only-or",
+    "only-and",
+    "roll",
+    "by",
+    "if",
+    "as",
+    "record",
+];
+
 /// Expected argument forms for an instruction keyword.
 ///
 /// Returns `None` for words that are not standalone instructions or modifiers.

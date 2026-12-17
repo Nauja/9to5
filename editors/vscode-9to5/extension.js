@@ -229,6 +229,8 @@ async function formatSource(context, executable, source, sourceName) {
 
 async function startLanguageServer(context) {
   const { LanguageClient } = require('vscode-languageclient/node');
+  const scheduleWatcher = vscode.workspace.createFileSystemWatcher('**/*.9t5');
+  context.subscriptions.push(scheduleWatcher);
   const serverOptions = {
     command: await analyzerPath(context),
     args: [],
@@ -241,10 +243,13 @@ async function startLanguageServer(context) {
     '9to5-language-server',
     '9to5 Language Server',
     serverOptions,
-    { documentSelector: [
-      { scheme: 'file', language: '9to5' },
-      { scheme: PACKAGE_SOURCE_SCHEME, language: '9to5' },
-    ] },
+    {
+      documentSelector: [
+        { scheme: 'file', language: '9to5' },
+        { scheme: PACKAGE_SOURCE_SCHEME, language: '9to5' },
+      ],
+      synchronize: { fileEvents: scheduleWatcher },
+    },
   );
   context.subscriptions.push(languageClient);
   await languageClient.start();
