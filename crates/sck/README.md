@@ -155,20 +155,17 @@ and schedule loader through the library API:
 
 ```rust
 use nineto5_sck::{
-    compile_path_with_source_options_and_syscalls, load_path, pack_path, unpack_path, Compiler,
+    compile_path_with_options, load_path, pack_path, unpack_path, CompileOptions, Compiler,
     HomeScheduleLoader, SourcePacker, SyscallMapping,
 };
 use nineto5_lang::{Machine, MachineOptions};
 
 // Compile sources from a path (`$NINETO5_HOME/schedules` supplies dependencies).
 // Provide the host mapping if the schedule uses named syscalls.
-let compiled_package = compile_path_with_source_options_and_syscalls(
-    "path/to/schedule.9t5",
-    None,
-    true,
-    true,
-    SyscallMapping::new(), // Replace with the host's configured mapping.
-)?;
+let options = CompileOptions::builder()
+    .syscalls(SyscallMapping::new()) // Replace with the host's configured mapping.
+    .build()?;
+let compiled_package = compile_path_with_options("path/to/schedule.9t5", &options)?;
 let mut machine = Machine::from_bytecode_calendar(compiled_package, MachineOptions);
 machine.run();
 

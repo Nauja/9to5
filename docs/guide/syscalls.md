@@ -66,13 +66,10 @@ syscalls.insert_typed(
     ],
     Vec::new(),
 );
-let package = nineto5_sck::compile_path_with_source_options_and_syscalls(
-    "path/to/program.9t5",
-    None,
-    true,
-    true,
-    syscalls,
-)?;
+let options = nineto5_sck::CompileOptions::builder()
+    .syscalls(syscalls)
+    .build()?;
+let package = nineto5_sck::compile_path_with_options("path/to/program.9t5", &options)?;
 ```
 
 The host must also dispatch ID `48` and implement the declared stack behavior.

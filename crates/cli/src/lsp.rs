@@ -309,17 +309,13 @@ fn publish_diagnostics(writer: &mut impl Write, uri: &str, doc: &Document) -> io
             {
                 nineto5_sck::compile_packer_with_setup(
                     nineto5_sck::SourcePacker::from_source(root, &doc.text),
-                    true,
-                    true,
-                    crate::compiler::builtin_syscall_mapping(),
+                    &crate::compiler::compile_options(),
                     crate::compiler::configure_compiler,
                 )
             } else {
                 nineto5_sck::compile_packer_with_setup(
                     nineto5_sck::MemPacker::new(&doc.text, BTreeMap::new()),
-                    true,
-                    true,
-                    crate::compiler::builtin_syscall_mapping(),
+                    &crate::compiler::compile_options(),
                     crate::compiler::configure_compiler,
                 )
             };

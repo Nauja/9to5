@@ -97,11 +97,6 @@ pub struct PackArgs {
 impl PackArgs {
     /// Resolve the output path, pack using `syscalls`, and print `wrote …` on success.
     pub fn run(self, syscalls: SyscallMapping) -> Result<()> {
-        self.run_with_syscalls(syscalls)
-    }
-
-    /// Like [`Self::run`]. Kept as a descriptive alias for existing callers.
-    pub fn run_with_syscalls(self, syscalls: SyscallMapping) -> Result<()> {
         self.run_with_compiler_setup(syscalls, |_| Ok(()))
     }
 
@@ -475,8 +470,12 @@ impl InfoArgs {
         if matches!(extension.as_str(), "9t5" | "b" | "bf" | "ook") {
             let packer = nineto5_sck::packer_from_path(path)
                 .with_context(|| format!("opening {}", path.display()))?;
+            let compile_options = nineto5_sck::CompileOptions {
+                syscalls,
+                ..nineto5_sck::CompileOptions::default()
+            };
             let package =
-                nineto5_sck::compile_packer_with_setup(packer, true, true, syscalls, |compiler| {
+                nineto5_sck::compile_packer_with_setup(packer, &compile_options, |compiler| {
                     crate::compiler::configure_compiler(compiler)?;
                     setup(compiler)
                 })

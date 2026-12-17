@@ -348,9 +348,7 @@ impl Runtime {
             #[cfg(feature = "sck")]
             ScheduleInput::Text(text) => nineto5_sck::compile_packer_with_setup(
                 SourcePacker::from_source(root.clone(), text).with_home(root),
-                true,
-                true,
-                crate::compiler::builtin_syscall_mapping(),
+                &crate::compiler::compile_options(),
                 crate::compiler::configure_compiler,
             )?,
             #[cfg(not(feature = "sck"))]

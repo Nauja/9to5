@@ -35,12 +35,14 @@ fn embedded_calendar(out_dir: &Path) {
             if let Some(home) = env::var_os("NINETO5_HOME") {
                 watch_schedule_sources(&PathBuf::from(home).join("schedules"));
             }
-            nineto5_sck::compile_path_with_source_options_and_syscalls(
+            nineto5_sck::compile_path_with_options(
                 &path,
-                None,
-                false,
-                false,
-                nineto5_cli::compiler::builtin_syscall_mapping(),
+                &nineto5_sck::CompileOptions {
+                    include_source_map: false,
+                    include_source: false,
+                    syscalls: nineto5_cli::compiler::builtin_syscall_mapping(),
+                    ..nineto5_sck::CompileOptions::default()
+                },
             )
             .unwrap_or_else(|error| {
                 panic!(
