@@ -2,11 +2,10 @@
 use crate::{
     host_services::{BriefQueue, CliReader, CliWriter},
     slot_for_program_counter,
-    syscalls::CliSyscallHandler,
-    value_format::format_value_at,
 };
 use anyhow::{anyhow, bail, Context, Result};
 use nineto5_core::CalendarDay;
+use nineto5_host::value_format::format_value_at;
 use nineto5_lang::{
     CalendarType, Machine, MachineOptions, MachineStatus, Memory, Package, SourceMap, Stack,
 };
@@ -101,7 +100,7 @@ struct Session {
     package_source: Option<String>,
     source_map: SourceMap,
     machine: Machine<Package>,
-    handler: CliSyscallHandler,
+    handler: crate::host_services::CliSyscallHandler<CliReader, CliWriter>,
     output: Arc<Mutex<Vec<String>>>,
     executable_lines: HashSet<u64>,
     breakpoints: HashSet<u64>,
@@ -129,8 +128,11 @@ impl Session {
         } else {
             nineto5_sck::compile_packer_with_setup(
                 packer_from_path_with_home(&program, None)?,
-                &crate::compiler::compile_options(),
-                crate::compiler::configure_compiler,
+                &nineto5_host::compiler::compile_options(),
+                |compiler| {
+                    nineto5_host::compiler::configure_compiler(compiler)?;
+                    Ok(())
+                },
             )?
         };
         let source_map = std::mem::take(&mut package.source_map);
@@ -174,7 +176,11 @@ impl Session {
         let output = Arc::new(Mutex::new(Vec::new()));
         let reader = CliReader::new(input);
         let writer = CliWriter::new(Arc::clone(&output));
-        let handler = CliSyscallHandler::new(reader, writer, &source_map);
+        let handler = crate::host_services::build_cli_syscall_handler(
+            reader,
+            writer,
+            Some(source_map.clone()),
+        );
         Ok(Self {
             program,
             package_source,

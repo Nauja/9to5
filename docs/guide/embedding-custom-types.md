@@ -8,11 +8,19 @@ whenever compiled calendars and hosts exchange values.
 
 ## Register a record with SCK
 
-Enable SCK's `packer` feature, then register the host record before adding
-schedule source. Field types use `HostFieldType` values; SCK calculates field
-offsets and the record's payload span. These host configuration APIs use
-descriptors and layout metadata instead of SCK's compile-time `TypeExpr`
-representation.
+Enable `nineto5-host`'s `sck` and `packer` features, then register the host
+record before adding schedule source. Add `nineto5-sck` as a direct dependency
+when calling its compiler API. Field types use `HostFieldType` values; SCK
+calculates field offsets and the record's payload span. These host configuration
+APIs use descriptors and layout metadata instead of SCK's compile-time
+`TypeExpr` representation.
+
+```toml
+[dependencies]
+nineto5-lang = { version = "0.3", default-features = false, features = ["alloc", "source-map"] }
+nineto5-host = { version = "0.3", features = ["sck", "packer"] }
+nineto5-sck = { version = "0.3", default-features = false }
+```
 
 Convert primitive descriptors with `.into()`. Use `HostFieldType::Array {
 element, length }` for fixed-size arrays and
@@ -48,9 +56,10 @@ compiler.syscall_mapping = Some(syscalls);
 
 This mapping is host-provided compiler metadata. SCK does not define a builtin
 syscall enum or assume that a name has a fixed ID or stack effect. The runtime
-host must implement the same ID and contract. The CLI exposes its standard ID
-enum and default mapping from `nineto5_cli::syscall::Syscall` and
-`nineto5_cli::compiler::builtin_syscall_mapping()`; a host can extend or
+host must implement the same ID and contract. `nineto5-host` exposes the
+standard ID enum as `nineto5_host::syscall::Syscall`; the host crate's
+`sck` feature provides the default mapping from
+`nineto5_host::compiler::builtin_syscall_mapping()`. A host can extend or
 reconfigure that mapping before compiling. Hosts with their own syscall set
 can start from `SyscallMapping::new()` instead.
 
@@ -71,10 +80,10 @@ Tags are part of the host and schedule ABI:
 - Tag 11 is the generic record representation for records declared in source.
 - Tags 12–16383 are available for host-defined record types.
 
-SCK does not reserve tag 12 or assign meaning to any host tag. The CLI assigns
-tag 12 to its `Bcd` record because its built-in `time` syscall returns that
-type. Other hosts can assign tag 12 to a different record shape. Each host
-record tag must be unique in a compiler session and its runtime registry. A
+SCK does not reserve tag 12 or assign meaning to any host tag. The standard
+`nineto5-host` runtime assigns tag 12 to its `Bcd` record because its builtin
+`time` syscall returns that type. Other hosts can assign tag 12 to a different
+record shape. Each host record tag must be unique in a compiler session and its runtime registry. A
 compiled calendar only needs a type-table entry for types used by its labels or
 other used types. The table index is local to that calendar; the tag is the
 stable host identity.
@@ -221,10 +230,9 @@ not register a source-level name or field layout from a descriptor alone, so cal
 the record. A bare `Compiler::builder()` does not assign or reserve primitive
 indices; each host must provide all nine primitive descriptors in
 `builtin_types`. Primitive indices can be above 8, with skipped indices kept
-empty. The CLI's
-`nineto5_cli::compiler::configure_compiler` helper selects its own primitive
-mapping and registers the `Bcd` layout used by the CLI's `time` syscall; SCK
-itself has no such host-specific registration.
+empty. The host's `nineto5_host::compiler::configure_compiler` helper selects
+the standard primitive mapping and registers the `Bcd` layout used by the
+builtin `time` syscall; SCK itself has no such host-specific registration.
 
 The host can then use the current stack API in its syscall handler. `pop_value`
 checks the descriptor and decodes the payload; `push_value` writes a value back
@@ -285,10 +293,10 @@ marker for formatting; `decode_value_from` constructs an erased
 syscall handling, a print registry is not required: the syscall can decode it
 through `Stack::pop_value::<PositionType>()`.
 
-## CLI Bcd example
+## Builtin Bcd example
 
-The CLI's `time` syscall demonstrates a host-provided record. The CLI crate
-provides its `Bcd` value, `BcdType` marker, and custom type registry. It pushes
+The builtin `time` syscall demonstrates a host-provided record. The host crate
+provides the `Bcd` value, `BcdType` marker, and custom type registry. It pushes
 a `Bcd` record using tag 12 and stores `second`, `minute`, and `hour` in that order,
 each as packed BCD in a `u7`. For example, 23:45:59 is encoded as `0x59`,
 `0x45`, and `0x23`. Hosts without a wall clock can report a runtime error for

@@ -26,8 +26,6 @@ pub mod return_stack;
 pub mod schedule;
 #[cfg(feature = "alloc")]
 pub mod source_map;
-#[cfg(feature = "embedded")]
-pub mod spi;
 #[cfg(feature = "alloc")]
 pub mod stack;
 #[cfg(feature = "alloc")]
@@ -89,8 +87,6 @@ pub use source_map::SourceMap;
 pub use source_map::{
     RecordField, RecordType, SourceMapDay, SourceMapInstruction, SourceMapLabel, SourceMapSlot,
 };
-#[cfg(feature = "embedded")]
-pub use spi::{SdBlockDevice, SdMemory, SpiMemory, SpiZeroMemory, SD_BLOCK_SIZE};
 #[cfg(feature = "alloc")]
 pub use stack::Stack;
 #[cfg(feature = "alloc")]

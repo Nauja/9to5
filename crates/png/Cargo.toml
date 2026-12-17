@@ -7,6 +7,9 @@ license = "MIT"
 documentation = "https://docs.rs/nineto5-png"
 homepage.workspace = true
 repository.workspace = true
+readme = "README.md"
+keywords = ["9to5", "png", "calendar", "encoding"]
+categories = ["encoding", "multimedia::images"]
 
 [features]
 default = ["std"]

@@ -133,7 +133,7 @@ impl PackArgs {
             &output,
             &pack_options.build()?,
             |compiler| {
-                crate::compiler::configure_compiler(compiler)?;
+                nineto5_host::compiler::configure_compiler(compiler)?;
                 setup(compiler)
             },
         )?;
@@ -439,7 +439,10 @@ pub struct InfoArgs {
 impl InfoArgs {
     /// Compile source inputs when needed, then print entry and schedule metadata.
     pub fn run(self) -> Result<()> {
-        self.run_with_compiler_setup(crate::compiler::builtin_syscall_mapping(), |_| Ok(()))
+        self.run_with_compiler_setup(
+            nineto5_host::compiler::builtin_syscall_mapping(),
+            |_| Ok(()),
+        )
     }
 
     /// Like [`Self::run`], while allowing an embedding host to register global
@@ -476,7 +479,7 @@ impl InfoArgs {
             };
             let package =
                 nineto5_sck::compile_packer_with_setup(packer, &compile_options, |compiler| {
-                    crate::compiler::configure_compiler(compiler)?;
+                    nineto5_host::compiler::configure_compiler(compiler)?;
                     setup(compiler)
                 })
                 .with_context(|| format!("compiling {}", path.display()))?;
@@ -2119,15 +2122,6 @@ fn label_kind_name(
         return "<invalid-type>".to_owned();
     };
     match kind.tag() {
-        CalendarTypeTag::Label => "label".to_owned(),
-        CalendarTypeTag::Bool => "bool".to_owned(),
-        CalendarTypeTag::Char => "char".to_owned(),
-        CalendarTypeTag::U7 => "u7".to_owned(),
-        CalendarTypeTag::I7 => "i7".to_owned(),
-        CalendarTypeTag::U14 => "u14".to_owned(),
-        CalendarTypeTag::Type => "type".to_owned(),
-        CalendarTypeTag::I14 => "i14".to_owned(),
-        CalendarTypeTag::F14 => "f14".to_owned(),
         CalendarTypeTag::Pointer => {
             let target = kind.pointer_target().unwrap_or_default();
             format!("{}*", label_kind_name(u14::from(target), types, records))
@@ -2140,6 +2134,7 @@ fn label_kind_name(
                 array_length_for_cli(index, u14::from(element), types),
             )
         }
+        _ if kind.is_primitive() => kind.tag().name().to_owned(),
         _ if kind.is_record() => record_name_for_kind(index, kind, records),
         _ => "<invalid-type>".to_owned(),
     }

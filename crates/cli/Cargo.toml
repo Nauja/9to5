@@ -7,12 +7,15 @@ license = "MIT"
 documentation = "https://docs.rs/nineto5-cli"
 homepage.workspace = true
 repository.workspace = true
+readme = "README.md"
+keywords = ["9to5", "cli", "calendar", "schedule"]
+categories = ["command-line-utilities", "development-tools"]
 
 [features]
 default = ["std", "clap", "tui", "sck"]
-std = ["nineto5-core/std", "nineto5-lang/std", "dep:anyhow", "dep:serde_json"]
-embedded = ["nineto5-lang/embedded", "dep:embedded-hal", "dep:embedded-io"]
-compiler = ["std", "dep:nineto5-sck", "nineto5-sck/packer"]
+std = ["nineto5-core/std", "nineto5-lang/std", "nineto5-host/std", "dep:anyhow", "dep:serde_json"]
+embedded = ["nineto5-host/embedded", "dep:embedded-hal", "dep:embedded-io"]
+compiler = ["std", "nineto5-host/sck", "dep:nineto5-sck", "nineto5-sck/packer"]
 clap = ["std", "dep:clap"]
 tui = ["clap", "dep:crossterm", "dep:ratatui"]
 sck = [
@@ -35,6 +38,7 @@ embedded-hal = { workspace = true, optional = true }
 embedded-io = { workspace = true, optional = true }
 nineto5-core = { workspace = true, default-features = false }
 nineto5-lang = { workspace = true, default-features = false, features = ["alloc", "source-map"] }
+nineto5-host = { workspace = true, default-features = false, features = ["source-map"] }
 num_enum.workspace = true
 nineto5-sck = { workspace = true, default-features = false, features = ["std", "png"], optional = true }
 nineto5-ast = { workspace = true, default-features = false, features = ["std", "yaml", "parser"], optional = true }

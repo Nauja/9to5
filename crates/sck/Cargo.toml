@@ -7,6 +7,9 @@ license = "MIT"
 documentation = "https://docs.rs/nineto5-sck"
 homepage.workspace = true
 repository.workspace = true
+readme = "README.md"
+keywords = ["9to5", "compiler", "schedule", "calendar"]
+categories = ["compilers", "development-tools"]
 
 [features]
 default = ["std", "png", "net", "bf", "packer"]

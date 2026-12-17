@@ -7,7 +7,6 @@ use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
 use crate::host_services::{BriefQueue, CliReader, CliWriter};
-use crate::syscalls::CliSyscallHandler;
 use nineto5_core::u14;
 use nineto5_lang::{CalendarType, Machine, MachineOptions, MachineStatus, Memory};
 use nineto5_lang::{Package, SourceMap, WORK_START};
@@ -15,7 +14,7 @@ use nineto5_lang::{Package, SourceMap, WORK_START};
 use nineto5_sck::SourcePacker;
 
 type CliMachine = Machine<Package>;
-type CliHandler = CliSyscallHandler;
+type CliHandler = crate::host_services::CliSyscallHandler<CliReader, CliWriter>;
 
 #[derive(Debug)]
 pub enum ScheduleInput {
@@ -348,8 +347,11 @@ impl Runtime {
             #[cfg(feature = "sck")]
             ScheduleInput::Text(text) => nineto5_sck::compile_packer_with_setup(
                 SourcePacker::from_source(root.clone(), text).with_home(root),
-                &crate::compiler::compile_options(),
-                crate::compiler::configure_compiler,
+                &nineto5_host::compiler::compile_options(),
+                |compiler| {
+                    nineto5_host::compiler::configure_compiler(compiler)?;
+                    Ok(())
+                },
             )?,
             #[cfg(not(feature = "sck"))]
             ScheduleInput::Text(_) => {
@@ -587,7 +589,11 @@ impl Runtime {
         let reader = CliReader::new(Arc::clone(&self.input_queue));
         let writer = CliWriter::new(Arc::clone(&self.print_sink));
         let source_map = &self.loaded.as_ref().unwrap().package.source_map;
-        let handler = CliSyscallHandler::new(reader, writer, source_map);
+        let handler = crate::host_services::build_cli_syscall_handler(
+            reader,
+            writer,
+            Some(source_map.clone()),
+        );
         let machine = Machine::from_bytecode_calendar(calendar, MachineOptions);
         let loaded = self.loaded.as_mut().unwrap();
         loaded.machine = Some(machine);

@@ -49,15 +49,16 @@ with mutable access to the machine, then returns the result to
 `complete_pending_syscall`. This leaves the host free to wait for asynchronous
 work before dispatching. The language crate does not assign syscall names or
 IDs and does not provide syscall service traits; hosts define those and keep
-their compiler mapping aligned with runtime dispatch. Platform-specific
-syscall IDs, handlers, and I/O services are provided by host crates such as
-`nineto5-cli`. A `Package` carries the selected calendar image together with
-source-map metadata for tools that need source locations.
+their compiler mapping aligned with runtime dispatch. The shared builtin
+syscall IDs, handlers, I/O services, and embedded memory backends are provided
+by `nineto5-host`; `nineto5-cli` builds on that host crate. A `Package`
+carries the selected calendar image together with source-map metadata for
+tools that need source locations.
 
 The runtime is `no_std` capable. Enable `alloc` for the machine and calendar
 types; enable `std` for standard-library host integrations. The `source-map`
-feature enables source locations. The `embedded` feature enables the
-embedded-hal memory adapters and SD-card support.
+feature enables source locations. Embedded SPI and SD-card memory adapters
+are provided by [`nineto5-host`](../host/README.md).
 
 ## Runtime benchmark
 

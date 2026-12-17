@@ -1,4 +1,4 @@
-//! CLI-provided syscall dispatch and builtin behavior.
+//! Shared syscall dispatch and builtin behavior.
 
 use super::bcd::Bcd;
 use super::gpio::{GpioService, NullGpioService};

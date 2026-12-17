@@ -13,22 +13,23 @@ and [host integrations](display.md) are working examples.
 
 ## 1. Add the runtime dependency
 
-Add `nineto5-lang` for the machine and `nineto5-cli` for the shared builtin
-syscall services and dispatcher. The CLI crate has an `embedded` feature for
-`no_std` targets; Pico and WebAssembly use this same implementation with their
-own service adapters.
+Add `nineto5-lang` for the machine and `nineto5-host` for the shared builtin
+syscall services and dispatcher. The host crate has `std`, `source-map`,
+`embedded`, and SCK integration features; Pico and WebAssembly use the shared
+host runtime with their own service adapters.
 
 ```toml
 [dependencies]
 nineto5-lang = { path = "../lang", default-features = false, features = ["alloc"] }
-nineto5-cli = { path = "../cli", default-features = false, features = ["embedded"] }
+nineto5-host = { path = "../host", default-features = false, features = ["embedded"] }
 ```
 
-If the host compiles 9to5 source or loads SCK packages, it will also need the
-appropriate compiler or package crate. Keep that choice separate from the
-runtime integration when the host only needs to execute precompiled calendars.
-Enable `nineto5-cli`'s `compiler` feature to use its SCK dependency and standard
-syscall mapping; use `sck` when building the CLI's command-line tools.
+If the host compiles 9to5 source, enable `nineto5-host`'s `sck` feature. It
+provides the shared SCK configuration and builtin syscall mapping. The host
+also exposes SCK's optional `parser`, `png`, `net`, `packer`, and `bf` features;
+`net` and `packer` include parsing, while `bf` includes packing. Add a direct
+`nineto5-sck` dependency when calling the SCK APIs yourself. A host that only
+executes precompiled calendars can leave all SCK features disabled.
 The language crate does not define syscall names, IDs, or service traits; it
 only reports a numeric dispatch request to the host.
 
@@ -49,10 +50,15 @@ The CLI and Pico examples show different loading strategies: the CLI loads a
 package for a desktop process, while Pico can load from an SD card or embed a
 calendar in firmware.
 
+For embedded SPI storage, enable `nineto5-host`'s `embedded` feature and use
+`nineto5_host::spi::{SpiMemory, SpiZeroMemory, SdMemory}`. These backends
+implement the language crate's `Memory` trait; SPI and SD-card support is a
+host concern, so `nineto5-lang` has no SPI module or embedded SPI feature.
+
 ## 3. Implement host services
 
 `BuiltinSyscallHandlerBuilder` needs print, read, GPIO, and time services.
-Implement the service traits from `nineto5_cli::syscall` that match the host's
+Implement the service traits from `nineto5_host::syscall` that match the host's
 capabilities:
 
 - `PrintService` formats typed values and handles trace output; `ReadService`
@@ -86,13 +92,15 @@ no-device behavior.
 ## 4. Add host-specific syscalls when needed
 
 The language crate defines the small `SyscallHandler` dispatch contract. The
-CLI crate owns the standard `Syscall` ID enum, builtin handler, and compiler
-mapping. SCK itself has no builtin syscall list: source names, numeric IDs,
-and stack contracts come from the host. When compiling with SCK, pass the same
-mapping whose IDs your runtime handler implements. For the CLI mapping, start
-with `nineto5_cli::compiler::builtin_syscall_mapping()` and extend or change
-it as needed. A host that adds IDs can wrap the CLI handler; check host IDs
-first, then delegate unknown IDs so CLI builtins continue to work:
+`nineto5-host` crate owns the standard `Syscall` ID enum, builtin handler, and
+service traits. The `nineto5-host` `sck` feature provides the matching
+source mapping and type configuration. SCK itself has no builtin syscall list:
+source names, numeric IDs, and stack contracts come from the host. When
+compiling with SCK, pass the same mapping whose IDs your runtime handler
+implements. Start with `nineto5_host::compiler::builtin_syscall_mapping()` and
+extend or change it as needed. A host that adds IDs can wrap the shared
+handler; check host IDs first, then delegate unknown IDs so the builtins
+continue to work:
 
 ```rust,ignore
 struct HostSyscalls<P, R, G, T> {

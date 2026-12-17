@@ -35,15 +35,15 @@ fn embedded_calendar(out_dir: &Path) {
             if let Some(home) = env::var_os("NINETO5_HOME") {
                 watch_schedule_sources(&PathBuf::from(home).join("schedules"));
             }
-            nineto5_sck::compile_path_with_options(
-                &path,
-                &nineto5_sck::CompileOptions {
-                    include_source_map: false,
-                    include_source: false,
-                    syscalls: nineto5_cli::compiler::builtin_syscall_mapping(),
-                    ..nineto5_sck::CompileOptions::default()
-                },
-            )
+            let options = nineto5_sck::CompileOptions {
+                include_source_map: false,
+                include_source: false,
+                ..nineto5_host::compiler::compile_options()
+            };
+            nineto5_sck::compile_path_with_setup(&path, &options, |compiler| {
+                nineto5_host::compiler::configure_compiler(compiler)?;
+                Ok(())
+            })
             .unwrap_or_else(|error| {
                 panic!(
                     "failed to compile embedded schedule {}: {error:#}",

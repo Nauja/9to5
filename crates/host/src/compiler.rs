@@ -1,13 +1,22 @@
-//! Compiler configuration supplied by the CLI host.
+//! Compiler configuration shared by hosts using the builtin syscall ABI.
 
-use crate::syscall::{bcd::BCD_TYPE_NAME, Syscall, BCD_TAG};
+use crate::syscall::{Syscall, BCD_TAG};
+use alloc::{string::String, string::ToString};
 use nineto5_lang::CalendarTypeDescriptor;
 use nineto5_sck::{
     CompileOptions, Compiler, HostFieldType, SyscallMapping, SyscallStackEffect, SyscallStackInput,
     SyscallStackValueType,
 };
 
-/// Compile options configured for this host's built-in syscalls.
+/// Failure while registering the standard host's compiler types.
+#[derive(Debug, thiserror::Error)]
+#[error("could not register builtin host record `{record}`: {message}")]
+pub struct CompilerConfigurationError {
+    record: &'static str,
+    message: String,
+}
+
+/// Compile options configured for the standard host's builtin syscalls.
 pub fn compile_options() -> CompileOptions {
     CompileOptions {
         syscalls: builtin_syscall_mapping(),
@@ -15,37 +24,28 @@ pub fn compile_options() -> CompileOptions {
     }
 }
 
-/// Primitive descriptors emitted by the CLI host. Indices 0 through 8 are the
-/// CLI host's chosen assignment; SCK recognizes primitive tags independently
-/// of their assigned indices.
-pub fn primitive_calendar_types() -> [CalendarTypeDescriptor; 9] {
-    [
-        CalendarTypeDescriptor::Label.with_indices(0, 0),
-        CalendarTypeDescriptor::Bool.with_indices(1, 1),
-        CalendarTypeDescriptor::Char.with_indices(2, 2),
-        CalendarTypeDescriptor::U7.with_indices(3, 3),
-        CalendarTypeDescriptor::I7.with_indices(4, 4),
-        CalendarTypeDescriptor::U14.with_indices(5, 5),
-        CalendarTypeDescriptor::I14.with_indices(6, 6),
-        CalendarTypeDescriptor::F14.with_indices(7, 7),
-        CalendarTypeDescriptor::Type.with_indices(8, 8),
-    ]
-}
-
-/// Register types and layouts required by the CLI host's built-in syscalls.
+/// Register types and layouts supplied by the standard host runtime.
 /// SCK deliberately starts with no host-specific record declarations.
-pub fn configure_compiler(compiler: &mut Compiler) -> anyhow::Result<()> {
+pub fn configure_compiler(compiler: &mut Compiler) -> Result<(), CompilerConfigurationError> {
     if compiler.builtin_types.is_empty() {
-        compiler.builtin_types = primitive_calendar_types().into();
+        compiler.builtin_types = crate::types::BUILTIN_TYPES.into();
     }
-    compiler.register_host_record_type(
-        BCD_TYPE_NAME,
-        BCD_TAG,
-        crate::syscall::bcd::BCD_FIELDS
-            .iter()
-            .map(|(name, kind)| ((*name).into(), HostFieldType::Value(*kind)))
-            .collect(),
-    )?;
+    for record in crate::types::BUILTIN_RECORDS {
+        compiler
+            .register_host_record_type(
+                record.name,
+                record.tag,
+                record
+                    .fields
+                    .iter()
+                    .map(|(name, kind)| ((*name).into(), HostFieldType::Value(*kind)))
+                    .collect(),
+            )
+            .map_err(|error| CompilerConfigurationError {
+                record: record.name,
+                message: error.to_string(),
+            })?;
+    }
     Ok(())
 }
 

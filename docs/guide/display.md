@@ -20,12 +20,12 @@ request pending while waiting for a device or other asynchronous operation.
 Task-root returns use the same host boundary through
 `MachineStatus::TaskRootReturnRequired`.
 
-Built-in syscall behavior, the `Syscall` ID enum, compiler mapping, and service
-traits live in the `nineto5-cli` crate; Pico and WebAssembly reuse that
-implementation with platform-specific service adapters. `nineto5-lang` only
-defines the dispatch contract. SCK accepts syscall names, IDs, and stack
-contracts from its host. The CLI provides these through
-`compiler::builtin_syscall_mapping()`. A host that adds syscall IDs can wrap
+Built-in syscall behavior, the `Syscall` ID enum, and service traits live in
+the `nineto5-host` crate; Pico and WebAssembly reuse that implementation with
+platform-specific service adapters. `nineto5-lang` only defines the dispatch
+contract. SCK accepts syscall names, IDs, and stack contracts from its host.
+The host crate provides a mapping for its shared builtins through
+`nineto5_host::compiler::builtin_syscall_mapping()`. A host that adds syscall IDs can wrap
 `BuiltinSyscallHandler`: try the host's IDs first, then delegate unrecognized
 IDs to the builtin handler. The compile-time mapping and runtime dispatcher
 must agree on IDs and stack behavior. The host can provide `GpioService` for

@@ -26,17 +26,15 @@ use hal::pac;
 #[cfg(not(feature = "embedded-calendar"))]
 use hal::spi::Spi;
 use hal::uart::{DataBits, StopBits, UartConfig, UartPeripheral};
-use nineto5_cli::syscall::{
+use nineto5_core::u7;
+use nineto5_host::syscall::{
     BuiltinSyscallHandler, BuiltinSyscallHandlerBuilder, EmbeddedReadService,
     EmptyCalendarCustomTypeRegistry, GpioService, PrintService, ReadService, TimeService,
     WritePrintServiceBuilder,
 };
-use nineto5_core::u7;
-#[cfg(not(feature = "embedded-calendar"))]
-use nineto5_lang::SD_BLOCK_SIZE;
+use nineto5_host::{SdBlockDevice, SdMemory, SD_BLOCK_SIZE};
 use nineto5_lang::{
-    Machine, MachineOptions, MachineStatus, Memory, MemoryError, SdBlockDevice, SdMemory,
-    SyscallFlow, SyscallHandler,
+    Machine, MachineOptions, MachineStatus, Memory, MemoryError, SyscallFlow, SyscallHandler,
 };
 use panic_halt as _;
 use rp2040_hal as hal;
@@ -402,10 +400,10 @@ impl SdBlockDevice for EmbeddedCalendar {
     fn read_block(
         &mut self,
         block: u32,
-        bytes: &mut [u8; nineto5_lang::SD_BLOCK_SIZE],
+        bytes: &mut [u8; SD_BLOCK_SIZE],
     ) -> Result<(), MemoryError> {
         let start = (block as usize)
-            .checked_mul(nineto5_lang::SD_BLOCK_SIZE)
+            .checked_mul(SD_BLOCK_SIZE)
             .ok_or_else(|| MemoryError::out_of_range(block as usize))?;
         bytes.fill(0);
         if let Some(source) = self.0.get(start..) {
@@ -418,7 +416,7 @@ impl SdBlockDevice for EmbeddedCalendar {
     fn write_block(
         &mut self,
         _block: u32,
-        _bytes: &[u8; nineto5_lang::SD_BLOCK_SIZE],
+        _bytes: &[u8; SD_BLOCK_SIZE],
     ) -> Result<(), MemoryError> {
         Err(MemoryError::Unavailable)
     }

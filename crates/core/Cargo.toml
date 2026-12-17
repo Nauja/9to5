@@ -7,6 +7,9 @@ license = "MIT"
 documentation = "https://docs.rs/nineto5-core"
 homepage.workspace = true
 repository.workspace = true
+readme = "README.md"
+keywords = ["9to5", "calendar", "date", "no-std"]
+categories = ["date-and-time", "no-std"]
 
 [features]
 default = []

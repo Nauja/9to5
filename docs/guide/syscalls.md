@@ -1,14 +1,15 @@
 # Syscalls and text I/O
 
 Syscall names are resolved by the host's compiler mapping. The language and
-SCK do not reserve names or assign builtin syscall IDs. The CLI crate provides
-the standard `Syscall` ID enum, runtime handler, and
-`compiler::builtin_syscall_mapping()`; its mapping recognizes names such as
-`print`, `brief`, and `sleep`. A different host can supply a different mapping
-and handler. Keep their IDs and stack behavior aligned. `dispatch <name>`
+SCK do not reserve names or assign builtin syscall IDs. The `nineto5-host`
+crate provides the standard `Syscall` ID enum, runtime handler, and (behind
+the `sck` feature) `compiler::builtin_syscall_mapping()`, which recognizes
+names such as `print`, `brief`, and `sleep`. A different host can supply a
+different mapping and handler. Keep their IDs and stack behavior aligned.
+`dispatch <name>`
 resolves through the same mapping; `dispatch <address>` reads the syscall ID
 from a typed value. Syscalls exchange typed arguments and results through the
-data stack. Clock and delay behavior for the CLI's `sleep`, `time`, and
+data stack. Clock and delay behavior for the builtin `sleep`, `time`, and
 `millis` syscalls is provided through `TimeService`.
 
 This example combines `print`, `println`, and `flush` to write text through
@@ -44,19 +45,18 @@ The value expressions `typeof(...)`, `span(...)`, and `length(...)` are
 resolved when the schedule is compiled. They accept a type expression or label;
 the resulting value is stored in the compiled program.
 
-## CLI-provided syscalls
+## Builtin host syscalls
 
-The following names and behaviors are provided by the CLI mapping and
-`BuiltinSyscallHandler`. They are available to another host only if it adopts
-the CLI mapping and handler, or implements compatible behavior with matching
-IDs and stack contracts.
+The following names and behaviors are provided by the shared host mapping and
+`BuiltinSyscallHandler` from `nineto5-host`. Other hosts can use that
+handler or provide compatible behavior with matching IDs and stack contracts.
 
-When embedding SCK, start with the CLI mapping if the host uses the CLI
-dispatcher (enable the CLI crate's `compiler` feature), then add compiler
+When embedding SCK, start with the shared mapping (enable the host crate's
+`sck` feature), then add compiler
 metadata for host-specific calls:
 
 ```rust,ignore
-let mut syscalls = nineto5_cli::compiler::builtin_syscall_mapping();
+let mut syscalls = nineto5_host::compiler::builtin_syscall_mapping();
 syscalls.insert_typed(
     "draw_pixel".into(),
     48,
@@ -94,8 +94,8 @@ syscalls.insert_typed(
 
 `insert_typed` declares consumed inputs and pushed outputs. Use
 `SyscallMapping::insert_effect` for peeked or unconstrained inputs. The CLI's
-`--syscall NAME=ID` option adds names to the CLI compiler mapping; custom
-runtime behavior still requires a host handler.
+`--syscall NAME=ID` option adds names to the shared builtin mapping for that
+CLI invocation; custom runtime behavior still requires a host handler.
 
 Stack contracts can refer to host-defined record types with
 `CalendarTypeDescriptor::HostRecord(tag, span)`. The host registers the same
@@ -119,10 +119,11 @@ depending on SCK's compiler-local record ID in a syscall contract.
   one `Bcd` record with `u7` fields `second`, `minute`, and `hour`, in that
   layout order. Each field is packed BCD, with the tens digit in the high
   nibble (for example, 23 is `0x23`). A host without a wall clock reports a
-  runtime error. The CLI compiler configuration registers its `Bcd` record at
-  host tag 12, so a schedule compiled by the CLI can declare `Bcd Now` and
-  unshelve the returned record into it. Other hosts assign their own meaning to
-  tag 12 through their compiler configuration and custom type registry.
+  runtime error. The shared host compiler configuration registers its `Bcd`
+  record at host tag 12, so a schedule compiled with that configuration can
+  declare `Bcd Now` and unshelve the returned record into it. Other hosts
+  assign their own meaning to tag 12 through their compiler configuration and
+  custom type registry.
   Hosts can provide a clock through
   `TimeService::utc_seconds_since_midnight`.
   `millis` shelves monotonic milliseconds as two `u14` values: high 14 bits

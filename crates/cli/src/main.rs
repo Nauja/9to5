@@ -3,13 +3,13 @@ use anyhow::{bail, Context, Result};
 use clap::{Parser, Subcommand};
 #[cfg(feature = "sck")]
 use nineto5_cli::cli::{ConvertArgs, FormatArgs, InfoArgs, PackArgs, UnpackArgs};
+use nineto5_cli::{format_source_slot, source_day_for_slot, stack_trace};
 #[cfg(feature = "sck")]
-use nineto5_cli::compiler::builtin_syscall_mapping;
-use nineto5_cli::syscall::{
-    BuiltinSyscallHandlerBuilder, CliCustomTypeRegistry, NullGpioService, StdReadService,
+use nineto5_host::compiler::builtin_syscall_mapping;
+use nineto5_host::syscall::{
+    BcdCustomTypeRegistry, BuiltinSyscallHandlerBuilder, NullGpioService, StdReadService,
     StdTimeService, StdoutWriter, WritePrintServiceBuilder,
 };
-use nineto5_cli::{format_source_slot, source_day_for_slot, stack_trace};
 use nineto5_lang::{
     Calendar, CalendarType, Machine, MachineError, MachineOptions, MachineStatus, Memory, Package,
 };
@@ -107,8 +107,11 @@ fn load_calendar(schedule: &Path, home: Option<&Path>) -> Result<Package> {
             .with_context(|| format!("opening {}", schedule.display()))?;
         compile_packer_with_setup(
             packer,
-            &nineto5_cli::compiler::compile_options(),
-            nineto5_cli::compiler::configure_compiler,
+            &nineto5_host::compiler::compile_options(),
+            |compiler| {
+                nineto5_host::compiler::configure_compiler(compiler)?;
+                Ok(())
+            },
         )
         .with_context(|| format!("compiling {}", schedule.display()))
     }
@@ -127,13 +130,13 @@ fn run(schedule: &Path, home: Option<&Path>, max_steps: u64) -> Result<()> {
     let mut machine = Machine::from_bytecode_calendar(package.clone(), MachineOptions);
     let print_service = WritePrintServiceBuilder::default()
         .writer(StdoutWriter)
-        .custom_type_registry(CliCustomTypeRegistry)
+        .custom_type_registry(BcdCustomTypeRegistry)
         .source_map(Some(package.source_map.clone()))
         .build()
-        .expect("CLI print service has a writer and source map");
+        .expect("CLI print service has a writer and type registry");
     let handler = BuiltinSyscallHandlerBuilder::default()
         .print_service(print_service)
-        .read_service(StdReadService::default())
+        .read_service(StdReadService::new(io::stdin()))
         .gpio_service(NullGpioService)
         .time_service(StdTimeService)
         .build()
@@ -234,15 +237,6 @@ fn calendar_type_name(
         return format!("type#{index}");
     };
     match kind.tag() {
-        nineto5_lang::types::CalendarTypeTag::Label => "label".into(),
-        nineto5_lang::types::CalendarTypeTag::Bool => "bool".into(),
-        nineto5_lang::types::CalendarTypeTag::Char => "char".into(),
-        nineto5_lang::types::CalendarTypeTag::U7 => "U7".into(),
-        nineto5_lang::types::CalendarTypeTag::I7 => "I7".into(),
-        nineto5_lang::types::CalendarTypeTag::U14 => "U14".into(),
-        nineto5_lang::types::CalendarTypeTag::I14 => "I14".into(),
-        nineto5_lang::types::CalendarTypeTag::F14 => "f14".into(),
-        nineto5_lang::types::CalendarTypeTag::Type => "type".into(),
         nineto5_lang::types::CalendarTypeTag::Pointer => format!(
             "{}*",
             calendar_type_name(
@@ -275,7 +269,7 @@ fn calendar_type_name(
             .find(|record| record.type_index == Some(index))
             .map(|record| record.name.clone())
             .unwrap_or_else(|| format!("record#{index}")),
-        _ => format!("type#{index}"),
+        tag => tag.name().into(),
     }
 }
 
