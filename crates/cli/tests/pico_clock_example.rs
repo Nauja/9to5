@@ -1,7 +1,7 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use nineto5_cli::syscall::{
+use nineto5_host::syscall::{
     BuiltinSyscallHandlerBuilder, GpioService, NullPrintService, NullReadService, TimeService,
 };
 use nineto5_lang::{Machine, MachineOptions, MachineStatus};
@@ -78,8 +78,11 @@ fn pico_time_sends_bcd_hours_and_minutes_to_tm1637() {
     let home = root.as_path();
     let package = nineto5_sck::compile_packer_with_setup(
         nineto5_sck::packer_from_path_with_home(&path, Some(home)).unwrap(),
-        &nineto5_cli::compiler::compile_options(),
-        nineto5_cli::compiler::configure_compiler,
+        &nineto5_host::compiler::compile_options(),
+        |compiler| {
+            nineto5_host::compiler::configure_compiler(compiler)?;
+            Ok(())
+        },
     )
     .unwrap();
     for (seconds, expected_digits) in [

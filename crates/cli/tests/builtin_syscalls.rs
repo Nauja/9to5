@@ -1,4 +1,4 @@
-use nineto5_cli::syscall::{
+use nineto5_host::syscall::{
     BcdType, BuiltinSyscallHandlerBuilder, NullGpioService, NullPrintService, NullReadService,
     Syscall, TimeService,
 };
@@ -31,7 +31,7 @@ fn datatype_shelves_the_data_pointer_type() {
         .print_service(NullPrintService)
         .read_service(NullReadService)
         .gpio_service(NullGpioService)
-        .time_service(nineto5_cli::syscall::StdTimeService)
+        .time_service(nineto5_host::syscall::StdTimeService)
         .build()
         .unwrap();
 

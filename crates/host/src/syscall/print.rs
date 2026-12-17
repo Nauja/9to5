@@ -1,6 +1,6 @@
 //! Host-side text output services.
 
-use super::bcd::CliCustomTypeRegistry;
+use super::bcd::BcdCustomTypeRegistry;
 use core::cell::RefCell;
 use core::fmt::{self, Write as FmtWrite};
 use nineto5_lang::{
@@ -8,7 +8,7 @@ use nineto5_lang::{
     EmptyCalendarCustomTypeRegistry, MachineError, Memory, SourceMap,
 };
 
-/// Host I/O used by the CLI's text syscall implementations.
+/// Host I/O used by the builtin text syscalls.
 pub trait PrintService {
     /// Print the typed value payload beginning at `value_address`.
     fn print_value(
@@ -67,7 +67,7 @@ impl PrintService for NullPrintService {
 /// Print service backed by any formatter writer.
 #[derive(Debug, derive_builder::Builder)]
 #[builder(pattern = "owned", no_std)]
-pub struct WritePrintService<W, C = CliCustomTypeRegistry> {
+pub struct WritePrintService<W, C = BcdCustomTypeRegistry> {
     #[builder(setter(into))]
     writer: RefCell<W>,
     custom_type_registry: C,
@@ -156,6 +156,7 @@ fn write_frame<W: FmtWrite>(
     instruction_pointer: u14,
     #[allow(unused_variables)] source_map: Option<&SourceMap>,
 ) -> fmt::Result {
+    #[cfg(feature = "source-map")]
     if let Some(source_map) = source_map {
         if let Some(day) = source_map.compiled_day_for_instruction(instruction_pointer) {
             if let Some(slot) = source_map.days.get(&day).and_then(|day| {
@@ -187,6 +188,8 @@ fn write_frame<W: FmtWrite>(
             }
         }
     }
+    #[cfg(not(feature = "source-map"))]
+    let _ = source_map;
     write!(output, "0x{instruction_pointer:04X}")
 }
 

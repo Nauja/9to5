@@ -27,7 +27,9 @@ mod verifier;
 #[cfg(feature = "packer")]
 pub mod packer;
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
+#[cfg(feature = "parser")]
+use std::path::PathBuf;
 
 use anyhow::{Context, Result};
 #[cfg(feature = "parser")]
@@ -133,6 +135,7 @@ pub struct SyscallStackInput {
     pub kind: SyscallStackInputType,
 }
 
+#[cfg(feature = "parser")]
 impl SyscallStackInput {
     pub fn consume_any() -> Self {
         Self {
@@ -168,6 +171,7 @@ pub enum SyscallStackValueType {
     OneOf(Vec<HostFieldType>),
 }
 
+#[cfg(feature = "parser")]
 impl SyscallStackValueType {
     pub fn known(kind: impl Into<HostFieldType>) -> Self {
         Self::OneOf(vec![kind.into()])

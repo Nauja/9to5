@@ -7,6 +7,9 @@ license = "MIT"
 documentation = "https://docs.rs/nineto5-ast"
 homepage.workspace = true
 repository.workspace = true
+readme = "README.md"
+keywords = ["9to5", "ast", "parser", "schedule"]
+categories = ["compilers", "parser-implementations"]
 
 [features]
 default = ["std", "yaml", "parser"]

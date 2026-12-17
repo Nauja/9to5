@@ -1,6 +1,7 @@
 # 9to5 Pico
 
-No-std UART and memory support for running 9to5 on RP2040-based boards.
+No-std UART and memory support for running 9to5 on RP2040-based boards. Shared
+syscall dispatch and service traits come from `nineto5-host`.
 
 `EmbeddedReadService<R>` wraps an `embedded-io` UART reader that implements
 `Read`. UART output uses `WritePrintService<W>` with the UART writer as its
@@ -23,6 +24,9 @@ FAT SD card on SPI0 (GP16 MISO, GP17 CS, GP18 SCK, GP19 MOSI) and loads
 `CALENDAR.9T5C` from the root. The card should have an MBR partition with a FAT
 filesystem. The binary reserves a 128 KiB allocator heap for runtime metadata;
 the return stack is a fixed 128-frame array.
+The SPI calendar backend (`SdMemory`, `SdBlockDevice`, and `SD_BLOCK_SIZE`)
+comes from `nineto5_host::spi`, enabled by the host crate's `embedded`
+feature. `nineto5-lang` supplies the `Memory` trait.
 
 Enable `rtc-clock` to read UTC time from a DS3231-compatible RTC at I2C address
 `0x68`, using I2C0 on GP4 (SDA) and GP5 (SCL) by default. Enable `pimoroni` as

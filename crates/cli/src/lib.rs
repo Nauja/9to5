@@ -6,22 +6,15 @@ extern crate alloc;
 
 #[cfg(feature = "sck")]
 pub mod cli;
-#[cfg(feature = "compiler")]
-pub mod compiler;
 #[cfg(feature = "sck")]
 pub mod debug_adapter;
 #[cfg(any(feature = "sck", feature = "tui"))]
 pub mod host_services;
 #[cfg(feature = "sck")]
 pub mod lsp;
-pub mod syscall;
 #[cfg(any(feature = "sck", feature = "tui"))]
-pub mod syscalls;
 #[cfg(feature = "tui")]
 pub mod tui;
-#[cfg(feature = "compiler")]
-pub mod value_format;
-
 #[cfg(feature = "std")]
 use nineto5_core::{u14, working_hour_at};
 #[cfg(feature = "std")]

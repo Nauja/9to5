@@ -50,6 +50,9 @@ cargo build --release --target thumbv6m-none-eabi \
 
 That firmware expects `CALENDAR.9T5C` at the root of an MBR-partitioned FAT
 card. It uses SPI0 with GP16 MISO, GP17 chip select, GP18 SCK, and GP19 MOSI.
+The SPI-backed calendar memory adapter is provided by
+`nineto5_host::spi::SdMemory` in the host crate's `embedded` feature; the
+language crate defines the `Memory` interface it implements.
 
 ## Read serial output
 

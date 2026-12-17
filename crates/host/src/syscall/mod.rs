@@ -1,5 +1,9 @@
 //! Builtin syscall dispatch and host I/O services.
 
+/// JSON documentation for the standard syscall set, used by tooling such as
+/// language servers to present syscall descriptions.
+pub const BUILTIN_SYSCALL_DOCUMENTATION: &str = include_str!("builtin_syscalls.json");
+
 pub mod bcd;
 pub mod gpio;
 mod handler;
@@ -8,7 +12,8 @@ pub mod print;
 pub mod read;
 pub mod time;
 
-pub use bcd::{Bcd, BcdType, CliCustomTypeRegistry, BCD_TAG};
+pub use bcd::BcdCustomTypeRegistry;
+pub use bcd::{Bcd, BcdType, BCD_TAG};
 pub use gpio::{GpioService, NullGpioService};
 pub use handler::{BuiltinSyscallHandler, BuiltinSyscallHandlerBuilder};
 pub use id::Syscall;

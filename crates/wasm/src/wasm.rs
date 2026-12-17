@@ -7,11 +7,11 @@
 //! Schedules are supplied in-memory via [`MemPacker`]. PNG calendar
 //! embed/extract is provided by the Rust PNG codec; rendering stays native.
 
-use nineto5_cli::syscall::{
+use nineto5_core::u14;
+use nineto5_host::syscall::{
     BuiltinSyscallHandler, BuiltinSyscallHandlerBuilder, IoReadError, NullGpioService,
     PrintService, ReadService, Syscall, TimeService,
 };
-use nineto5_core::u14;
 use nineto5_lang::types::CalendarPrimitiveValue;
 use nineto5_lang::{
     CalendarType, CalendarTypeDescriptor, Machine, MachineError, MachineOptions, MachineStatus,
@@ -76,8 +76,11 @@ pub fn compile_schedule(schedule: &str, schedules: JsValue) -> Result<JsValue, J
     let loader = MemPacker::new(schedule.to_owned(), schedules);
     let package: Package = compile_packer_with_setup(
         loader,
-        &nineto5_cli::compiler::compile_options(),
-        nineto5_cli::compiler::configure_compiler,
+        &nineto5_host::compiler::compile_options(),
+        |compiler| {
+            nineto5_host::compiler::configure_compiler(compiler)?;
+            Ok(())
+        },
     )
     .map_err(|e| err_js(e.to_string()))?;
     to_js(&package)
@@ -103,8 +106,11 @@ pub fn run_schedule(schedule: &str, input: &str, schedules: JsValue) -> Result<J
     let sources = schedules_from_js(schedules)?;
     let package = compile_packer_with_setup(
         MemPacker::new(schedule.to_owned(), sources),
-        &nineto5_cli::compiler::compile_options(),
-        nineto5_cli::compiler::configure_compiler,
+        &nineto5_host::compiler::compile_options(),
+        |compiler| {
+            nineto5_host::compiler::configure_compiler(compiler)?;
+            Ok(())
+        },
     )
     .map_err(|error| err_js(error.to_string()))?;
     let output = Arc::new(Mutex::new(String::new()));

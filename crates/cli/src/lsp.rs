@@ -309,14 +309,20 @@ fn publish_diagnostics(writer: &mut impl Write, uri: &str, doc: &Document) -> io
             {
                 nineto5_sck::compile_packer_with_setup(
                     nineto5_sck::SourcePacker::from_source(root, &doc.text),
-                    &crate::compiler::compile_options(),
-                    crate::compiler::configure_compiler,
+                    &nineto5_host::compiler::compile_options(),
+                    |compiler| {
+                        nineto5_host::compiler::configure_compiler(compiler)?;
+                        Ok(())
+                    },
                 )
             } else {
                 nineto5_sck::compile_packer_with_setup(
                     nineto5_sck::MemPacker::new(&doc.text, BTreeMap::new()),
-                    &crate::compiler::compile_options(),
-                    crate::compiler::configure_compiler,
+                    &nineto5_host::compiler::compile_options(),
+                    |compiler| {
+                        nineto5_host::compiler::configure_compiler(compiler)?;
+                        Ok(())
+                    },
                 )
             };
             if let Err(error) = result {
@@ -876,16 +882,19 @@ fn builtin_type_catalog() -> TypeCatalog {
 }
 
 fn add_builtin_record_types(catalog: &mut TypeCatalog) {
-    catalog.records.insert(
-        crate::syscall::bcd::BCD_TYPE_NAME.to_owned(),
-        crate::syscall::bcd::BCD_FIELDS
-            .iter()
-            .map(|(name, kind)| RecordFieldInfo {
-                name: (*name).to_owned(),
-                kind: kind.tag().name().to_owned(),
-            })
-            .collect(),
-    );
+    for record in nineto5_host::types::BUILTIN_RECORDS {
+        catalog.records.insert(
+            record.name.to_owned(),
+            record
+                .fields
+                .iter()
+                .map(|(name, kind)| RecordFieldInfo {
+                    name: (*name).to_owned(),
+                    kind: kind.tag().name().to_owned(),
+                })
+                .collect(),
+        );
+    }
 }
 
 fn type_environment(
@@ -1281,7 +1290,7 @@ fn completions(
         || words.iter().rev().nth(1).is_some_and(|word| *word == "as");
     if type_context {
         candidates.extend(
-            crate::compiler::primitive_calendar_types()
+            nineto5_host::types::BUILTIN_TYPES
                 .iter()
                 .map(|kind| primitive_type_completion(kind.tag())),
         );
@@ -1575,13 +1584,11 @@ fn host_field_types_name<'a>(types: impl Iterator<Item = &'a HostFieldType>) -> 
 
 fn host_field_type_name(kind: &HostFieldType) -> String {
     match kind {
-        HostFieldType::Value(descriptor) => {
-            if descriptor.tag().raw() == crate::syscall::BCD_TAG {
-                crate::syscall::bcd::BCD_TYPE_NAME.to_owned()
-            } else {
-                descriptor.tag().name().to_owned()
-            }
-        }
+        HostFieldType::Value(descriptor) => nineto5_host::types::BUILTIN_RECORDS
+            .iter()
+            .find(|record| record.descriptor.tag() == descriptor.tag())
+            .map(|record| record.name.to_owned())
+            .unwrap_or_else(|| descriptor.tag().name().to_owned()),
         HostFieldType::Array { element, length } => {
             format!("{}[{length}]", host_field_type_name(element))
         }
@@ -1631,18 +1638,18 @@ fn hover(
 }
 
 fn host_type_help(name: &str) -> Option<String> {
-    if name != crate::syscall::bcd::BCD_TYPE_NAME {
-        return None;
-    }
-    let fields = crate::syscall::bcd::BCD_FIELDS
+    let record = nineto5_host::types::BUILTIN_RECORDS
+        .iter()
+        .find(|record| record.name == name)?;
+    let fields = record
+        .fields
         .iter()
         .map(|(name, kind)| format!("- `{name}: {}`", kind.tag().name()))
         .collect::<Vec<_>>()
         .join("\n");
     Some(format!(
-        "`{}` — CLI host record type (tag {}).\n\nFields:\n{fields}",
-        crate::syscall::bcd::BCD_TYPE_NAME,
-        crate::syscall::BCD_TAG
+        "`{}` — builtin host record type (tag {}).\n\nFields:\n{fields}",
+        record.name, record.tag
     ))
 }
 
@@ -1660,7 +1667,7 @@ fn record_type_help(name: &str, fields: &[RecordFieldInfo]) -> String {
 }
 
 fn primitive_type_help(name: &str) -> Option<String> {
-    let tag = crate::compiler::primitive_calendar_types()
+    let tag = nineto5_host::types::BUILTIN_TYPES
         .into_iter()
         .map(|kind| kind.tag())
         .find(|tag| tag.name() == name)?;
@@ -1698,7 +1705,7 @@ fn syscall_help(name: &str) -> Option<String> {
 
 fn lsp_builtin_syscalls() -> &'static SyscallMapping {
     static MAPPING: OnceLock<SyscallMapping> = OnceLock::new();
-    MAPPING.get_or_init(crate::compiler::builtin_syscall_mapping)
+    MAPPING.get_or_init(nineto5_host::compiler::builtin_syscall_mapping)
 }
 
 fn syscall_descriptions() -> &'static BTreeMap<String, String> {
@@ -1706,7 +1713,7 @@ fn syscall_descriptions() -> &'static BTreeMap<String, String> {
     static SYSCALLS: OnceLock<BTreeMap<String, String>> = OnceLock::new();
     SYSCALLS.get_or_init(|| {
         let categories: SyscallDescriptions =
-            serde_json::from_str(include_str!("builtin_syscalls.json"))
+            serde_json::from_str(nineto5_host::syscall::BUILTIN_SYSCALL_DOCUMENTATION)
                 .expect("valid built-in syscall descriptions");
         categories
             .into_iter()

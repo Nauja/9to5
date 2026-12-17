@@ -79,13 +79,16 @@ fn try_main() -> Result<()> {
             Ok(())
         }
         #[cfg(feature = "sck")]
-        Some(Command::Pack(args)) => args.run(nineto5_cli::compiler::builtin_syscall_mapping()),
+        Some(Command::Pack(args)) => args.run(nineto5_host::compiler::builtin_syscall_mapping()),
         Some(Command::Format(args)) => args.run(),
         #[cfg(feature = "sck")]
         Some(Command::Convert(args)) => args.run(),
         Some(Command::Unpack(args)) => args.run(),
-        Some(Command::Info(args)) => args
-            .run_with_compiler_setup(nineto5_cli::compiler::builtin_syscall_mapping(), |_| Ok(())),
+        Some(Command::Info(args)) => {
+            args.run_with_compiler_setup(nineto5_host::compiler::builtin_syscall_mapping(), |_| {
+                Ok(())
+            })
+        }
         None => unreachable!("clap requires a subcommand or -v/--version"),
     }
 }

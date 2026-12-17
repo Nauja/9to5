@@ -1,5 +1,12 @@
 //! Host-side formatting for values printed from calendar memory.
 
+use alloc::{
+    borrow::ToOwned,
+    format,
+    string::{String, ToString},
+    vec,
+    vec::Vec,
+};
 use nineto5_core::u14;
 use nineto5_lang::types::CalendarTypeTag;
 use nineto5_lang::{

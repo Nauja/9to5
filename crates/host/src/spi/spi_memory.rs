@@ -1,13 +1,13 @@
 //! Memory backend for an SPI RAM device using the common `0x03` read and
 //! `0x02` write commands and a 16-bit byte address.
 
-use crate::calendar::{Calendar32k, Label};
-use crate::memory::{Memory, MemoryError};
-use crate::{CalendarTypeDescriptor, CalendarTypeIndex};
 use core::cell::RefCell;
 use core::marker::PhantomData;
 use embedded_hal::spi::{Operation, SpiDevice};
 use nineto5_core::{u14, u7, U14_MAX, U7_MAX};
+use nineto5_lang::calendar::{Calendar32k, Label};
+use nineto5_lang::memory::{Memory, MemoryError};
+use nineto5_lang::{CalendarTypeDescriptor, CalendarTypeIndex};
 
 const READ_COMMAND: u8 = 0x03;
 const WORD_BYTES: usize = 2;
@@ -222,10 +222,7 @@ where
         RAM_CAPACITY.min(usize::from(U14_MAX)) as u14
     }
 
-    fn get_type(
-        &self,
-        index: crate::CalendarTypeIndex,
-    ) -> Result<&CalendarTypeDescriptor, MemoryError> {
+    fn get_type(&self, index: CalendarTypeIndex) -> Result<&CalendarTypeDescriptor, MemoryError> {
         self.types
             .get(usize::from(index))
             .ok_or_else(|| MemoryError::out_of_range(usize::from(index)))

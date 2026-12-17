@@ -1,7 +1,7 @@
-//! SPI-backed calendar memory implementations.
+//! SPI-backed memory implementations for embedded 9to5 hosts.
 
-pub mod sd_memory;
-pub mod spi_memory;
+mod sd_memory;
+mod spi_memory;
 
 pub use sd_memory::{SdBlockDevice, SdMemory, SD_BLOCK_SIZE};
 pub use spi_memory::{SpiMemory, SpiZeroMemory};

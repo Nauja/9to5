@@ -1,16 +1,17 @@
-//! CLI host type returned by the built-in `time` syscall.
+//! Host type returned by the built-in `time` syscall.
 
+use crate::types::HostRecordDefinition;
 use nineto5_core::u7;
 use nineto5_lang::{
     CalendarRecordType, CalendarType, CalendarTypeDescriptor, CalendarTypeTag, CalendarValue,
     DecodeCalendarValue, MachineError, Memory,
 };
 
-/// Stable host tag assigned to the CLI's BCD time record.
+/// Stable host tag assigned to the BCD time record.
 pub const BCD_TAG: nineto5_core::u14 = 12;
 pub const BCD_TYPE_NAME: &str = "Bcd";
 
-/// Source-level fields and types registered for the CLI's BCD host record.
+/// Source-level fields and types registered for the BCD host record.
 pub const BCD_FIELDS: [(&str, CalendarTypeDescriptor); 3] = [
     ("second", CalendarTypeDescriptor::U7),
     ("minute", CalendarTypeDescriptor::U7),
@@ -20,7 +21,15 @@ pub const BCD_FIELDS: [(&str, CalendarTypeDescriptor); 3] = [
 static BCD_DESCRIPTOR: CalendarTypeDescriptor =
     CalendarTypeDescriptor::Record(CalendarRecordType::Custom(BCD_TAG - 11), 3);
 
-/// Binary-coded decimal time record used by the CLI host ABI.
+/// Compiler and runtime metadata for the builtin BCD record.
+pub const BUILTIN_RECORD: HostRecordDefinition = HostRecordDefinition {
+    name: BCD_TYPE_NAME,
+    tag: BCD_TAG,
+    descriptor: BCD_DESCRIPTOR,
+    fields: &BCD_FIELDS,
+};
+
+/// Binary-coded decimal time record used by the host ABI.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct Bcd {
     pub second: u7,
@@ -28,7 +37,7 @@ pub struct Bcd {
     pub hour: u7,
 }
 
-/// Runtime type marker for the CLI's tag 12 BCD record.
+/// Runtime type marker for the tag 12 BCD record.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct BcdType;
 
@@ -109,11 +118,11 @@ impl CalendarValue for Bcd {
     }
 }
 
-/// Custom type registry for the CLI's host-defined record types.
+/// Custom type registry for the host's built-in BCD record.
 #[derive(Debug, Default, Clone, Copy)]
-pub struct CliCustomTypeRegistry;
+pub struct BcdCustomTypeRegistry;
 
-impl nineto5_lang::CalendarCustomTypeRegistry for CliCustomTypeRegistry {
+impl nineto5_lang::CalendarCustomTypeRegistry for BcdCustomTypeRegistry {
     fn custom_type(&self, tag: CalendarTypeTag) -> Option<&dyn CalendarType> {
         (tag == CalendarTypeTag::from_raw(BCD_TAG)).then_some(&BcdType::TYPE)
     }

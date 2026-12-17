@@ -4,14 +4,14 @@
 //! protocol used by serial SRAM. [`SdMemory`] uses `embedded-sdmmc`'s `SdCard`
 //! driver, which sends those SD block commands over its supplied SPI device.
 
-use crate::calendar::{Calendar, Calendar32k, Label};
-use crate::memory::{Memory, MemoryError};
-use crate::CalendarTypeDescriptor;
 use core::cell::RefCell;
 use core::marker::PhantomData;
 use embedded_hal::{delay::DelayNs, spi::SpiDevice};
 use embedded_sdmmc::{Block, BlockDevice, BlockIdx, SdCard};
 use nineto5_core::{u14, u7, U14_MAX, U7_MAX};
+use nineto5_lang::calendar::{Calendar, Calendar32k, Label};
+use nineto5_lang::memory::{Memory, MemoryError};
+use nineto5_lang::CalendarTypeDescriptor;
 
 /// SD card logical block size used by the card protocol.
 pub const SD_BLOCK_SIZE: usize = 512;
@@ -75,7 +75,7 @@ where
 /// SD-card-backed [`Memory`] over a contiguous raw block range.
 ///
 /// The calendar image starts at `base_block` and uses the same word layout as
-/// [`crate::calendar::Calendar32k`]. Only the current 512-byte sector is
+/// [`nineto5_lang::calendar::Calendar32k`]. Only the current 512-byte sector is
 /// cached; type descriptors are loaded at construction, while labels and the
 /// start label are read from the card on demand. Writes update and write back
 /// the affected sector.
@@ -192,7 +192,7 @@ where
             *word = self.read_image_word(index)?;
         }
         for index in 0..TYPE_CAPACITY {
-            let type_index = crate::CalendarTypeIndex::try_from(index)
+            let type_index = nineto5_lang::CalendarTypeIndex::try_from(index)
                 .map_err(|_| MemoryError::out_of_range(index))?;
             let descriptor = *self.get_type(type_index)?;
             calendar.set_type(index, descriptor)?;
@@ -398,7 +398,7 @@ where
 
     fn get_type(
         &self,
-        index: crate::CalendarTypeIndex,
+        index: nineto5_lang::CalendarTypeIndex,
     ) -> Result<&CalendarTypeDescriptor, MemoryError> {
         self.types
             .get(usize::from(index))

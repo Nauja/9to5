@@ -1,7 +1,7 @@
 use super::calendar_type::CalendarType;
-use crate::{
-    u14, CalendarTypeDescriptor, CalendarTypeIndex, CalendarValue, MachineError, Memory, U7_MAX,
-};
+use crate::{u14, CalendarTypeDescriptor, CalendarValue, MachineError, Memory};
+#[cfg(feature = "source-map")]
+use crate::{CalendarTypeIndex, U7_MAX};
 
 /// A generic legacy record value, identified by its compiler record index.
 #[derive(Debug, Clone, PartialEq, Eq)]
