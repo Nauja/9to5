@@ -378,14 +378,9 @@ function activate(context) {
   });
   const debugAdapter = vscode.debug.registerDebugAdapterDescriptorFactory('9to5', {
     async createDebugAdapterDescriptor(session) {
-      const executable = await cliPath(context);
+      const executable = await analyzerPath(context);
       const cwd = path.dirname(session.configuration.program);
-      try {
-        await runCli(executable, ['debug-adapter', '--help'], cwd);
-      } catch (error) {
-        throw new Error(`The configured 9to5 CLI could not start the debug adapter. Update the CLI or build it from this checkout. ${error.message}`);
-      }
-      return new vscode.DebugAdapterExecutable(executable, ['debug-adapter'], {
+      return new vscode.DebugAdapterExecutable(executable, ['--debug-adapter'], {
         cwd,
         env: scheduleEnvironment(),
       });
