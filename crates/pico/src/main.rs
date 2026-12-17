@@ -281,7 +281,7 @@ where
     fn write_at(&mut self, offset: u32, input: &[u8]) -> Result<(), MemoryError> {
         let end = offset
             .checked_add(input.len() as u32)
-            .ok_or(MemoryError::OutOfRange)?;
+            .ok_or_else(|| MemoryError::out_of_range(offset as usize))?;
         let zeros = [0u8; SD_BLOCK_SIZE];
         while self.length < offset {
             let count = (offset - self.length).min(zeros.len() as u32) as usize;
@@ -406,7 +406,7 @@ impl SdBlockDevice for EmbeddedCalendar {
     ) -> Result<(), MemoryError> {
         let start = (block as usize)
             .checked_mul(nineto5_lang::SD_BLOCK_SIZE)
-            .ok_or(MemoryError::OutOfRange)?;
+            .ok_or_else(|| MemoryError::out_of_range(block as usize))?;
         bytes.fill(0);
         if let Some(source) = self.0.get(start..) {
             let count = source.len().min(bytes.len());

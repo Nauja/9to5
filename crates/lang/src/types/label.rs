@@ -69,7 +69,10 @@ impl TryFrom<CalendarTypeDescriptor> for LabelType {
         if value.is_label() {
             Ok(Self)
         } else {
-            Err(MachineError::Runtime)
+            Err(MachineError::TypeMismatch {
+                expected_type: CalendarTypeDescriptor::Label,
+                actual_type: value,
+            })
         }
     }
 }

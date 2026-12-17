@@ -1318,6 +1318,7 @@ name = "nineto5-bf"
 version = "0.2.1"
 dependencies = [
  "nineto5-core",
+ "thiserror",
 ]
 
 [[package]]
@@ -1340,6 +1341,7 @@ dependencies = [
  "serde",
  "serde_json",
  "serde_norway",
+ "thiserror",
  "url",
 ]
 
@@ -1362,6 +1364,7 @@ dependencies = [
  "num_enum",
  "postcard",
  "serde",
+ "thiserror",
  "zerocopy",
 ]
 

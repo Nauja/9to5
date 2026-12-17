@@ -12,7 +12,9 @@ impl super::calendar_type::CalendarPrimitiveType<crate::u14> for U14Type {
         value: crate::u14,
     ) -> Result<(), MachineError> {
         if value > nineto5_core::U14_MAX {
-            return Err(MachineError::Runtime);
+            return Err(MachineError::InvalidPrimitiveValue {
+                type_tag: crate::types::CalendarTypeTag::U14,
+            });
         }
         memory
             .write_ram_bytes(
@@ -85,7 +87,10 @@ impl TryFrom<CalendarTypeDescriptor> for U14Type {
         if value.is_u14() {
             Ok(Self)
         } else {
-            Err(MachineError::Runtime)
+            Err(MachineError::TypeMismatch {
+                expected_type: CalendarTypeDescriptor::U14,
+                actual_type: value,
+            })
         }
     }
 }

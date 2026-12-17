@@ -11,7 +11,9 @@ impl super::calendar_type::CalendarPrimitiveType<crate::u7> for U7Type {
         value: crate::u7,
     ) -> Result<(), MachineError> {
         if value > crate::U7_MAX {
-            return Err(MachineError::Runtime);
+            return Err(MachineError::InvalidPrimitiveValue {
+                type_tag: crate::types::CalendarTypeTag::U7,
+            });
         }
         memory
             .write_ram_byte(address, value)
@@ -26,7 +28,9 @@ impl super::calendar_type::CalendarPrimitiveType<crate::u7> for U7Type {
             .read_ram_byte(address)
             .map_err(MachineError::Memory)?;
         if value > crate::U7_MAX {
-            return Err(MachineError::Runtime);
+            return Err(MachineError::InvalidPrimitiveValue {
+                type_tag: crate::types::CalendarTypeTag::U7,
+            });
         }
         Ok(value)
     }
@@ -83,7 +87,10 @@ impl TryFrom<CalendarTypeDescriptor> for U7Type {
         if value.is_u7() {
             Ok(Self)
         } else {
-            Err(MachineError::Runtime)
+            Err(MachineError::TypeMismatch {
+                expected_type: CalendarTypeDescriptor::U7,
+                actual_type: value,
+            })
         }
     }
 }

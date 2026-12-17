@@ -49,7 +49,10 @@ impl TryFrom<CalendarTypeDescriptor> for PrimitiveType {
         {
             Ok(Self { descriptor })
         } else {
-            Err(MachineError::Runtime)
+            Err(MachineError::ExpectedTypeCategory {
+                expected: "a primitive type",
+                actual_type: descriptor,
+            })
         }
     }
 }
@@ -86,7 +89,12 @@ impl PrimitiveType {
                 <PtrType as TryFrom<CalendarTypeDescriptor>>::try_from(self.descriptor)?,
                 value & crate::U14_MAX,
             )),
-            _ => return Err(MachineError::Runtime),
+            _ => {
+                return Err(MachineError::ExpectedTypeCategory {
+                    expected: "a primitive type",
+                    actual_type: self.descriptor,
+                })
+            }
         })
     }
 }
@@ -133,7 +141,12 @@ impl DecodeCalendarValue for PrimitiveType {
                 <PtrType as TryFrom<CalendarTypeDescriptor>>::try_from(self.descriptor)?
                     .decode_value_from(memory, address)?,
             ),
-            _ => return Err(MachineError::Runtime),
+            _ => {
+                return Err(MachineError::ExpectedTypeCategory {
+                    expected: "a primitive type",
+                    actual_type: self.descriptor,
+                })
+            }
         })
     }
 }

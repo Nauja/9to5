@@ -34,31 +34,31 @@ impl<const RAM_COUNT: usize> Memory for CalendarRam<RAM_COUNT> {
 
     fn get_type(
         &self,
-        _index: crate::CalendarTypeIndex,
+        index: crate::CalendarTypeIndex,
     ) -> Result<&crate::CalendarTypeDescriptor, MemoryError> {
-        Err(MemoryError::OutOfRange)
+        Err(MemoryError::out_of_range(usize::from(index)))
     }
 
-    fn get_label(&self, _index: u14) -> Result<Label, MemoryError> {
-        Err(MemoryError::OutOfRange)
+    fn get_label(&self, index: u14) -> Result<Label, MemoryError> {
+        Err(MemoryError::out_of_range(usize::from(index)))
     }
 
-    fn read_rom_word(&self, _index: u14) -> Result<u14, MemoryError> {
-        Err(MemoryError::OutOfRange)
+    fn read_rom_word(&self, index: u14) -> Result<u14, MemoryError> {
+        Err(MemoryError::out_of_range(usize::from(index)))
     }
 
     fn read_ram_byte(&self, address: u14) -> Result<u7, MemoryError> {
         self.bytes
             .get(usize::from(address))
             .copied()
-            .ok_or(MemoryError::OutOfRange)
+            .ok_or_else(|| MemoryError::out_of_range(usize::from(address)))
     }
 
     fn write_ram_byte(&mut self, address: u14, value: u7) -> Result<(), MemoryError> {
         *self
             .bytes
             .get_mut(usize::from(address))
-            .ok_or(MemoryError::OutOfRange)? = value & U7_MAX;
+            .ok_or_else(|| MemoryError::out_of_range(usize::from(address)))? = value & U7_MAX;
         Ok(())
     }
 
@@ -67,8 +67,12 @@ impl<const RAM_COUNT: usize> Memory for CalendarRam<RAM_COUNT> {
         let end = start
             .checked_add(output.len())
             .filter(|&end| end <= RAM_COUNT && end <= usize::from(U14_MAX) + 1)
-            .ok_or(MemoryError::OutOfRange)?;
-        output.copy_from_slice(self.bytes.get(start..end).ok_or(MemoryError::OutOfRange)?);
+            .ok_or_else(|| MemoryError::out_of_range(start.saturating_add(output.len())))?;
+        output.copy_from_slice(
+            self.bytes
+                .get(start..end)
+                .ok_or_else(|| MemoryError::out_of_range(start))?,
+        );
         Ok(())
     }
 
@@ -77,11 +81,11 @@ impl<const RAM_COUNT: usize> Memory for CalendarRam<RAM_COUNT> {
         let end = start
             .checked_add(values.len())
             .filter(|&end| end <= RAM_COUNT && end <= usize::from(U14_MAX) + 1)
-            .ok_or(MemoryError::OutOfRange)?;
+            .ok_or_else(|| MemoryError::out_of_range(start.saturating_add(values.len())))?;
         let target = self
             .bytes
             .get_mut(start..end)
-            .ok_or(MemoryError::OutOfRange)?;
+            .ok_or_else(|| MemoryError::out_of_range(start))?;
         for (target, value) in target.iter_mut().zip(values) {
             *target = value & U7_MAX;
         }
@@ -93,10 +97,10 @@ impl<const RAM_COUNT: usize> Memory for CalendarRam<RAM_COUNT> {
         let end = start
             .checked_add(count)
             .filter(|&end| end <= RAM_COUNT && end <= usize::from(U14_MAX) + 1)
-            .ok_or(MemoryError::OutOfRange)?;
+            .ok_or_else(|| MemoryError::out_of_range(start.saturating_add(count)))?;
         self.bytes
             .get_mut(start..end)
-            .ok_or(MemoryError::OutOfRange)?
+            .ok_or_else(|| MemoryError::out_of_range(start))?
             .fill(0);
         Ok(())
     }
@@ -106,11 +110,11 @@ impl<const RAM_COUNT: usize> Memory for CalendarRam<RAM_COUNT> {
         let end = start
             .checked_add(masks.len())
             .filter(|&end| end <= RAM_COUNT && end <= usize::from(U14_MAX) + 1)
-            .ok_or(MemoryError::OutOfRange)?;
+            .ok_or_else(|| MemoryError::out_of_range(start.saturating_add(masks.len())))?;
         let bytes = self
             .bytes
             .get_mut(start..end)
-            .ok_or(MemoryError::OutOfRange)?;
+            .ok_or_else(|| MemoryError::out_of_range(start))?;
         for (byte, &mask) in bytes.iter_mut().zip(masks) {
             *byte &= !(mask & U7_MAX);
         }

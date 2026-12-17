@@ -151,7 +151,7 @@ impl<const TYPE_COUNT: usize, const LABEL_COUNT: usize, const PROGRAM_COUNT: usi
         descriptor: crate::CalendarTypeDescriptor,
     ) -> Result<(), MemoryError> {
         if index >= TYPE_COUNT {
-            return Err(MemoryError::OutOfRange);
+            return Err(MemoryError::out_of_range(index));
         }
         self.types[index] = descriptor;
         Ok(())
@@ -175,20 +175,20 @@ impl<const TYPE_COUNT: usize, const LABEL_COUNT: usize, const PROGRAM_COUNT: usi
     ) -> Result<&crate::CalendarTypeDescriptor, MemoryError> {
         self.types
             .get(usize::from(index))
-            .ok_or(MemoryError::OutOfRange)
+            .ok_or_else(|| MemoryError::out_of_range(usize::from(index)))
     }
 
     fn get_label(&self, index: u14) -> Result<Label, MemoryError> {
         let day = *self
             .labels
             .get(usize::from(index))
-            .ok_or(MemoryError::OutOfRange)?;
+            .ok_or_else(|| MemoryError::out_of_range(usize::from(index)))?;
         let kind = *self
             .label_kinds
             .get(usize::from(index))
-            .ok_or(MemoryError::OutOfRange)? as u7;
+            .ok_or_else(|| MemoryError::out_of_range(usize::from(index)))? as u7;
         if self.is_label_type(kind.into()) && usize::from(day) >= Self::PROGRAM_END {
-            return Err(MemoryError::OutOfRange);
+            return Err(MemoryError::out_of_range(usize::from(day)));
         }
         Ok(Label { day, kind })
     }
@@ -196,28 +196,28 @@ impl<const TYPE_COUNT: usize, const LABEL_COUNT: usize, const PROGRAM_COUNT: usi
     fn read_rom_word(&self, index: u14) -> Result<u14, MemoryError> {
         let address = usize::from(index);
         if !(Self::PROGRAM_START..Self::PROGRAM_END).contains(&address) {
-            return Err(MemoryError::OutOfRange);
+            return Err(MemoryError::out_of_range(address));
         }
         self.as_u14_words()
             .get(address)
             .copied()
-            .ok_or(MemoryError::OutOfRange)
+            .ok_or_else(|| MemoryError::out_of_range(address))
     }
 
-    fn read_ram_byte(&self, _address: u14) -> Result<u7, MemoryError> {
-        Err(MemoryError::OutOfRange)
+    fn read_ram_byte(&self, address: u14) -> Result<u7, MemoryError> {
+        Err(MemoryError::out_of_range(usize::from(address)))
     }
 
-    fn write_ram_byte(&mut self, _address: u14, _value: u7) -> Result<(), MemoryError> {
-        Err(MemoryError::OutOfRange)
+    fn write_ram_byte(&mut self, address: u14, _value: u7) -> Result<(), MemoryError> {
+        Err(MemoryError::out_of_range(usize::from(address)))
     }
 
-    fn read_ram_bytes(&self, _start: u14, _output: &mut [u7]) -> Result<(), MemoryError> {
-        Err(MemoryError::OutOfRange)
+    fn read_ram_bytes(&self, start: u14, _output: &mut [u7]) -> Result<(), MemoryError> {
+        Err(MemoryError::out_of_range(usize::from(start)))
     }
 
-    fn write_ram_bytes(&mut self, _start: u14, _values: &[u7]) -> Result<(), MemoryError> {
-        Err(MemoryError::OutOfRange)
+    fn write_ram_bytes(&mut self, start: u14, _values: &[u7]) -> Result<(), MemoryError> {
+        Err(MemoryError::out_of_range(usize::from(start)))
     }
 }
 

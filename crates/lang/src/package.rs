@@ -14,6 +14,7 @@ use crate::std::vec::Vec;
 use crate::{u14, u7, U14_MAX, U7_MAX};
 use num_enum::{IntoPrimitive, TryFromPrimitive};
 use serde::{Deserialize, Serialize};
+use thiserror::Error;
 use zerocopy::{AsBytes, FromBytes};
 
 const PACKAGE_MAGIC: &[u8; 4] = b"9T5C";
@@ -23,31 +24,14 @@ fn default_lang_version() -> String {
 }
 
 /// Failure while recognizing or decoding a compiled calendar package.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Error)]
 pub enum PackageDecodeError {
     /// The input does not start with the required `9T5C` package marker.
+    #[error("package magic is missing or invalid (expected `9T5C`)")]
     MissingOrInvalidMagic,
     /// The marker is present, but the versioned package data is malformed.
-    InvalidPackage(postcard::Error),
-}
-
-impl core::fmt::Display for PackageDecodeError {
-    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
-        match self {
-            Self::MissingOrInvalidMagic => {
-                f.write_str("package magic is missing or invalid (expected `9T5C`)")
-            }
-            Self::InvalidPackage(error) => write!(f, "invalid package: {error}"),
-        }
-    }
-}
-
-impl core::error::Error for PackageDecodeError {}
-
-impl From<postcard::Error> for PackageDecodeError {
-    fn from(error: postcard::Error) -> Self {
-        Self::InvalidPackage(error)
-    }
+    #[error("invalid package: {0}")]
+    InvalidPackage(#[from] postcard::Error),
 }
 
 /// Calendar address-space layout selected by the entry schedule's `memory`
@@ -820,7 +804,7 @@ impl Calendar for Package {
         descriptor: crate::CalendarTypeDescriptor,
     ) -> Result<(), MemoryError> {
         if index >= self.types.len() {
-            return Err(MemoryError::OutOfRange);
+            return Err(MemoryError::out_of_range(index));
         }
         self.types[index] = descriptor;
         for (index, descriptor) in self.types.iter().enumerate() {
@@ -829,7 +813,7 @@ impl Calendar for Package {
             let words = self
                 .rom
                 .get_mut(start..start + crate::CalendarTypeDescriptor::WORD_COUNT)
-                .ok_or(MemoryError::OutOfRange)?;
+                .ok_or_else(|| MemoryError::out_of_range(start))?;
             words[0] = tag;
             words[1] = payload;
             words[2] = span;
@@ -876,25 +860,26 @@ impl Memory for Package {
     ) -> Result<&crate::CalendarTypeDescriptor, MemoryError> {
         self.types
             .get(usize::from(index))
-            .ok_or(MemoryError::OutOfRange)
+            .ok_or_else(|| MemoryError::out_of_range(usize::from(index)))
     }
 
     fn get_label(&self, index: u14) -> Result<crate::calendar::Label, MemoryError> {
         let label_index = usize::from(index);
         if label_index >= self.label_capacity() {
-            return Err(MemoryError::OutOfRange);
+            return Err(MemoryError::out_of_range(label_index));
         }
         let day = *self
             .rom
             .get(self.labels_start() + label_index)
-            .ok_or(MemoryError::OutOfRange)?;
+            .ok_or_else(|| MemoryError::out_of_range(self.labels_start() + label_index))?;
         let kind = *self
             .rom
             .get(self.label_kinds_start() + label_index)
-            .ok_or(MemoryError::OutOfRange)? as u7;
+            .ok_or_else(|| MemoryError::out_of_range(self.label_kinds_start() + label_index))?
+            as u7;
         let program_end = self.metadata_start();
         if self.is_label_type(kind.into()) && usize::from(day) >= program_end {
-            return Err(MemoryError::OutOfRange);
+            return Err(MemoryError::out_of_range(usize::from(day)));
         }
         Ok(crate::calendar::Label { day, kind })
     }
@@ -902,26 +887,26 @@ impl Memory for Package {
     fn read_rom_word(&self, index: u14) -> Result<u14, MemoryError> {
         let address = usize::from(index);
         if !(self.program_start()..self.metadata_start()).contains(&address) {
-            return Err(MemoryError::OutOfRange);
+            return Err(MemoryError::out_of_range(address));
         }
         self.rom
             .get(address)
             .copied()
-            .ok_or(MemoryError::OutOfRange)
+            .ok_or_else(|| MemoryError::out_of_range(address))
     }
 
     fn read_ram_byte(&self, address: u14) -> Result<u7, MemoryError> {
         self.ram
             .get(usize::from(address))
             .copied()
-            .ok_or(MemoryError::OutOfRange)
+            .ok_or_else(|| MemoryError::out_of_range(usize::from(address)))
     }
 
     fn write_ram_byte(&mut self, address: u14, value: u7) -> Result<(), MemoryError> {
         *self
             .ram
             .get_mut(usize::from(address))
-            .ok_or(MemoryError::OutOfRange)? = value & U7_MAX;
+            .ok_or_else(|| MemoryError::out_of_range(usize::from(address)))? = value & U7_MAX;
         Ok(())
     }
 
@@ -930,8 +915,14 @@ impl Memory for Package {
         let end = start
             .checked_add(output.len())
             .filter(|&end| end <= self.ram.len() && end <= usize::from(U14_MAX) + 1)
-            .ok_or(MemoryError::OutOfRange)?;
-        output.copy_from_slice(self.ram.get(start..end).ok_or(MemoryError::OutOfRange)?);
+            .ok_or_else(|| {
+                MemoryError::out_of_range(start.max(self.ram.len().min(usize::from(U14_MAX) + 1)))
+            })?;
+        output.copy_from_slice(
+            self.ram
+                .get(start..end)
+                .ok_or_else(|| MemoryError::out_of_range(start))?,
+        );
         Ok(())
     }
 
@@ -940,11 +931,13 @@ impl Memory for Package {
         let end = start
             .checked_add(values.len())
             .filter(|&end| end <= self.ram.len() && end <= usize::from(U14_MAX) + 1)
-            .ok_or(MemoryError::OutOfRange)?;
+            .ok_or_else(|| {
+                MemoryError::out_of_range(start.max(self.ram.len().min(usize::from(U14_MAX) + 1)))
+            })?;
         let target = self
             .ram
             .get_mut(start..end)
-            .ok_or(MemoryError::OutOfRange)?;
+            .ok_or_else(|| MemoryError::out_of_range(start))?;
         for (target, value) in target.iter_mut().zip(values) {
             *target = value & U7_MAX;
         }
@@ -956,10 +949,12 @@ impl Memory for Package {
         let end = start
             .checked_add(count)
             .filter(|&end| end <= self.ram.len() && end <= usize::from(U14_MAX) + 1)
-            .ok_or(MemoryError::OutOfRange)?;
+            .ok_or_else(|| {
+                MemoryError::out_of_range(start.max(self.ram.len().min(usize::from(U14_MAX) + 1)))
+            })?;
         self.ram
             .get_mut(start..end)
-            .ok_or(MemoryError::OutOfRange)?
+            .ok_or_else(|| MemoryError::out_of_range(start))?
             .fill(0);
         Ok(())
     }

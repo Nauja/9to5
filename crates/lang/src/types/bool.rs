@@ -25,7 +25,9 @@ impl super::calendar_type::CalendarPrimitiveType<bool> for BoolType {
         {
             0 => Ok(false),
             1 => Ok(true),
-            _ => Err(MachineError::Runtime),
+            _ => Err(MachineError::InvalidPrimitiveValue {
+                type_tag: crate::types::CalendarTypeTag::Bool,
+            }),
         }
     }
 }
@@ -81,7 +83,10 @@ impl TryFrom<CalendarTypeDescriptor> for BoolType {
         if value.is_bool() {
             Ok(Self)
         } else {
-            Err(MachineError::Runtime)
+            Err(MachineError::TypeMismatch {
+                expected_type: CalendarTypeDescriptor::Bool,
+                actual_type: value,
+            })
         }
     }
 }

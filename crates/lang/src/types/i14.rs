@@ -12,7 +12,9 @@ impl super::calendar_type::CalendarPrimitiveType<crate::i14> for I14Type {
         value: crate::i14,
     ) -> Result<(), MachineError> {
         if !(-8192..=8191).contains(&value) {
-            return Err(MachineError::Runtime);
+            return Err(MachineError::InvalidPrimitiveValue {
+                type_tag: crate::types::CalendarTypeTag::I14,
+            });
         }
         let encoded = nineto5_core::encode_i14(value);
         memory
@@ -89,7 +91,10 @@ impl TryFrom<CalendarTypeDescriptor> for I14Type {
         if value.is_i14() {
             Ok(Self)
         } else {
-            Err(MachineError::Runtime)
+            Err(MachineError::TypeMismatch {
+                expected_type: CalendarTypeDescriptor::I14,
+                actual_type: value,
+            })
         }
     }
 }

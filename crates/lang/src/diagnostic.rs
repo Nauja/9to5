@@ -45,16 +45,51 @@ where
             output.write_str(" on the stack, got ")?;
             type_name(output, actual_type)
         }
+        TypeMismatch {
+            expected_type,
+            actual_type,
+        } => {
+            output.write_str("expected ")?;
+            type_name(output, expected_type)?;
+            output.write_str(", got ")?;
+            type_name(output, actual_type)
+        }
+        ExpectedTypeCategory {
+            expected,
+            actual_type,
+        } => {
+            write!(output, "expected {expected}, got ")?;
+            type_name(output, actual_type)
+        }
+        InvalidPrimitiveValue { type_tag } => {
+            write!(output, "invalid {} value encoding", type_tag.name())
+        }
+        InvalidTypeCast {
+            source_type,
+            destination_type,
+        } => {
+            output.write_str("cannot cast ")?;
+            type_name(output, source_type)?;
+            output.write_str(" to ")?;
+            type_name(output, destination_type)
+        }
         Memory(crate::MemoryError::Unavailable) => {
             output.write_str("memory backend is unavailable")
         }
-        Memory(crate::MemoryError::OutOfRange) => {
-            output.write_str("memory access is outside the 14-bit address range")
+        Memory(crate::MemoryError::OutOfRange { address }) => {
+            write!(
+                output,
+                "memory access at address 0x{address:04X} is out of range"
+            )
         }
         InvalidValueSize => output.write_str("typed value has an invalid size"),
         InvalidTypeIndex(index) => write!(output, "unknown calendar type index {index}"),
         UnknownLabelIndex { index } => write!(output, "unknown label index {index}"),
-        UnknownArrayIndexLabel => output.write_str("unknown array index label"),
+        InvalidInstructionEncoding => output.write_str("invalid instruction encoding"),
+        InvalidRecordPath => output.write_str("invalid record path"),
+        ArrayIndexOutOfBounds { index, length } => {
+            write!(output, "array index {index} is outside 0..{length}")
+        }
         RecordPathAddressOverflow => output.write_str("record path address overflow"),
         RecordPathArrayOffsetOverflow => output.write_str("record path array offset overflow"),
         RecordPathAddressOutsideMemory => output.write_str("record path address is outside memory"),
@@ -62,6 +97,7 @@ where
             output.write_str("control transfer target is not an instruction label")
         }
         InvalidDataPointerTarget => output.write_str("on cannot target a label with instructions"),
+        InvalidExecutionState => output.write_str("invalid machine execution state"),
         Runtime => output.write_str("runtime error"),
     }
 }

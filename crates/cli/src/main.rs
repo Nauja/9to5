@@ -17,8 +17,6 @@ use nineto5_lang::{
 use nineto5_sck::unpack_path;
 #[cfg(feature = "sck")]
 use nineto5_sck::{compile_packer_with_setup, packer_from_path_with_home};
-use std::error::Error;
-use std::fmt;
 use std::fmt::Write as _;
 use std::io::{self, Write};
 use std::path::Path;
@@ -38,16 +36,9 @@ struct Cli {
     command: Command,
 }
 
-#[derive(Debug)]
+#[derive(Debug, thiserror::Error)]
+#[error("{0}")]
 struct RuntimeFailure(String);
-
-impl fmt::Display for RuntimeFailure {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(&self.0)
-    }
-}
-
-impl Error for RuntimeFailure {}
 
 #[cfg(feature = "clap")]
 #[derive(Subcommand)]

@@ -43,7 +43,10 @@ impl TryFrom<CalendarTypeDescriptor> for ArrayType {
         if descriptor.array_element().is_some() {
             Ok(Self { descriptor })
         } else {
-            Err(MachineError::Runtime)
+            Err(MachineError::ExpectedTypeCategory {
+                expected: "an array type",
+                actual_type: descriptor,
+            })
         }
     }
 }

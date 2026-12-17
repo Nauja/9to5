@@ -70,6 +70,12 @@ impl CalendarTypeTag {
     }
 }
 
+impl core::fmt::Display for CalendarTypeTag {
+    fn fmt(&self, output: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        output.write_str(self.name())
+    }
+}
+
 /// Calendar type-table entry. It occupies eight bytes: a U14 tag, U7 payload
 /// with one padding byte, a U14 value span, and two U7 type-index bytes.
 #[derive(
