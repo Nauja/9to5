@@ -43,9 +43,6 @@ struct RuntimeFailure(String);
 #[cfg(feature = "clap")]
 #[derive(Subcommand)]
 enum Command {
-    /// Serve the VS Code Debug Adapter Protocol over standard input and output.
-    #[cfg(feature = "sck")]
-    DebugAdapter,
     /// Run a schedule headlessly with stdin and stdout.
     Run {
         schedule: PathBuf,
@@ -287,8 +284,6 @@ fn calendar_type_name(
 #[cfg(feature = "clap")]
 fn try_main() -> Result<()> {
     match Cli::parse().command {
-        #[cfg(feature = "sck")]
-        Command::DebugAdapter => nineto5_cli::debug_adapter::run(),
         Command::Run {
             schedule,
             home_dir,

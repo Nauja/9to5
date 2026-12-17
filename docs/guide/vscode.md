@@ -43,6 +43,6 @@ Breakpoints are verified against executable lines in the entry schedule. When st
 
 To debug a `.9t5c`, set breakpoints in its read-only entry source and launch **9to5: Debug Schedule**. The debugger runs the packaged bytecode and uses its embedded source map to locate instructions. Both the entry source and source map must be present in the package.
 
-The debugger requires a CLI that supports `9to5 debug-adapter`. Update the managed CLI with **9to5: Update CLI** once a compatible release is available, or build the CLI from this checkout and set **9to5: Cli Path** to the resulting executable.
+The extension starts the debug adapter through its managed `9to5-analyzer` process. You do not need to run an adapter command yourself. If you use a custom analyzer, set **9to5: Analyzer Path** to a build that supports debugging.
 
 See [schedule source format](source-format.md) and [usage](usage.md) for the language and CLI details.
