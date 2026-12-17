@@ -550,6 +550,8 @@ pub struct SourceScheduleSlot {
 /// day. This helper is useful for single-day views; schedule layout should use
 /// [`assign_slot_positions`] so overflow and repeated times can advance days.
 pub fn assign_slot_hours(slots: &[SourceScheduleSlot]) -> Result<Vec<u8>, String> {
+    use alloc::borrow::ToOwned;
+    use alloc::format;
     use nineto5_core::{working_hour_at, BITS_PER_DAY};
 
     let mut used = [false; BITS_PER_DAY as usize];
@@ -600,6 +602,7 @@ pub fn assign_slot_hours(slots: &[SourceScheduleSlot]) -> Result<Vec<u8>, String
 /// is earlier than or equal to the preceding event starts on the next working
 /// day. Offsets count weekdays from the authored day (`0` means that day).
 pub fn assign_slot_positions(slots: &[SourceScheduleSlot]) -> Result<Vec<(u32, u8)>, String> {
+    use alloc::format;
     use nineto5_core::BITS_PER_DAY;
 
     let mut day_offset = 0u32;

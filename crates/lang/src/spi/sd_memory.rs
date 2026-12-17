@@ -144,7 +144,7 @@ where
             let span = memory.read_image_raw_word(start + 2)?;
             let indices = memory.read_image_raw_word(start + 3)?;
             memory.types[index] = CalendarTypeDescriptor::from_words(tag, payload, span, indices)
-                .ok_or(MemoryError::OutOfRange)?;
+                .ok_or_else(|| MemoryError::out_of_range(start))?;
         }
         Ok(memory)
     }
@@ -186,14 +186,14 @@ where
     pub fn copy_to_calendar<C: Calendar>(&self, calendar: &mut C) -> Result<(), MemoryError> {
         let words = calendar.as_u14_words_mut();
         if words.len() > self.memory_end {
-            return Err(MemoryError::OutOfRange);
+            return Err(MemoryError::out_of_range(self.memory_end));
         }
         for (index, word) in words.iter_mut().enumerate() {
             *word = self.read_image_word(index)?;
         }
         for index in 0..TYPE_CAPACITY {
-            let type_index =
-                crate::CalendarTypeIndex::try_from(index).map_err(|_| MemoryError::OutOfRange)?;
+            let type_index = crate::CalendarTypeIndex::try_from(index)
+                .map_err(|_| MemoryError::out_of_range(index))?;
             let descriptor = *self.get_type(type_index)?;
             calendar.set_type(index, descriptor)?;
         }
@@ -203,14 +203,14 @@ where
                 .memory_end
                 .checked_mul(WORD_BYTES)
                 .and_then(|offset| offset.checked_add(address))
-                .ok_or(MemoryError::OutOfRange)?;
+                .ok_or_else(|| MemoryError::out_of_range(address))?;
             let block = self
                 .base_block
                 .checked_add(
                     u32::try_from(byte_offset / SD_BLOCK_SIZE)
-                        .map_err(|_| MemoryError::OutOfRange)?,
+                        .map_err(|_| MemoryError::out_of_range(byte_offset))?,
                 )
-                .ok_or(MemoryError::OutOfRange)?;
+                .ok_or_else(|| MemoryError::out_of_range(byte_offset))?;
             let offset = byte_offset % SD_BLOCK_SIZE;
             *byte = self.with_block(block, |bytes| bytes[offset])? & U7_MAX;
         }
@@ -219,16 +219,19 @@ where
 
     fn image_byte_address(&self, word_index: usize) -> Result<(u32, usize), MemoryError> {
         if word_index > usize::from(U14_MAX) {
-            return Err(MemoryError::OutOfRange);
+            return Err(MemoryError::out_of_range(word_index));
         }
         let byte_offset = word_index
             .checked_mul(WORD_BYTES)
-            .ok_or(MemoryError::OutOfRange)?;
+            .ok_or_else(|| MemoryError::out_of_range(word_index))?;
         let relative_block = byte_offset / SD_BLOCK_SIZE;
         let block = self
             .base_block
-            .checked_add(u32::try_from(relative_block).map_err(|_| MemoryError::OutOfRange)?)
-            .ok_or(MemoryError::OutOfRange)?;
+            .checked_add(
+                u32::try_from(relative_block)
+                    .map_err(|_| MemoryError::out_of_range(byte_offset))?,
+            )
+            .ok_or_else(|| MemoryError::out_of_range(byte_offset))?;
         Ok((block, byte_offset % SD_BLOCK_SIZE))
     }
 
@@ -272,9 +275,11 @@ where
 
     fn ram_range(&self, start: u14, len: usize) -> Result<Option<usize>, MemoryError> {
         let start = usize::from(start);
-        let end = start.checked_add(len).ok_or(MemoryError::OutOfRange)?;
+        let end = start
+            .checked_add(len)
+            .ok_or_else(|| MemoryError::out_of_range(start.saturating_add(len)))?;
         if end > RAM_CAPACITY {
-            return Err(MemoryError::OutOfRange);
+            return Err(MemoryError::out_of_range(start.max(RAM_CAPACITY)));
         }
         if len == 0 {
             return Ok(None);
@@ -283,10 +288,10 @@ where
             .memory_end
             .checked_mul(WORD_BYTES)
             .and_then(|offset| offset.checked_add(start))
-            .ok_or(MemoryError::OutOfRange)?;
+            .ok_or_else(|| MemoryError::out_of_range(start))?;
         byte_start
             .checked_add(len - 1)
-            .ok_or(MemoryError::OutOfRange)?;
+            .ok_or_else(|| MemoryError::out_of_range(start.saturating_add(len - 1)))?;
         Ok(Some(byte_start))
     }
 
@@ -294,9 +299,10 @@ where
         let block = self
             .base_block
             .checked_add(
-                u32::try_from(byte_offset / SD_BLOCK_SIZE).map_err(|_| MemoryError::OutOfRange)?,
+                u32::try_from(byte_offset / SD_BLOCK_SIZE)
+                    .map_err(|_| MemoryError::out_of_range(byte_offset))?,
             )
-            .ok_or(MemoryError::OutOfRange)?;
+            .ok_or_else(|| MemoryError::out_of_range(byte_offset))?;
         Ok((block, byte_offset % SD_BLOCK_SIZE))
     }
 
@@ -326,12 +332,16 @@ where
     DEVICE: SdBlockDevice,
 {
     fn read_ram_byte(&self, address: u14) -> Result<u7, MemoryError> {
-        let byte_offset = self.ram_range(address, 1)?.ok_or(MemoryError::OutOfRange)?;
+        let byte_offset = self
+            .ram_range(address, 1)?
+            .ok_or_else(|| MemoryError::out_of_range(usize::from(address)))?;
         let (block, offset) = self.block_address(byte_offset)?;
         self.with_block(block, |bytes| bytes[offset] & U7_MAX)
     }
     fn write_ram_byte(&mut self, address: u14, value: u7) -> Result<(), MemoryError> {
-        let byte_offset = self.ram_range(address, 1)?.ok_or(MemoryError::OutOfRange)?;
+        let byte_offset = self
+            .ram_range(address, 1)?
+            .ok_or_else(|| MemoryError::out_of_range(usize::from(address)))?;
         let (block, offset) = self.block_address(byte_offset)?;
         self.update_block(block, |bytes| bytes[offset] = value & U7_MAX)
     }
@@ -392,18 +402,18 @@ where
     ) -> Result<&CalendarTypeDescriptor, MemoryError> {
         self.types
             .get(usize::from(index))
-            .ok_or(MemoryError::OutOfRange)
+            .ok_or_else(|| MemoryError::out_of_range(usize::from(index)))
     }
 
     fn get_label(&self, index: u14) -> Result<Label, MemoryError> {
         let index = usize::from(index);
         if index >= LABEL_CAPACITY {
-            return Err(MemoryError::OutOfRange);
+            return Err(MemoryError::out_of_range(index));
         }
         let day = self.read_image_word(Self::LABELS_START + index)?;
         let kind = self.read_image_word(Self::LABEL_KINDS_START + index)? as u8;
         if self.is_label_type(kind.into()) && usize::from(day) >= self.program_limit() {
-            return Err(MemoryError::OutOfRange);
+            return Err(MemoryError::out_of_range(usize::from(day)));
         }
         Ok(Label { day, kind })
     }
@@ -411,7 +421,7 @@ where
     fn read_rom_word(&self, index: u14) -> Result<u14, MemoryError> {
         let address = usize::from(index);
         if !(Self::PROGRAM_START..self.program_limit()).contains(&address) {
-            return Err(MemoryError::OutOfRange);
+            return Err(MemoryError::out_of_range(address));
         }
         self.read_image_word(usize::from(index))
     }

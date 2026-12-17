@@ -124,7 +124,10 @@ impl TryFrom<CalendarTypeDescriptor> for TypeType {
         if value.is_type() {
             Ok(Self)
         } else {
-            Err(MachineError::Runtime)
+            Err(MachineError::TypeMismatch {
+                expected_type: CalendarTypeDescriptor::Type,
+                actual_type: value,
+            })
         }
     }
 }

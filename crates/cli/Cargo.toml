@@ -39,6 +39,7 @@ num_enum.workspace = true
 nineto5-sck = { workspace = true, default-features = false, features = ["std", "png"], optional = true }
 nineto5-ast = { workspace = true, default-features = false, features = ["std", "yaml", "parser"], optional = true }
 serde_json = { workspace = true, features = ["std"], optional = true }
+thiserror.workspace = true
 ratatui = { version = "0.29", optional = true }
 url = { version = "2", optional = true }
 

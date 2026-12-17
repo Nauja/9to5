@@ -92,7 +92,7 @@ where
             let span = memory.read_image_word(start + 2)?;
             let indices = memory.read_image_raw_word((start + 3) as u14)?;
             memory.types[index] = CalendarTypeDescriptor::from_words(tag, payload, span, indices)
-                .ok_or(MemoryError::OutOfRange)?;
+                .ok_or_else(|| MemoryError::out_of_range(start))?;
         }
         Ok(memory)
     }
@@ -108,9 +108,10 @@ where
 
     fn byte_address(index: u14) -> Result<u16, MemoryError> {
         if usize::from(index) > usize::from(U14_MAX) {
-            return Err(MemoryError::OutOfRange);
+            return Err(MemoryError::out_of_range(usize::from(index)));
         }
-        u16::try_from(usize::from(index) * WORD_BYTES).map_err(|_| MemoryError::OutOfRange)
+        u16::try_from(usize::from(index) * WORD_BYTES)
+            .map_err(|_| MemoryError::out_of_range(usize::from(index)))
     }
 
     fn read_bytes(&self, address: u16, bytes: &mut [u8]) -> Result<(), MemoryError> {
@@ -132,36 +133,42 @@ where
     fn ram_byte_address(address: u14) -> Result<u16, MemoryError> {
         let offset = usize::from(address);
         if offset >= RAM_CAPACITY {
-            return Err(MemoryError::OutOfRange);
+            return Err(MemoryError::out_of_range(offset));
         }
         u16::try_from(
             Self::RAM_START
                 .checked_add(offset)
-                .ok_or(MemoryError::OutOfRange)?,
+                .ok_or_else(|| MemoryError::out_of_range(offset))?,
         )
-        .map_err(|_| MemoryError::OutOfRange)
+        .map_err(|_| MemoryError::out_of_range(offset))
     }
 
     fn ram_range_address(start: u14, len: usize) -> Result<Option<u16>, MemoryError> {
         let start = usize::from(start);
-        let end = start.checked_add(len).ok_or(MemoryError::OutOfRange)?;
+        let end = start
+            .checked_add(len)
+            .ok_or_else(|| MemoryError::out_of_range(start.saturating_add(len)))?;
         if end > RAM_CAPACITY {
-            return Err(MemoryError::OutOfRange);
+            return Err(MemoryError::out_of_range(start.max(RAM_CAPACITY)));
         }
         if len == 0 {
             return Ok(None);
         }
-        let address =
-            Self::ram_byte_address(start.try_into().map_err(|_| MemoryError::OutOfRange)?)?;
+        let address = Self::ram_byte_address(
+            start
+                .try_into()
+                .map_err(|_| MemoryError::out_of_range(start))?,
+        )?;
         let last_address = Self::RAM_START
             .checked_add(end - 1)
-            .ok_or(MemoryError::OutOfRange)?;
-        u16::try_from(last_address).map_err(|_| MemoryError::OutOfRange)?;
+            .ok_or_else(|| MemoryError::out_of_range(start.saturating_add(len - 1)))?;
+        u16::try_from(last_address)
+            .map_err(|_| MemoryError::out_of_range(start.saturating_add(len - 1)))?;
         Ok(Some(address))
     }
 
     fn read_image_word(&self, index: usize) -> Result<u14, MemoryError> {
-        let index = u14::try_from(index).map_err(|_| MemoryError::OutOfRange)?;
+        let index = u14::try_from(index).map_err(|_| MemoryError::out_of_range(index))?;
         Ok(self.read_image_raw_word(index)? & U14_MAX)
     }
 
@@ -221,18 +228,18 @@ where
     ) -> Result<&CalendarTypeDescriptor, MemoryError> {
         self.types
             .get(usize::from(index))
-            .ok_or(MemoryError::OutOfRange)
+            .ok_or_else(|| MemoryError::out_of_range(usize::from(index)))
     }
 
     fn get_label(&self, index: u14) -> Result<Label, MemoryError> {
         let index = usize::from(index);
         if index >= LABEL_CAPACITY {
-            return Err(MemoryError::OutOfRange);
+            return Err(MemoryError::out_of_range(index));
         }
         let day = self.read_image_word(Self::LABELS_START + index)?;
         let kind = self.read_image_word(Self::LABEL_KINDS_START + index)? as u8;
         if self.is_label_type(kind.into()) && usize::from(day) >= Self::program_end() {
-            return Err(MemoryError::OutOfRange);
+            return Err(MemoryError::out_of_range(usize::from(day)));
         }
         Ok(Label { day, kind })
     }
@@ -240,7 +247,7 @@ where
     fn read_rom_word(&self, index: u14) -> Result<u14, MemoryError> {
         let address = usize::from(index);
         if !(Self::PROGRAM_START..Self::program_end()).contains(&address) {
-            return Err(MemoryError::OutOfRange);
+            return Err(MemoryError::out_of_range(address));
         }
         self.read_image_word(usize::from(index))
     }
@@ -285,7 +292,7 @@ where
             let span = memory.read_image_word((start + 2) as u14)?;
             let indices = memory.read_image_raw_word((start + 3) as u14)?;
             memory.types[offset] = CalendarTypeDescriptor::from_words(tag, payload, span, indices)
-                .ok_or(MemoryError::OutOfRange)?;
+                .ok_or_else(|| MemoryError::out_of_range(start))?;
         }
         for offset in 0..LABEL_CAPACITY {
             memory.labels[offset] = memory.read_image_word((Self::LABELS_START + offset) as u14)?;
@@ -304,10 +311,10 @@ where
     fn byte_address(index: u14) -> Result<u16, MemoryError> {
         let index = usize::from(index);
         if index > usize::from(U14_MAX) {
-            return Err(MemoryError::OutOfRange);
+            return Err(MemoryError::out_of_range(index));
         }
         let offset = index * WORD_BYTES;
-        u16::try_from(offset).map_err(|_| MemoryError::OutOfRange)
+        u16::try_from(offset).map_err(|_| MemoryError::out_of_range(index))
     }
 
     fn program_end() -> usize {
@@ -343,31 +350,37 @@ where
     fn ram_byte_address(address: u14) -> Result<u16, MemoryError> {
         let offset = usize::from(address);
         if offset >= RAM_CAPACITY {
-            return Err(MemoryError::OutOfRange);
+            return Err(MemoryError::out_of_range(offset));
         }
         u16::try_from(
             Self::RAM_START
                 .checked_add(offset)
-                .ok_or(MemoryError::OutOfRange)?,
+                .ok_or_else(|| MemoryError::out_of_range(offset))?,
         )
-        .map_err(|_| MemoryError::OutOfRange)
+        .map_err(|_| MemoryError::out_of_range(offset))
     }
 
     fn ram_range_address(start: u14, len: usize) -> Result<Option<u16>, MemoryError> {
         let start = usize::from(start);
-        let end = start.checked_add(len).ok_or(MemoryError::OutOfRange)?;
+        let end = start
+            .checked_add(len)
+            .ok_or_else(|| MemoryError::out_of_range(start.saturating_add(len)))?;
         if end > RAM_CAPACITY {
-            return Err(MemoryError::OutOfRange);
+            return Err(MemoryError::out_of_range(start.max(RAM_CAPACITY)));
         }
         if len == 0 {
             return Ok(None);
         }
-        let address =
-            Self::ram_byte_address(start.try_into().map_err(|_| MemoryError::OutOfRange)?)?;
+        let address = Self::ram_byte_address(
+            start
+                .try_into()
+                .map_err(|_| MemoryError::out_of_range(start))?,
+        )?;
         let last_address = Self::RAM_START
             .checked_add(end - 1)
-            .ok_or(MemoryError::OutOfRange)?;
-        u16::try_from(last_address).map_err(|_| MemoryError::OutOfRange)?;
+            .ok_or_else(|| MemoryError::out_of_range(start.saturating_add(len - 1)))?;
+        u16::try_from(last_address)
+            .map_err(|_| MemoryError::out_of_range(start.saturating_add(len - 1)))?;
         Ok(Some(address))
     }
 }
@@ -415,17 +428,17 @@ where
     fn get_type(&self, index: CalendarTypeIndex) -> Result<&CalendarTypeDescriptor, MemoryError> {
         self.types
             .get(usize::from(index))
-            .ok_or(MemoryError::OutOfRange)
+            .ok_or_else(|| MemoryError::out_of_range(usize::from(index)))
     }
 
     fn get_label(&self, index: u14) -> Result<Label, MemoryError> {
         let day = *self
             .labels
             .get(usize::from(index))
-            .ok_or(MemoryError::OutOfRange)?;
+            .ok_or_else(|| MemoryError::out_of_range(usize::from(index)))?;
         let kind = self.label_kinds[usize::from(index)] as u8;
         if self.is_label_type(kind.into()) && usize::from(day) >= Self::program_end() {
-            return Err(MemoryError::OutOfRange);
+            return Err(MemoryError::out_of_range(usize::from(day)));
         }
         Ok(Label { day, kind })
     }
@@ -433,7 +446,7 @@ where
     fn read_rom_word(&self, index: u14) -> Result<u14, MemoryError> {
         let address = usize::from(index);
         if !(Self::PROGRAM_START..Self::program_end()).contains(&address) {
-            return Err(MemoryError::OutOfRange);
+            return Err(MemoryError::out_of_range(address));
         }
         self.read_image_word(index)
     }

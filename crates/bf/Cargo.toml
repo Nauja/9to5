@@ -10,3 +10,4 @@ repository.workspace = true
 
 [dependencies]
 nineto5-core = { workspace = true, features = ["std"] }
+thiserror.workspace = true

@@ -175,7 +175,7 @@ pub trait CalendarPrimitiveType<T>:
 }
 
 /// Decodes the payload of a concrete calendar type into its host value.
-pub trait DecodeCalendarValue: TryFrom<CalendarTypeDescriptor> {
+pub trait DecodeCalendarValue: TryFrom<CalendarTypeDescriptor, Error = MachineError> {
     type Value: crate::CalendarValue;
 
     fn descriptor(&self) -> &CalendarTypeDescriptor;

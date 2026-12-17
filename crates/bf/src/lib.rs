@@ -1,7 +1,5 @@
 //! Compile Brainfuck source into a single 9to5 schedule with an in-calendar data tape.
 
-use std::fmt;
-
 use nineto5_core::date::{day_to_date, weekday_of};
 use nineto5_core::{MONTHS_SHORT_LOWER, WEEKDAYS_SHORT_LOWER};
 
@@ -11,16 +9,9 @@ const TAPE_CELLS: usize = 256;
 const WORK_HOURS: [u8; 7] = [9, 10, 11, 13, 14, 15, 16];
 
 /// Brainfuck compilation error.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[error("{0}")]
 pub struct BrainfuckError(pub String);
-
-impl fmt::Display for BrainfuckError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(&self.0)
-    }
-}
-
-impl std::error::Error for BrainfuckError {}
 
 /// Convert whitespace-separated Ook! command pairs to Brainfuck commands.
 ///

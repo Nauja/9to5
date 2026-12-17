@@ -5,9 +5,11 @@ use core::cell::Cell;
 #[cfg(feature = "std")]
 use core::cell::RefCell;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 pub enum IoReadError {
+    #[error("no input is currently available")]
     NoInput,
+    #[error("input has reached end-of-file")]
     Eof,
 }
 

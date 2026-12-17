@@ -7,20 +7,40 @@ use crate::types::{
     NumericType,
 };
 use crate::{CalendarTypeDescriptor, CalendarTypeIndex, MachineError};
+use core::fmt::Write as _;
 use nineto5_core::{u14, u7, U14_MAX};
+use thiserror::Error;
 
 /// A memory access rejected because the address is outside the calendar range.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Error)]
 pub enum MemoryError {
+    #[error("memory backend is unavailable")]
     Unavailable,
-    OutOfRange,
+    #[error("memory access at address {address:#06X} is out of range")]
+    OutOfRange { address: u32 },
 }
 
 impl MemoryError {
+    /// Build an out-of-range error for the first inaccessible logical address.
+    /// The extra range lets callers report the byte immediately past the
+    /// 14-bit address space (16,384) when a multi-byte access crosses its end.
+    pub fn out_of_range(address: usize) -> Self {
+        Self::OutOfRange {
+            address: u32::try_from(address).unwrap_or(u32::MAX),
+        }
+    }
+
     pub fn message(self) -> String {
         match self {
             Self::Unavailable => "memory backend is unavailable".into(),
-            Self::OutOfRange => "memory access is outside the 14-bit address range".into(),
+            Self::OutOfRange { address } => {
+                let mut message = String::new();
+                let _ = write!(
+                    message,
+                    "memory access at address 0x{address:04X} is out of range"
+                );
+                message
+            }
         }
     }
 }
@@ -79,7 +99,7 @@ pub trait Memory {
         let next = usize::from(address)
             .checked_add(1)
             .and_then(|next| u14::try_from(next).ok())
-            .ok_or(MemoryError::OutOfRange)?;
+            .ok_or_else(|| MemoryError::out_of_range(usize::from(address) + 1))?;
         let high = self.read_ram_byte(next)?;
         Ok(u16::from(low) | (u16::from(high) << 7))
     }
@@ -92,7 +112,9 @@ pub trait Memory {
         let _end = start
             .checked_add(count)
             .filter(|&end| end <= usize::from(U14_MAX) + 1)
-            .ok_or(MemoryError::OutOfRange)?;
+            .ok_or_else(|| {
+                MemoryError::out_of_range(start.saturating_add(count).min(usize::from(U14_MAX) + 1))
+            })?;
         if count == 0 {
             return Ok(());
         }
@@ -102,7 +124,8 @@ pub trait Memory {
         let mut offset = 0;
         while offset < count {
             let chunk_len = (count - offset).min(CHUNK_SIZE);
-            let address = u14::try_from(start + offset).map_err(|_| MemoryError::OutOfRange)?;
+            let address = u14::try_from(start + offset)
+                .map_err(|_| MemoryError::out_of_range(start + offset))?;
             self.write_ram_bytes(address, &zeros[..chunk_len])?;
             offset += chunk_len;
         }
@@ -117,13 +140,20 @@ pub trait Memory {
         start
             .checked_add(masks.len())
             .filter(|&end| end <= usize::from(U14_MAX) + 1)
-            .ok_or(MemoryError::OutOfRange)?;
+            .ok_or_else(|| {
+                MemoryError::out_of_range(
+                    start
+                        .saturating_add(masks.len())
+                        .min(usize::from(U14_MAX) + 1),
+                )
+            })?;
         for (offset, &mask) in masks.iter().enumerate() {
             let mask = mask & 0x7f;
             if mask == 0 {
                 continue;
             }
-            let address = u14::try_from(start + offset).map_err(|_| MemoryError::OutOfRange)?;
+            let address = u14::try_from(start + offset)
+                .map_err(|_| MemoryError::out_of_range(start + offset))?;
             let value = self.read_ram_byte(address)? & !mask;
             self.write_ram_byte(address, value)?;
         }
@@ -144,11 +174,23 @@ pub trait Memory {
         source_start
             .checked_add(count)
             .filter(|&end| end <= max_end)
-            .ok_or(MemoryError::OutOfRange)?;
+            .ok_or_else(|| {
+                MemoryError::out_of_range(
+                    source_start
+                        .saturating_add(count)
+                        .min(usize::from(U14_MAX) + 1),
+                )
+            })?;
         destination_start
             .checked_add(count)
             .filter(|&end| end <= max_end)
-            .ok_or(MemoryError::OutOfRange)?;
+            .ok_or_else(|| {
+                MemoryError::out_of_range(
+                    destination_start
+                        .saturating_add(count)
+                        .min(usize::from(U14_MAX) + 1),
+                )
+            })?;
         if count == 0 {
             return Ok(());
         }
@@ -158,10 +200,10 @@ pub trait Memory {
         let mut offset = 0;
         while offset < count {
             let chunk_len = (count - offset).min(CHUNK_SIZE);
-            let source_chunk =
-                u14::try_from(source_start + offset).map_err(|_| MemoryError::OutOfRange)?;
-            let destination_chunk =
-                u14::try_from(destination_start + offset).map_err(|_| MemoryError::OutOfRange)?;
+            let source_chunk = u14::try_from(source_start + offset)
+                .map_err(|_| MemoryError::out_of_range(source_start + offset))?;
+            let destination_chunk = u14::try_from(destination_start + offset)
+                .map_err(|_| MemoryError::out_of_range(destination_start + offset))?;
             self.read_ram_bytes(source_chunk, &mut buffer[..chunk_len])?;
             self.write_ram_bytes(destination_chunk, &buffer[..chunk_len])?;
             offset += chunk_len;
@@ -191,8 +233,12 @@ pub trait Memory {
     {
         let type_index = self.read_type(address)?;
         let actual_type = self.get_type(type_index).map_err(MachineError::Memory)?;
-        if *actual_type != <V::Type as CalendarPrimitiveType<V::Scalar>>::DESCRIPTOR {
-            return Err(MachineError::Runtime);
+        let expected_type = <V::Type as CalendarPrimitiveType<V::Scalar>>::DESCRIPTOR;
+        if *actual_type != expected_type {
+            return Err(MachineError::TypeMismatch {
+                expected_type,
+                actual_type: *actual_type,
+            });
         }
         <V::Type as CalendarPrimitiveType<V::Scalar>>::read_value(self, address)
     }
@@ -250,7 +296,7 @@ pub trait Memory {
     {
         let type_index = self.read_type(address)?;
         let actual_type = self.get_type(type_index).map_err(MachineError::Memory)?;
-        let decoder = T::try_from(*actual_type).map_err(|_| MachineError::Runtime)?;
+        let decoder = T::try_from(*actual_type)?;
         decoder.decode_value_from(self, address)
     }
 

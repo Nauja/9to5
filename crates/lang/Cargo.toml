@@ -15,12 +15,14 @@ alloc = [
     "nineto5-core/serde",
     "dep:serde",
     "dep:postcard",
+    "dep:thiserror",
 ]
 std = [
     "alloc",
     "nineto5-core/std",
     "serde/std",
     "dep:postcard",
+    "thiserror/std",
 ]
 source-map = ["alloc"]
 embedded = ["alloc", "dep:embedded-hal", "dep:embedded-sdmmc"]
@@ -37,5 +39,6 @@ anyhow = { workspace = true, default-features = false, optional = true }
 postcard = { workspace = true, optional = true }
 zerocopy = { workspace = true }
 num_enum = { workspace = true }
+thiserror = { workspace = true, optional = true }
 embedded-hal = { workspace = true, optional = true }
 embedded-sdmmc = { workspace = true, optional = true }

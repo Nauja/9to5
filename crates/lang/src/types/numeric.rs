@@ -51,7 +51,10 @@ impl TryFrom<CalendarTypeDescriptor> for NumericType {
         ) {
             Ok(Self { descriptor: value })
         } else {
-            Err(MachineError::Runtime)
+            Err(MachineError::ExpectedTypeCategory {
+                expected: "a numeric type",
+                actual_type: value,
+            })
         }
     }
 }
@@ -78,7 +81,12 @@ impl super::calendar_type::DecodeCalendarValue for NumericType {
             CalendarTypeTag::U14 => Numeric::U14(U14Type.decode_value_from(memory, address)?),
             CalendarTypeTag::I14 => Numeric::I14(I14Type.decode_value_from(memory, address)?),
             CalendarTypeTag::F14 => Numeric::F14(F14Type.decode_value_from(memory, address)?),
-            _ => return Err(MachineError::Runtime),
+            _ => {
+                return Err(MachineError::ExpectedTypeCategory {
+                    expected: "a numeric type",
+                    actual_type: self.descriptor,
+                })
+            }
         };
         Ok(value)
     }
@@ -203,6 +211,8 @@ impl super::calendar_value::CalendarPrimitiveValue for Numeric {
     type Type = NumericType;
 
     fn cast_to_numeric<C: CalendarType>(self, target: &C) -> Result<Numeric, MachineError> {
+        let source_type = *self.calendar_type().descriptor();
+        let destination_type = *target.descriptor();
         match target.tag() {
             CalendarTypeTag::Bool => Ok(Self::from(super::Bool::from(self))),
             CalendarTypeTag::Char => Ok(Self::from(super::Char::from(self))),
@@ -220,7 +230,10 @@ impl super::calendar_value::CalendarPrimitiveValue for Numeric {
             CalendarTypeTag::Type | CalendarTypeTag::Pointer => {
                 Ok(Self::from(super::U14::from(self)))
             }
-            _ => Err(MachineError::Runtime),
+            _ => Err(MachineError::InvalidTypeCast {
+                source_type,
+                destination_type,
+            }),
         }
     }
 

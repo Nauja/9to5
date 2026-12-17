@@ -84,7 +84,10 @@ impl TryFrom<CalendarTypeDescriptor> for F14Type {
         if value.is_float() {
             Ok(Self)
         } else {
-            Err(MachineError::Runtime)
+            Err(MachineError::TypeMismatch {
+                expected_type: CalendarTypeDescriptor::F14,
+                actual_type: value,
+            })
         }
     }
 }

@@ -45,7 +45,10 @@ impl TryFrom<CalendarTypeDescriptor> for GenericRecordType {
         if descriptor.is_generic_record() {
             Ok(Self { descriptor })
         } else {
-            Err(MachineError::Runtime)
+            Err(MachineError::ExpectedTypeCategory {
+                expected: "a generic record type",
+                actual_type: descriptor,
+            })
         }
     }
 }
@@ -135,7 +138,10 @@ impl CalendarValue for Record {
 
     fn encode_value_to(&self, memory: &mut dyn Memory, address: u14) -> Result<(), MachineError> {
         if !self.record_type.descriptor.is_generic_record() {
-            return Err(MachineError::Runtime);
+            return Err(MachineError::ExpectedTypeCategory {
+                expected: "a generic record type",
+                actual_type: self.record_type.descriptor,
+            });
         }
         let span = self.record_type.descriptor.value_span;
         memory

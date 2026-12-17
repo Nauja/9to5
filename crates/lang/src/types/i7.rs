@@ -12,7 +12,9 @@ impl super::calendar_type::CalendarPrimitiveType<crate::i7> for I7Type {
         value: crate::i7,
     ) -> Result<(), MachineError> {
         if !(-64..=63).contains(&value) {
-            return Err(MachineError::Runtime);
+            return Err(MachineError::InvalidPrimitiveValue {
+                type_tag: crate::types::CalendarTypeTag::I7,
+            });
         }
         memory
             .write_ram_byte(address, nineto5_core::encode_i7(value))
@@ -81,7 +83,10 @@ impl TryFrom<CalendarTypeDescriptor> for I7Type {
         if value.is_i7() {
             Ok(Self)
         } else {
-            Err(MachineError::Runtime)
+            Err(MachineError::TypeMismatch {
+                expected_type: CalendarTypeDescriptor::I7,
+                actual_type: value,
+            })
         }
     }
 }

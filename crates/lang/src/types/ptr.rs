@@ -83,7 +83,10 @@ impl TryFrom<CalendarTypeDescriptor> for PtrType {
         if descriptor.pointer_target().is_some() {
             Ok(Self { descriptor })
         } else {
-            Err(MachineError::Runtime)
+            Err(MachineError::ExpectedTypeCategory {
+                expected: "a pointer type",
+                actual_type: descriptor,
+            })
         }
     }
 }
@@ -150,16 +153,17 @@ impl CalendarValue for Ptr {
     }
 
     fn encode_value_to(&self, memory: &mut dyn Memory, address: u14) -> Result<(), MachineError> {
-        let element_type = self
-            .ptr_type
-            .descriptor
-            .pointer_target()
-            .ok_or(MachineError::Runtime)?;
+        let element_type = self.ptr_type.descriptor.pointer_target().ok_or(
+            MachineError::ExpectedTypeCategory {
+                expected: "a pointer type",
+                actual_type: self.ptr_type.descriptor,
+            },
+        )?;
         let target_type = memory
             .get_type(element_type)
             .map_err(MachineError::Memory)?;
         if target_type.is_empty() {
-            return Err(MachineError::Runtime);
+            return Err(MachineError::InvalidTypeIndex(element_type));
         }
         let value = self.address;
         memory

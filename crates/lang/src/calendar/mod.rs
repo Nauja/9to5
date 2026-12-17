@@ -63,10 +63,10 @@ pub trait Calendar {
     /// Replace a runtime type descriptor and keep its packed image updated.
     fn set_type(
         &mut self,
-        _index: usize,
+        index: usize,
         _descriptor: CalendarTypeDescriptor,
     ) -> Result<(), MemoryError> {
-        Err(MemoryError::OutOfRange)
+        Err(MemoryError::out_of_range(index))
     }
     fn program_words(&self) -> &[u14];
     fn ram_bytes_mut(&mut self) -> &mut [u7];
