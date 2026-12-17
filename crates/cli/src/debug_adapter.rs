@@ -129,9 +129,7 @@ impl Session {
         } else {
             nineto5_sck::compile_packer_with_setup(
                 packer_from_path_with_home(&program, None)?,
-                true,
-                true,
-                crate::compiler::builtin_syscall_mapping(),
+                &crate::compiler::compile_options(),
                 crate::compiler::configure_compiler,
             )?
         };

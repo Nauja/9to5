@@ -7,7 +7,7 @@ use anyhow::{Context, Result};
 use nineto5_lang::Package;
 
 use crate::{
-    compile_packer_with_setup, compile_path_with_source_options_and_syscalls, loader, Compiler,
+    compile_packer_with_setup, compile_path_with_options, loader, CompileOptions, Compiler,
     SyscallMapping,
 };
 
@@ -53,6 +53,15 @@ impl PackOptions {
     pub fn builder() -> PackOptionsBuilder {
         PackOptionsBuilder::default()
     }
+
+    fn compile_options(&self) -> CompileOptions {
+        CompileOptions {
+            home_dir: self.home_dir.clone(),
+            include_source_map: self.include_source_map,
+            include_source: self.include_source,
+            syscalls: self.syscalls.clone(),
+        }
+    }
 }
 
 /// Compile sources at `input_path` and serialize the fixed U14 calendar image
@@ -68,13 +77,7 @@ pub fn pack_path_with_options(
     input_path: impl AsRef<Path>,
     options: &PackOptions,
 ) -> Result<Vec<u8>> {
-    let calendar = compile_path_with_source_options_and_syscalls(
-        input_path,
-        options.home_dir.as_deref(),
-        options.include_source_map,
-        options.include_source,
-        options.syscalls.clone(),
-    )?;
+    let calendar = compile_path_with_options(input_path, &options.compile_options())?;
     ensure_selected_profile_fits(&calendar)?;
     calendar.to_bytes().context("serializing Package")
 }
@@ -139,13 +142,8 @@ pub fn write_pack_with_setup(
             } else {
                 let loader = loader::from_path_with_home(input_path, options.home_dir.as_deref())
                     .with_context(|| format!("opening {}", input_path.display()))?;
-                let calendar = compile_packer_with_setup(
-                    loader,
-                    options.include_source_map,
-                    options.include_source,
-                    options.syscalls.clone(),
-                    setup,
-                )?;
+                let calendar =
+                    compile_packer_with_setup(loader, &options.compile_options(), setup)?;
                 ensure_selected_profile_fits(&calendar)?;
                 calendar
             };
@@ -164,13 +162,7 @@ pub fn write_pack_with_setup(
     } else {
         let loader = loader::from_path_with_home(input_path, options.home_dir.as_deref())
             .with_context(|| format!("opening {}", input_path.display()))?;
-        let calendar = compile_packer_with_setup(
-            loader,
-            options.include_source_map,
-            options.include_source,
-            options.syscalls.clone(),
-            setup,
-        )?;
+        let calendar = compile_packer_with_setup(loader, &options.compile_options(), setup)?;
         ensure_selected_profile_fits(&calendar)?;
         let bytes = calendar.to_bytes().context("serializing Package")?;
         write_bytes(output_path, &bytes)

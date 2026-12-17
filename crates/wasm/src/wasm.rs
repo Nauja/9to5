@@ -76,9 +76,7 @@ pub fn compile_schedule(schedule: &str, schedules: JsValue) -> Result<JsValue, J
     let loader = MemPacker::new(schedule.to_owned(), schedules);
     let package: Package = compile_packer_with_setup(
         loader,
-        true,
-        true,
-        nineto5_cli::compiler::builtin_syscall_mapping(),
+        &nineto5_cli::compiler::compile_options(),
         nineto5_cli::compiler::configure_compiler,
     )
     .map_err(|e| err_js(e.to_string()))?;
@@ -105,9 +103,7 @@ pub fn run_schedule(schedule: &str, input: &str, schedules: JsValue) -> Result<J
     let sources = schedules_from_js(schedules)?;
     let package = compile_packer_with_setup(
         MemPacker::new(schedule.to_owned(), sources),
-        true,
-        true,
-        nineto5_cli::compiler::builtin_syscall_mapping(),
+        &nineto5_cli::compiler::compile_options(),
         nineto5_cli::compiler::configure_compiler,
     )
     .map_err(|error| err_js(error.to_string()))?;

@@ -27,7 +27,7 @@ mod verifier;
 #[cfg(feature = "packer")]
 pub mod packer;
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
 #[cfg(feature = "parser")]
@@ -64,6 +64,45 @@ pub use verifier::{
 #[derive(Debug, Clone, Default)]
 pub struct SyscallMapping {
     entries: HashMap<String, SyscallDefinition>,
+}
+
+/// Shared configuration for compiling schedule sources.
+#[cfg(feature = "parser")]
+#[derive(Debug, Clone, derive_builder::Builder)]
+#[builder(pattern = "owned", default)]
+pub struct CompileOptions {
+    /// Home directory used to resolve `schedules:` dependencies.
+    #[builder(default, setter(strip_option))]
+    pub home_dir: Option<PathBuf>,
+    /// Include per-instruction source locations in the package.
+    #[builder(default = "true")]
+    pub include_source_map: bool,
+    /// Include the full source text in the package.
+    #[builder(default = "true")]
+    pub include_source: bool,
+    /// Host-defined source syscall names and IDs.
+    #[builder(default)]
+    pub syscalls: SyscallMapping,
+}
+
+#[cfg(feature = "parser")]
+impl Default for CompileOptions {
+    fn default() -> Self {
+        Self {
+            home_dir: None,
+            include_source_map: true,
+            include_source: true,
+            syscalls: SyscallMapping::new(),
+        }
+    }
+}
+
+#[cfg(feature = "parser")]
+impl CompileOptions {
+    /// Start configuring compile options with their defaults.
+    pub fn builder() -> CompileOptionsBuilder {
+        CompileOptionsBuilder::default()
+    }
 }
 
 #[cfg(feature = "parser")]
@@ -536,66 +575,32 @@ pub use unpacker::{
     from_path as unpacker_from_path, unpack_path, PathUnpacker, UnpackError, Unpacker,
 };
 
-/// Load and compile sources via [`packer_from_path`], then [`compile_packer`].
-///
-/// Same as [`compile_path_with_home`] with no explicit home (falls back to
-/// `$NINETO5_HOME` when set).
+/// Load and compile sources using default options.
 #[cfg(feature = "parser")]
 pub fn compile_path(input_path: impl AsRef<Path>) -> Result<Package> {
-    compile_path_with_home(input_path, None)
+    compile_path_with_options(input_path, &CompileOptions::default())
 }
 
-/// Load and compile sources, with an optional home for `schedules:` lookup.
+/// Load and compile source schedules using `options`.
 ///
-/// When `home` is `Some`, `{home}/schedules/{name}.9t5` replaces
-/// `$NINETO5_HOME/schedules`. Accepts local `.9t5` schedules, (with the `bf`
-/// feature) `.b` / `.bf` Brainfuck files or `.ook` Ook! files. With `net`, it
-/// also accepts `http(s)://` `.9t5` URLs.
+/// A configured home path resolves `schedules:` dependencies in
+/// `{home}/schedules`; without one, `$NINETO5_HOME` is used when available.
 /// Precompiled `.9t5c` / PNG calendars use [`load_path`].
-#[cfg(feature = "parser")]
-pub fn compile_path_with_home(
-    input_path: impl AsRef<Path>,
-    home: Option<&Path>,
-) -> Result<Package> {
-    compile_path_with_options(input_path, home, true)
-}
-
-/// Like [`compile_path_with_home`], optionally including per-slot source maps.
 #[cfg(feature = "parser")]
 pub fn compile_path_with_options(
     input_path: impl AsRef<Path>,
-    home: Option<&Path>,
-    include_source_map: bool,
+    options: &CompileOptions,
 ) -> Result<Package> {
-    compile_path_with_source_options(input_path, home, include_source_map, true)
+    compile_path_with_setup(input_path, options, |_| Ok(()))
 }
 
-/// Like [`compile_path_with_options`], also controlling full schedule source storage.
+/// Like [`compile_path_with_options`], with a callback to configure the
+/// compiler before source schedules are compiled.
 #[cfg(feature = "parser")]
-pub fn compile_path_with_source_options(
+pub fn compile_path_with_setup(
     input_path: impl AsRef<Path>,
-    home: Option<&Path>,
-    include_source_map: bool,
-    include_source: bool,
-) -> Result<Package> {
-    compile_path_with_source_options_and_syscalls(
-        input_path,
-        home,
-        include_source_map,
-        include_source,
-        SyscallMapping::new(),
-    )
-}
-
-/// Like [`compile_path_with_source_options`], parsing source-level syscall names
-/// through a host-provided mapping.
-#[cfg(feature = "parser")]
-pub fn compile_path_with_source_options_and_syscalls(
-    input_path: impl AsRef<Path>,
-    home: Option<&Path>,
-    include_source_map: bool,
-    include_source: bool,
-    syscalls: SyscallMapping,
+    options: &CompileOptions,
+    setup: impl FnOnce(&mut Compiler) -> Result<()>,
 ) -> Result<Package> {
     let input_path = input_path.as_ref();
     let extension = input_path
@@ -615,14 +620,9 @@ pub fn compile_path_with_source_options_and_syscalls(
             input_path.display()
         ),
         _ => {
-            let loader = loader::from_path_with_home(input_path, home)
+            let loader = loader::from_path_with_home(input_path, options.home_dir.as_deref())
                 .with_context(|| format!("opening {}", input_path.display()))?;
-            compile_packer_with_source_options_and_syscalls(
-                loader,
-                include_source_map,
-                include_source,
-                syscalls,
-            )
+            compile_packer_with_setup(loader, options, setup)
         }
     }
 }
@@ -637,7 +637,7 @@ pub fn load_path(input_path: impl AsRef<Path>) -> Result<Package> {
 /// Load a runnable calendar from `input_path`.
 ///
 /// - `.9t5c` / `.png` → [`unpack_path`] ([`Unpacker`])
-/// - otherwise → [`compile_path_with_home`] (`.9t5` / http `.9t5`)
+/// - otherwise → [`compile_path_with_options`] (`.9t5` / http `.9t5`)
 ///
 /// `home` is only used when compiling sources (not for calendard `.9t5c` / PNG).
 pub fn load_path_with_home(input_path: impl AsRef<Path>, home: Option<&Path>) -> Result<Package> {
@@ -660,7 +660,13 @@ pub fn load_path_with_home(input_path: impl AsRef<Path>, home: Option<&Path>) ->
             unpack_path(path_str).with_context(|| format!("unpacking {}", input_path.display()))
         }
         #[cfg(feature = "parser")]
-        _ => compile_path_with_home(input_path, home),
+        _ => compile_path_with_options(
+            input_path,
+            &CompileOptions {
+                home_dir: home.map(Path::to_path_buf),
+                ..CompileOptions::default()
+            },
+        ),
         #[cfg(not(feature = "parser"))]
         _ => {
             let _ = home;
@@ -1094,44 +1100,7 @@ impl Compiler {
 /// register global schedule sources on the compiler before entry compilation.
 #[cfg(feature = "parser")]
 pub fn compile_packer(packer: impl Packer + 'static) -> Result<Package> {
-    compile_packer_with_options(packer, true)
-}
-
-/// Compile source schedules, optionally attaching source maps to bytecode slots.
-#[cfg(feature = "parser")]
-pub fn compile_packer_with_options(
-    packer: impl Packer + 'static,
-    include_source_map: bool,
-) -> Result<Package> {
-    compile_packer_with_source_options(packer, include_source_map, true)
-}
-
-/// Compile source schedules, controlling source maps and full schedule source independently.
-#[cfg(feature = "parser")]
-pub fn compile_packer_with_source_options(
-    packer: impl Packer + 'static,
-    include_source_map: bool,
-    include_source: bool,
-) -> Result<Package> {
-    compile_packer_with_source_options_and_syscalls(
-        packer,
-        include_source_map,
-        include_source,
-        SyscallMapping::new(),
-    )
-}
-
-/// Compile source schedules using syscall names supplied by the embedding host.
-#[cfg(feature = "parser")]
-pub fn compile_packer_with_source_options_and_syscalls(
-    packer: impl Packer + 'static,
-    include_source_map: bool,
-    include_source: bool,
-    syscalls: SyscallMapping,
-) -> Result<Package> {
-    compile_packer_with_setup(packer, include_source_map, include_source, syscalls, |_| {
-        Ok(())
-    })
+    compile_packer_with_setup(packer, &CompileOptions::default(), |_| Ok(()))
 }
 
 /// Compile a source graph after allowing the embedding host to configure the
@@ -1139,16 +1108,14 @@ pub fn compile_packer_with_source_options_and_syscalls(
 #[cfg(feature = "parser")]
 pub fn compile_packer_with_setup(
     packer: impl Packer + 'static,
-    include_source_map: bool,
-    include_source: bool,
-    syscalls: SyscallMapping,
+    options: &CompileOptions,
     setup: impl FnOnce(&mut Compiler) -> Result<()>,
 ) -> Result<Package> {
     let mut compiler = Compiler::builder()
         .packer(Box::new(packer))
-        .include_source_map(include_source_map)
-        .include_source(include_source)
-        .syscall_mapping(Some(syscalls))
+        .include_source_map(options.include_source_map)
+        .include_source(options.include_source)
+        .syscall_mapping(Some(options.syscalls.clone()))
         .build()?;
     setup(&mut compiler)?;
     compiler.compile()
@@ -3435,7 +3402,11 @@ mod tests {
     }
 
     fn compile_packer(packer: impl Packer + 'static) -> Result<Package> {
-        compile_packer_with_setup(packer, true, true, test_syscall_mapping(), |compiler| {
+        let options = CompileOptions {
+            syscalls: test_syscall_mapping(),
+            ..CompileOptions::default()
+        };
+        compile_packer_with_setup(packer, &options, |compiler| {
             compiler.builtin_types = vec![
                 nineto5_lang::CalendarTypeDescriptor::Label,
                 nineto5_lang::CalendarTypeDescriptor::Bool,

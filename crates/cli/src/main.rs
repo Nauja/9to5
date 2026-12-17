@@ -107,9 +107,7 @@ fn load_calendar(schedule: &Path, home: Option<&Path>) -> Result<Package> {
             .with_context(|| format!("opening {}", schedule.display()))?;
         compile_packer_with_setup(
             packer,
-            true,
-            true,
-            builtin_syscall_mapping(),
+            &nineto5_cli::compiler::compile_options(),
             nineto5_cli::compiler::configure_compiler,
         )
         .with_context(|| format!("compiling {}", schedule.display()))

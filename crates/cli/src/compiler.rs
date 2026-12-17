@@ -3,9 +3,17 @@
 use crate::syscall::{bcd::BCD_TYPE_NAME, Syscall, BCD_TAG};
 use nineto5_lang::CalendarTypeDescriptor;
 use nineto5_sck::{
-    Compiler, HostFieldType, SyscallMapping, SyscallStackEffect, SyscallStackInput,
+    CompileOptions, Compiler, HostFieldType, SyscallMapping, SyscallStackEffect, SyscallStackInput,
     SyscallStackValueType,
 };
+
+/// Compile options configured for this host's built-in syscalls.
+pub fn compile_options() -> CompileOptions {
+    CompileOptions {
+        syscalls: builtin_syscall_mapping(),
+        ..CompileOptions::default()
+    }
+}
 
 /// Primitive descriptors emitted by the CLI host. Indices 0 through 8 are the
 /// CLI host's chosen assignment; SCK recognizes primitive tags independently

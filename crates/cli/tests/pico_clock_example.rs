@@ -78,9 +78,7 @@ fn pico_time_sends_bcd_hours_and_minutes_to_tm1637() {
     let home = root.as_path();
     let package = nineto5_sck::compile_packer_with_setup(
         nineto5_sck::packer_from_path_with_home(&path, Some(home)).unwrap(),
-        true,
-        true,
-        nineto5_cli::compiler::builtin_syscall_mapping(),
+        &nineto5_cli::compiler::compile_options(),
         nineto5_cli::compiler::configure_compiler,
     )
     .unwrap();
