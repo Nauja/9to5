@@ -86,13 +86,22 @@ fn load_calendar(schedule: &Path, home: Option<&Path>) -> Result<Package> {
         .extension()
         .and_then(|ext| ext.to_str())
         .unwrap_or_default();
-    if extension.eq_ignore_ascii_case("9t5c") || extension.eq_ignore_ascii_case("png") {
+    if extension.eq_ignore_ascii_case("9t5c") {
+        let bytes = std::fs::read(schedule)
+            .with_context(|| format!("reading {}", schedule.display()))?;
+        return Package::from_bytes(&bytes)
+            .with_context(|| format!("loading {}", schedule.display()));
+    }
+    if extension.eq_ignore_ascii_case("png") {
+        #[cfg(feature = "sck")]
         return unpack_path(
             schedule
                 .to_str()
                 .with_context(|| format!("path is not valid UTF-8: {}", schedule.display()))?,
         )
         .with_context(|| format!("loading {}", schedule.display()));
+        #[cfg(not(feature = "sck"))]
+        bail!("PNG calendars require the `sck` feature");
     }
 
     #[cfg(feature = "sck")]
@@ -314,9 +323,20 @@ fn try_main() -> Result<()> {
     let mut args = std::env::args_os();
     let _binary = args.next();
     let Some(schedule) = args.next() else {
-        bail!("usage: 9to5 <schedule>");
+        bail!("usage: 9to5 <program.9t5c>");
     };
-    run(Path::new(&schedule), None, 0)
+    if args.next().is_some() {
+        bail!("usage: 9to5 <program.9t5c>");
+    }
+    let schedule_path = Path::new(&schedule);
+    if !schedule_path
+        .extension()
+        .and_then(|extension| extension.to_str())
+        .is_some_and(|extension| extension.eq_ignore_ascii_case("9t5c"))
+    {
+        bail!("the slim runner accepts only a .9t5c program path");
+    }
+    run(schedule_path, None, 0)
 }
 
 fn main() -> ExitCode {
