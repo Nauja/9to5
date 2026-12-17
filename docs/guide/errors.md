@@ -44,7 +44,7 @@ The compiler can report several independent instruction errors together. This
 example is intentionally invalid: it uses an unknown syscall and an invalid
 `unshelve as` operand.
 
-<!-- example: multi-errors.9t5 -->
+::source-example{src="multi-errors.9t5"}
 
 Read each diagnostic at the indicated line and column. The caret marks the
 instruction text the compiler associated with the error. Fixing an earlier
@@ -62,7 +62,7 @@ For example, `println` consumes a value from the stack. Calling it without
 first pushing a value causes a stack underflow. This example demonstrates the
 mistake; it is intentionally invalid and does not compile.
 
-<!-- example: stack-verifier.9t5 -->
+::source-example{src="stack-verifier.9t5"}
 
 See [data and the stack](data-and-stack.md) for stack behavior and
 [syscalls](syscalls.md) for syscall stack conventions.

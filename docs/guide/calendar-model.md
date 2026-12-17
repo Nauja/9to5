@@ -10,7 +10,7 @@ or Sunday. Each weekday has seven instruction slots: 09:00, 10:00, 11:00, and
 13:00 through 16:00. Instructions execute in time order, continuing onto
 later workdays when a program needs more than seven slots.
 
-<!-- working-hour-calendar -->
+::working-hour-calendar
 
 At runtime, instructions execute in order; `handoff` and `consult` can
 transfer control to another code label.
@@ -18,12 +18,12 @@ transfer control to another code label.
 This program assigns instructions to explicit hours, including slots before
 and after the lunch break:
 
-<!-- example: docs/calendar-model/timed-slots.9t5 -->
+::source-example{src="docs/calendar-model/timed-slots.9t5"}
 
 This nine-instruction example leaves event times out. The first seven fill
 Monday's slots, and the remaining instructions continue on Tuesday:
 
-<!-- example: docs/calendar-model/implicit-slots.9t5 -->
+::source-example{src="docs/calendar-model/implicit-slots.9t5"}
 
 Both examples open in the embedded player on the source. Select **Week** to
 inspect the calendar and run the program.

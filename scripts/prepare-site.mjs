@@ -5,13 +5,17 @@ import { fileURLToPath } from 'node:url';
 
 const siteRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const dev = process.argv[2] === '--dev';
+const lowMemory = process.argv.includes('--low-memory');
 
 execFileSync(process.execPath, [path.join(siteRoot, 'scripts', 'gen-manifests.mjs')], {
   cwd: siteRoot,
   stdio: 'inherit',
 });
 
-execFileSync(process.execPath, [path.join(siteRoot, 'scripts', 'build-wasm.mjs')], {
+execFileSync(process.execPath, [
+  path.join(siteRoot, 'scripts', 'build-wasm.mjs'),
+  ...(lowMemory ? ['--low-memory'] : []),
+], {
   cwd: siteRoot,
   stdio: 'inherit',
 });

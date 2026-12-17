@@ -21,7 +21,7 @@ The `example` parameter selects a `.9t5` file under the website's
 
 The same `/embed/player/` URL is embedded below in an iframe:
 
-<!-- player-embed: /embed/player/?example=hello -->
+::player-embed{path="/embed/player/?example=hello"}
 
 For example, `?example=hello` selects `public/examples/hello.9t5`. Nested
 examples use their path below `public/examples/`, without the `.9t5` extension.
@@ -89,7 +89,7 @@ parameter and an optional display name as `title`:
 
 The same endpoint is embedded here:
 
-<!-- source: docs/embed-on-the-web/highlighted-source.9t5 -->
+::source-embed{src="docs/embed-on-the-web/highlighted-source.9t5"}
 
 ## Build a source embed URL
 

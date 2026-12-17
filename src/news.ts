@@ -1,7 +1,7 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { parse as parseYaml } from 'yaml';
-import { renderMarkdown } from './docs/markdown';
+import { markdownMetadata } from './docs/markdown';
 
 export type NewsItem = {
   slug: string;
@@ -12,7 +12,7 @@ export type NewsItem = {
 };
 
 export type NewsContentBlock =
-  | { kind: 'markdown'; html: string }
+  | { kind: 'markdown'; slug: string; markdown: string }
   | { kind: 'source'; title: string; code: string };
 
 const multiErrorsOutput = `Error: compiling public/examples/multi-errors.9t5: compilation found 2 errors
@@ -44,14 +44,14 @@ function renderNewsContent(slug: string, markdown: string): NewsContentBlock[] {
   let start = 0;
   for (const match of markdown.matchAll(markerPattern)) {
     const markerIndex = match.index ?? 0;
-    const html = renderMarkdown(`news/${slug}`, markdown.slice(start, markerIndex)).html;
-    if (html) blocks.push({ kind: 'markdown', html });
+    const body = markdown.slice(start, markerIndex);
+    if (body.trim()) blocks.push({ kind: 'markdown', slug: `news/${slug}`, markdown: body });
     const source = markers.get(match[0]);
     if (source) blocks.push({ kind: 'source', ...source });
     start = markerIndex + match[0].length;
   }
-  const remainingHtml = renderMarkdown(`news/${slug}`, markdown.slice(start)).html;
-  if (remainingHtml) blocks.push({ kind: 'markdown', html: remainingHtml });
+  const remaining = markdown.slice(start);
+  if (remaining.trim()) blocks.push({ kind: 'markdown', slug: `news/${slug}`, markdown: remaining });
   return blocks;
 }
 
@@ -82,7 +82,7 @@ export function readNews(): NewsItem[] {
         throw new Error(`News file has an invalid date: ${filename}`);
       }
       const bodyWithoutSourceMarkers = frontMatter[2].replace(/\{\{(?:multi-errors|stack-verifier)-output\}\}/g, '');
-      const document = renderMarkdown(`news/${slug}`, bodyWithoutSourceMarkers);
+      const document = markdownMetadata(`news/${slug}`, bodyWithoutSourceMarkers);
       const title = String(metadata.title ?? document.title);
       return {
         slug,

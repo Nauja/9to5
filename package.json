@@ -12,6 +12,7 @@
     "predev": "node scripts/prepare-site.mjs",
     "build": "next build",
     "prebuild": "node scripts/prepare-site.mjs",
+    "build:low-memory": "node scripts/prepare-site.mjs --low-memory && NINETO5_LOW_MEMORY=1 next build",
     "manifests": "node scripts/gen-manifests.mjs",
     "wasm:build": "node scripts/build-wasm.mjs"
   },
@@ -27,6 +28,9 @@
     "react-bootstrap": "^2.10.10",
     "react-bootstrap-icons": "^1.11.6",
     "react-dom": "^19.2.6",
+    "react-markdown": "^10.1.0",
+    "remark-directive": "^4.0.0",
+    "remark-gfm": "^4.0.1",
     "yaml": "^2.9.0"
   },
   "devDependencies": {

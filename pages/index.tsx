@@ -15,7 +15,7 @@ import {
 } from 'react-bootstrap-icons';
 import { DeferredProgramPlayer } from '../src/DeferredProgramPlayer';
 import { DownloadSection } from '../src/DownloadSection';
-import { renderMarkdown } from '../src/docs/markdown';
+import { MarkdownContent } from '../src/docs/MarkdownContent';
 import { SourceEmbed } from '../src/SourceEmbed';
 import { SourceBox } from '../src/SourceBox';
 import { readNews } from '../src/news';
@@ -370,10 +370,9 @@ export default function Home({
         {releaseDescription && (
           <div
             className={styles.releaseDescription}
-            dangerouslySetInnerHTML={{
-              __html: renderMarkdown('release', releaseDescription).html,
-            }}
-          />
+          >
+            <MarkdownContent markdown={releaseDescription} slug="release" />
+          </div>
         )}
         <div className={styles.downloadVariants}>
           <DownloadSection
