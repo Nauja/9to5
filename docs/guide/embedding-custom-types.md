@@ -1,4 +1,4 @@
-# Add custom types when embedding 9to5
+# Add custom types
 
 An embedding host can register record layouts with SCK before compiling a
 schedule, then provide matching Rust value types to the runtime. The compiler
@@ -29,7 +29,7 @@ element, length }` for fixed-size arrays and
 type-table indices. For example, a 16-byte buffer field is
 `HostFieldType::Array { element: Box::new(T::U7.into()), length: 16 }`.
 
-```rust,ignore
+```rust
 use nineto5_core::u14;
 use nineto5_lang::CalendarTypeDescriptor as T;
 use nineto5_sck::{Compiler, HostFieldType, SyscallMapping};
@@ -96,7 +96,7 @@ value encodes its payload and formats itself. The descriptor's custom record
 kind is `Custom(tag - 11)`, so tag 12 uses `Custom(1)` and tag 13 uses
 `Custom(2)`.
 
-```rust,ignore
+```rust
 use core::fmt::Write as _;
 use nineto5_core::{u14, u7};
 use nineto5_lang::{
@@ -192,7 +192,7 @@ order and may use any unique seven-bit indices. Unassigned slots are kept as
 empty entries. Custom descriptors are emitted even when a schedule does not
 use them.
 
-```rust,ignore
+```rust
 use nineto5_lang::CalendarTypeDescriptor;
 use nineto5_sck::{Compiler, HostFieldType};
 
@@ -238,7 +238,7 @@ The host can then use the current stack API in its syscall handler. `pop_value`
 checks the descriptor and decodes the payload; `push_value` writes a value back
 onto the stack:
 
-```rust,ignore
+```rust
 use nineto5_lang::Stack;
 
 let position: Position = machine.pop_value::<PositionType>()?;
@@ -252,7 +252,7 @@ Implement it for the host's type set, then pass it to the print service. Keep
 the type marker available as a static value so `custom_type` can return a
 reference to it.
 
-```rust,ignore
+```rust
 struct HostTypes;
 
 impl CalendarCustomTypeRegistry for HostTypes {
@@ -279,7 +279,7 @@ impl CalendarCustomTypeRegistry for HostTypes {
 }
 ```
 
-```rust,ignore
+```rust
 let print_service = WritePrintServiceBuilder::default()
     .writer(StdoutWriter)
     .custom_type_registry(HostTypes)
@@ -298,7 +298,7 @@ through `Stack::pop_value::<PositionType>()`.
 The builtin `time` syscall demonstrates a host-provided record. The host crate
 provides the `Bcd` value, `BcdType` marker, and custom type registry. It pushes
 a `Bcd` record using tag 12 and stores `second`, `minute`, and `hour` in that order,
-each as packed BCD in a `u7`. For example, 23:45:59 is encoded as `0x59`,
+each as packed BCD in a `u7`. For example, `23:45:59` is encoded as `0x59`,
 `0x45`, and `0x23`. Hosts without a wall clock can report a runtime error for
 `time`; the language crate has no built-in Bcd type or tag assignment.
 

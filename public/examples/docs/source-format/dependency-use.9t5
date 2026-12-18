@@ -1,6 +1,0 @@
-name: DependencyExample
-schedules:
-  - Helpers
----
-Mon 30 Nov 2026 Main:
-  consult Helpers.Done

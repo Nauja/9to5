@@ -15,7 +15,7 @@ use nineto5_host::syscall::{
 use nineto5_lang::types::CalendarPrimitiveValue;
 use nineto5_lang::{
     CalendarType, CalendarTypeDescriptor, Machine, MachineError, MachineOptions, MachineStatus,
-    Memory, RecordType, Stack, SyscallFlow, SyscallHandler,
+    Memory, RecordType, SourceMap, Stack, SyscallFlow, SyscallHandler,
 };
 use nineto5_sck::{compile_packer_with_setup, MemPacker, Package};
 use serde::de::DeserializeOwned;
@@ -118,6 +118,7 @@ pub fn run_schedule(schedule: &str, input: &str, schedules: JsValue) -> Result<J
         input: Arc::new(Mutex::new(input.as_bytes().to_vec().into())),
         output: output.clone(),
         record_types: Arc::new(package.source_map.record_types.clone()),
+        source_map: Arc::new(package.source_map.clone()),
         ..BrowserIo::default()
     };
     let mut machine = Machine::from_bytecode_calendar(package.clone(), MachineOptions);
@@ -162,6 +163,7 @@ struct BrowserIo {
     input: Arc<Mutex<VecDeque<u8>>>,
     output: Arc<Mutex<String>>,
     record_types: Arc<Vec<RecordType>>,
+    source_map: Arc<SourceMap>,
     unread: Arc<Mutex<Option<char>>>,
     waiting_input: Arc<Mutex<bool>>,
     wait_when_empty: bool,
@@ -172,6 +174,7 @@ impl Clone for BrowserIo {
             input: self.input.clone(),
             output: self.output.clone(),
             record_types: self.record_types.clone(),
+            source_map: self.source_map.clone(),
             unread: self.unread.clone(),
             waiting_input: self.waiting_input.clone(),
             wait_when_empty: self.wait_when_empty,
@@ -270,11 +273,11 @@ impl PrintService for BrowserIo {
     ) -> Result<(), MachineError> {
         let mut text = String::new();
         calendar_type
-            .write_value_to(
+            .print_value_to(
                 &mut text,
                 memory,
                 value_address,
-                None,
+                Some(&self.source_map),
                 self.custom_type_registry(),
             )
             .map_err(|_| MachineError::Runtime)?;
@@ -350,6 +353,7 @@ impl WasmMachine {
             input: input.clone(),
             output: output.clone(),
             record_types: Arc::new(package.source_map.record_types.clone()),
+            source_map: Arc::new(package.source_map.clone()),
             waiting_input: waiting_input.clone(),
             wait_when_empty: true,
             ..BrowserIo::default()

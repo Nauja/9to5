@@ -11,7 +11,7 @@ export function NewsBody({ blocks }: { blocks: NewsContentBlock[] }) {
           <MarkdownContent markdown={block.markdown} slug={block.slug} />
         </div>
       ) : (
-        <SourceBox key={`source-${index}`} title={block.title} className={styles.newsSourceBox}>
+        <SourceBox key={`source-${index}`} title={block.title} className={styles.newsSourceBox} language="text">
           <pre className={styles.usageCode}>{block.code}</pre>
         </SourceBox>
       ))}

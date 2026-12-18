@@ -42,6 +42,7 @@ function documentGroups(documents: MarkdownDocument[]) {
     'guide/display',
     'guide/adding-a-host',
     'guide/embedding-custom-types',
+    'guide/adding-syscalls',
   ]);
   const groups = new Map<string, MarkdownDocument[]>();
   for (const document of documents) {
@@ -74,6 +75,7 @@ function documentGroups(documents: MarkdownDocument[]) {
     'guide/display',
     'guide/adding-a-host',
     'guide/embedding-custom-types',
+    'guide/adding-syscalls',
   ];
   return [...groups].map(([section, entries]) => ({
     title: labels[section] ?? section.replace(/[-_]/g, ' ').replace(/\b\w/g, (letter) => letter.toUpperCase()),

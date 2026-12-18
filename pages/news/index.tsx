@@ -22,13 +22,12 @@ export default function NewsPage({ news, builtAt }: NewsPageProps) {
         <meta name="description" content="News and updates from the 9to5 language and tools." />
       </Head>
       <section className={styles.newsArchive} aria-label="News articles">
-        <div className={styles.newsArchiveList}>
+        <div className={`${styles.newsArchiveList} row justify-content-center`}>
           {news.map((item) => (
             <SiteSection
-              as="article"
               id={item.slug}
               key={item.slug}
-              className={styles.newsArticle}
+              className={`${styles.newsArticle} col-12 col-xl-9`}
               title={item.title}
               titleId={`news-title-${item.slug}`}
               ariaLabelledBy={`news-title-${item.slug}`}

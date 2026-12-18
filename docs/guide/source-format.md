@@ -25,7 +25,14 @@ This header belongs to a minimal runnable schedule that demonstrates metadata:
 
 This program loads `Helpers` and calls its `Done` code label:
 
-::source-embed{src="docs/source-format/dependency-use.9t5"}
+```9to5
+name: DependencyExample
+schedules:
+  - Helpers
+---
+Mon 30 Nov 2026 Main:
+  consult Helpers.Done
+```
 
 The `schedules` header lists source dependencies. Bare labels resolve in the
 current schedule first, then among explicitly exported global labels; use
@@ -54,7 +61,7 @@ instruction. Value labels cannot contain instructions.
 Undated data declarations occupy RAM without advancing the next instruction header's date.
 
 Events may include a time (`10:00 inc Count`) or leave it out for the next
-slot. Slots run from 09:00–11:00 and 13:00–16:00. A later time stays on the
+slot. Slots run from `09:00`–`11:00` and `13:00`–`16:00`. A later time stays on the
 same day; a repeated or earlier time moves to the next workday. Overflow also
 continues on later workdays, skipping Saturday and Sunday.
 
@@ -66,7 +73,15 @@ header:
 Labels and initial data values can be placed on a day header. A header with a
 value-bearing header cannot have instructions beneath it:
 
-::source-embed{src="docs/source-format/dated-value.9t5"}
+```9to5
+name: DatedValue
+blurb: Initialize a value on a dated header
+---
+Mon 02 Nov 2026 u14 Count = 0
+Init:
+  on Count
+  inc Count
+```
 
 Labels are capitalized. Prefix a label with `_` to make it private to that
 schedule. A pointer label declares its target type before the name, for

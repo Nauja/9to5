@@ -66,29 +66,9 @@ const samples: SampleMeta[] = [
     "blurb": "Consult preserves a caller's saved comparison"
   },
   {
-    "slug": "docs/data-types/data-labels",
-    "name": "DataLabels",
-    "blurb": ""
-  },
-  {
     "slug": "docs/data-types/records",
     "name": "Records",
     "blurb": "Declare a record and access its fields"
-  },
-  {
-    "slug": "docs/embed-on-the-web/highlighted-source",
-    "name": "HighlightedSource",
-    "blurb": ""
-  },
-  {
-    "slug": "docs/source-format/dated-value",
-    "name": "DatedValue",
-    "blurb": "Initialize a value on a dated header"
-  },
-  {
-    "slug": "docs/source-format/dependency-use",
-    "name": "DependencyExample",
-    "blurb": ""
   },
   {
     "slug": "docs/source-format/Helpers",

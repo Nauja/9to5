@@ -6,8 +6,8 @@ five-day week. This guide explains how those slots organize a program.
 ## Working-hour schedule
 
 The calendar week has five working days, with no work scheduled on Saturday
-or Sunday. Each weekday has seven instruction slots: 09:00, 10:00, 11:00, and
-13:00 through 16:00. Instructions execute in time order, continuing onto
+or Sunday. Each weekday has seven instruction slots: `09:00`, `10:00`, `11:00`, and
+`13:00` through `16:00`. Instructions execute in time order, continuing onto
 later workdays when a program needs more than seven slots.
 
 ::working-hour-calendar

@@ -61,7 +61,17 @@ for an inferred length or `[count]` for a fixed length.
 
 A typed label can have an initial value without an explicit date:
 
-::source-embed{src="docs/data-types/data-labels.9t5"}
+```9to5
+name: DataLabels
+---
+Mon 01 Jan 2024 Main:
+  on Cells[Index]
+  book 1
+
+u14 Index = 0
+u7[1225] Cells = [0; 1225]
+Thu 04 Jan 2024 u7 DatedValue = 3
+```
 
 All typed value labels are writable. Labels without a value type identify code
 entry points; there is no `const` keyword. Labels can be referenced before

@@ -29,7 +29,7 @@ function renderDocument(slug: string, file: string): MarkdownDocument {
     sourceExamplePaths.add(filename);
   };
   const markdown = fs.readFileSync(file, 'utf8');
-  for (const match of markdown.matchAll(/::(?:source-embed|source-example)\{src="((?:[\w-]+\/)*[\w-]+\.9t5)"\}/g)) {
+  for (const match of markdown.matchAll(/::source-example\{src="((?:[\w-]+\/)*[\w-]+\.9t5)"\}/g)) {
     readSourceExample(match[1]);
   }
   const metadata = markdownMetadata(slug, markdown);
