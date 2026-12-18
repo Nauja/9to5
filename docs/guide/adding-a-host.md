@@ -68,9 +68,10 @@ capabilities:
 - `GpioService` reads and writes numbered pins. `NullGpioService` reads low
   and ignores writes. `HalGpioService` is a generic adapter when the host uses
   `embedded-hal` pins; the host still chooses its concrete pin type and array.
-- `TimeService` supplies sleep, wall-clock time, and monotonic milliseconds as
-  needed. `DefaultTimeService` selects the standard service with `std` and the
-  null service without it. Embedded hosts commonly provide their own clock.
+- `TimeService` supplies sleep, local wall-clock seconds since midnight, and
+  monotonic milliseconds as needed. `DefaultTimeService` selects the standard
+  service with `std` and the null service without it. Embedded hosts commonly
+  provide their own clock value through `local_seconds_since_midnight`.
 
 Construct the shared builtin handler with the builder. The builder takes
 owned services, so they do not need to implement `Clone`:

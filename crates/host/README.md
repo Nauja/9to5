@@ -13,7 +13,8 @@ crate also provides the matching source mapping and type registrations.
 
 ## Features
 
-- `std` (default) enables standard input/output and desktop time services.
+- `std` (default) enables standard input/output and desktop time services. The
+  standard `time` syscall uses the operating system's local timezone.
 - `source-map` (default) enables source-aware trace output and the language
   source-map metadata. It can be disabled for smaller embedded builds.
 - `embedded` enables adapters for `embedded-io` input, `embedded-hal` digital

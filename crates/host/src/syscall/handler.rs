@@ -107,7 +107,7 @@ impl<P: PrintService, R: ReadService, G: GpioService, T: TimeService>
             Ok(Syscall::Time) => {
                 let seconds = self
                     .time_service
-                    .utc_seconds_since_midnight()
+                    .local_seconds_since_midnight()
                     .ok_or(MachineError::Runtime)?
                     % 86_400;
                 let bcd = |value: u7| ((value / 10) * 16 + value % 10) as u7;

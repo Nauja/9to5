@@ -1309,7 +1309,7 @@ fn print_program(
                 package
                     .get_type(label.kind)
                     .ok()
-                    .map(|kind| usize::from(label.day) + 1 + usize::from(kind.type_span()))
+                    .map(|kind| usize::from(label.day) + usize::from(kind.value_span()))
             })
             .max()
             .unwrap_or(0);
@@ -2080,10 +2080,16 @@ fn schedule_label_bounds(
             let span = i32::from(
                 calendar
                     .get_type(target.kind)
-                    .map(|kind| kind.type_span().max(1))
+                    .map(|kind| {
+                        if group == LabelGroup::Ram {
+                            kind.value_span().max(1)
+                        } else {
+                            kind.type_span().max(1)
+                        }
+                    })
                     .unwrap_or(1),
             );
-            i32::from(target.day) + span + if group == LabelGroup::Ram { 1 } else { 0 }
+            i32::from(target.day) + span
         })
         .max()
         .unwrap_or(start);
@@ -2248,7 +2254,7 @@ fn calendar_used_ram_bytes(package: &Package) -> usize {
             package
                 .get_type(label.kind)
                 .ok()
-                .map(|kind| usize::from(label.day) + 1 + usize::from(kind.type_span()))
+                .map(|kind| usize::from(label.day) + usize::from(kind.value_span()))
         })
         .max()
         .unwrap_or(0);

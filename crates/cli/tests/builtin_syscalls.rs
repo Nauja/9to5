@@ -7,10 +7,18 @@ use nineto5_lang::{
     Stack, SyscallFlow,
 };
 
+fn host_calendar() -> Calendar32k {
+    let mut calendar = Calendar32k::new();
+    for (index, descriptor) in nineto5_host::types::BUILTIN_TYPES.into_iter().enumerate() {
+        calendar.rom.set_type(index, descriptor).unwrap();
+    }
+    calendar
+}
+
 struct FixedClock(Option<u32>);
 
 impl TimeService for FixedClock {
-    fn utc_seconds_since_midnight(&self) -> Option<u32> {
+    fn local_seconds_since_midnight(&self) -> Option<u32> {
         self.0
     }
 }
@@ -25,7 +33,7 @@ impl TimeService for FixedMillis {
 
 #[test]
 fn datatype_shelves_the_data_pointer_type() {
-    let mut machine = Machine::from_bytecode_calendar(Calendar32k::new(), MachineOptions);
+    let mut machine = Machine::from_bytecode_calendar(host_calendar(), MachineOptions);
     machine.data_pointer_type = CalendarTypeDescriptor::U14;
     let handler = BuiltinSyscallHandlerBuilder::default()
         .print_service(NullPrintService)
@@ -56,7 +64,7 @@ fn millis_returns_low_then_high_and_wraps_at_28_bits() {
         (0x1234567, 0x48d, 0x567),
         ((1 << 28) + 0x4001, 1, 1),
     ] {
-        let mut machine = Machine::from_bytecode_calendar(Calendar32k::new(), MachineOptions);
+        let mut machine = Machine::from_bytecode_calendar(host_calendar(), MachineOptions);
         let handler = BuiltinSyscallHandlerBuilder::default()
             .print_service(NullPrintService)
             .read_service(NullReadService)
@@ -80,7 +88,7 @@ fn millis_returns_low_then_high_and_wraps_at_28_bits() {
         );
     }
 
-    let mut machine = Machine::from_bytecode_calendar(Calendar32k::new(), MachineOptions);
+    let mut machine = Machine::from_bytecode_calendar(host_calendar(), MachineOptions);
     let handler = BuiltinSyscallHandlerBuilder::default()
         .print_service(NullPrintService)
         .read_service(NullReadService)
@@ -96,12 +104,12 @@ fn millis_returns_low_then_high_and_wraps_at_28_bits() {
 
 #[test]
 fn time_pushes_bcd_record_with_second_minute_hour_fields() {
-    let mut calendar = Calendar32k::new();
+    let mut calendar = host_calendar();
     calendar
         .rom
         .set_type(
             9,
-            CalendarTypeDescriptor::Record(CalendarRecordType::Custom(1), 3),
+            CalendarTypeDescriptor::Record(CalendarRecordType::Custom(1), 3).with_indices(9, 9),
         )
         .unwrap();
     let mut machine = Machine::from_bytecode_calendar(calendar, MachineOptions);

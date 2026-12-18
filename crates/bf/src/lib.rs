@@ -227,7 +227,7 @@ fn render_schedule(name: &str, start_day: i32, nodes: &[Node]) -> Result<String,
             output.push_str(&format!("  {:02}:00 {instruction}\n", WORK_HOURS[slot]));
         }
     }
-    output.push_str(&format!("U14 {POINTER_LABEL} = 128\n"));
+    output.push_str(&format!("u14 {POINTER_LABEL} = 128\n"));
     output.push_str(&format!("char[{TAPE_CELLS}] {TAPE_LABEL}\n"));
     Ok(output)
 }

@@ -74,8 +74,9 @@ To register and implement host-specific calls when embedding SCK, see
   declare `Bcd Now` and unshelve the returned record into it. Other hosts
   assign their own meaning to tag 12 through their compiler configuration and
   custom type registry.
-  Hosts can provide a clock through
-  `TimeService::utc_seconds_since_midnight`.
+  The syscall reports the host's local wall-clock time. Hosts can provide it
+  through `TimeService::local_seconds_since_midnight`; browser and standard OS
+  hosts use the user's local timezone.
   `millis` shelves monotonic milliseconds as two `u14` values: high 14 bits
   first, then low 14 bits on top. Callers unshelve low, then high. The origin
   is unspecified and the 28-bit

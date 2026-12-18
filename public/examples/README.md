@@ -1,9 +1,11 @@
 # Public example tests
 
-Each top-level `.9t5` program has a companion `<slug>.test.yml` file, except
-`blink.9t5`, `pico-time.9t5`, and `time.9t5`, which are long-running examples.
-The CLI integration tests run each configured program with the step limit and
-optional stdin, then compare stdout, stderr, and the process exit code exactly.
+Each top-level program has a companion `<filename>.test.yml` file, preserving
+its source extension. For example, `hello.9t5.test.yml`, `hello.bf.test.yml`,
+and `hello.ook.test.yml`. The long-running `blink.9t5`, `pico-time.9t5`, and
+`time.9t5` examples are excluded. The CLI integration tests run each configured
+program with the step limit and optional stdin, then compare stdout, stderr,
+and the process exit code exactly.
 
 ```yaml
 max_steps: 10000

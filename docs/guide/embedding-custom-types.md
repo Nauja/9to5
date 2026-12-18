@@ -299,8 +299,11 @@ The builtin `time` syscall demonstrates a host-provided record. The host crate
 provides the `Bcd` value, `BcdType` marker, and custom type registry. It pushes
 a `Bcd` record using tag 12 and stores `second`, `minute`, and `hour` in that order,
 each as packed BCD in a `u7`. For example, `23:45:59` is encoded as `0x59`,
-`0x45`, and `0x23`. Hosts without a wall clock can report a runtime error for
-`time`; the language crate has no built-in Bcd type or tag assignment.
+`0x45`, and `0x23`. The syscall reports the host's local wall-clock time;
+standard OS and browser hosts use the user's local timezone, while embedded
+hosts supply their device clock value. Hosts without a wall clock can report a
+runtime error for `time`; the language crate has no built-in Bcd type or tag
+assignment.
 
 ## Limits
 

@@ -97,7 +97,7 @@ fn runs_public_example(#[files("../../public/examples/*.test.yml")] test_path: P
             std::fs::read(&path).unwrap_or_else(|error| panic!("{}: {error}", path.display()))
         })
     });
-    let program = PathBuf::from("public/examples").join(format!("{slug}.9t5"));
+    let program = PathBuf::from("public/examples").join(slug);
     let root = workspace_root();
     let mut command = Command::new(env!("CARGO_BIN_EXE_9to5"));
     command
@@ -144,13 +144,16 @@ fn every_top_level_public_program_has_a_test_file() {
     let examples = workspace_root().join("public/examples");
     for entry in std::fs::read_dir(&examples).expect("read public examples") {
         let path = entry.expect("read public example entry").path();
-        if path.extension().is_some_and(|extension| extension == "9t5")
-            && !matches!(
-                path.file_name().and_then(|name| name.to_str()),
-                Some("blink.9t5" | "pico-time.9t5" | "time.9t5")
-            )
+        let extension = path.extension().and_then(|extension| extension.to_str());
+        if matches!(extension, Some("9t5" | "bf" | "ook"))
+            && !(extension == Some("9t5")
+                && matches!(
+                    path.file_name().and_then(|name| name.to_str()),
+                    Some("blink.9t5" | "pico-time.9t5" | "time.9t5")
+                ))
         {
-            let companion = path.with_extension("test.yml");
+            let file_name = path.file_name().and_then(|name| name.to_str()).unwrap();
+            let companion = path.with_file_name(format!("{file_name}.test.yml"));
             assert!(
                 companion.is_file(),
                 "{} is missing its companion test file {}",

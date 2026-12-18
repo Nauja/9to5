@@ -9,7 +9,7 @@ use image::{Rgba, RgbaImage};
 use nineto5_core::date::{day_from_ymd, day_to_date, monday_of, weekday_of};
 use nineto5_core::working_hour_at;
 use nineto5_core::{u14, CalendarDay};
-use nineto5_lang::{Calendar, CalendarType, Memory, Package, SourceMapInstruction, BITS_PER_DAY};
+use nineto5_lang::{Calendar, Memory, Package, SourceMapInstruction, BITS_PER_DAY};
 use std::collections::HashMap;
 use std::io::Cursor;
 
@@ -633,13 +633,19 @@ pub fn calendar_to_png_with_month_limit(
         .filter_map(|index| {
             let label = calendar.get_label(index).ok()?;
             let metadata = package.source_map.labels.get(&index)?;
-            (metadata.schedule == package.source_map.entry).then(|| RenderLabel {
-                address: label.day,
+            if metadata.schedule != package.source_map.entry {
+                return None;
+            }
+            let kind = calendar.get_type(label.kind).ok()?;
+            let (address, span) = if metadata.is_data {
+                (label.day, kind.value_span)
+            } else {
+                (label.day, 1)
+            };
+            Some(RenderLabel {
+                address,
                 source_day: metadata.source_day,
-                span: calendar
-                    .get_type(label.kind)
-                    .map(|kind| kind.type_span())
-                    .unwrap_or(1),
+                span,
                 name: metadata.bare_name().to_owned(),
             })
         })

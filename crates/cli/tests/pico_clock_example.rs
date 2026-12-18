@@ -8,7 +8,7 @@ use nineto5_lang::{Machine, MachineOptions, MachineStatus};
 
 struct Clock(u32);
 impl TimeService for Clock {
-    fn utc_seconds_since_midnight(&self) -> Option<u32> {
+    fn local_seconds_since_midnight(&self) -> Option<u32> {
         Some(self.0)
     }
 }

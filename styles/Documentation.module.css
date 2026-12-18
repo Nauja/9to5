@@ -236,6 +236,8 @@ code.highlightedCode :global(.token.attr-value) { color: #176b3b; }
 code.highlightedCode :global(.token.number),
 code.highlightedCode :global(.token.constant),
 code.highlightedCode :global(.token.attr-name) { color: #1b5794; }
+code.highlightedCode :global(.token.important),
+code.highlightedCode :global(.token.day-header) { color: #5c4a2e; }
 code.highlightedCode :global(.token.punctuation),
 code.highlightedCode :global(.token.operator) { color: #675330; }
 code.highlightedCode :global(.token.table),

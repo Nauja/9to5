@@ -17,7 +17,7 @@ use nineto5_ast::{
         instruction_expected_args, is_label_name, is_record_field_type_name, parse_address,
         parse_schedule_header, ParseError, INSTRUCTION_COMPLETION_KEYWORDS,
     },
-    AddressExpr, HeaderValue, RecordPathStep,
+    AddressExpr, HeaderValue, RecordPathStep, ValueExpr,
 };
 use nineto5_sck::{
     schedule_name_from_slug, HomeScheduleLoader, HostFieldType, LoadedSchedule, Packer,
@@ -49,12 +49,18 @@ struct Symbol {
 struct RecordFieldInfo {
     name: String,
     kind: String,
+    comment: Option<String>,
 }
 
 #[derive(Clone, Default)]
 struct TypeCatalog {
     records: BTreeMap<String, Vec<RecordFieldInfo>>,
     labels: BTreeMap<String, String>,
+    label_comments: BTreeMap<String, String>,
+    value_label_dates: BTreeMap<usize, String>,
+    schedule_label_dates: BTreeMap<usize, String>,
+    schedule_name: Option<String>,
+    record_comments: BTreeMap<String, String>,
 }
 
 #[derive(Default)]
@@ -81,10 +87,20 @@ static DISK_TYPE_CATALOGS: OnceLock<Mutex<BTreeMap<PathBuf, CachedDiskTypeInfo>>
 
 impl Document {
     fn new(text: String, version: i64) -> Self {
+        Self::new_preserving_types(text, version, None)
+    }
+
+    fn new_preserving_types(
+        text: String,
+        version: i64,
+        previous_types: Option<TypeCatalog>,
+    ) -> Self {
         // Type information must describe the current buffer. If parsing fails,
-        // retain only the host-provided builtins rather than stale declarations
-        // from the last valid edit.
-        let types = parsed_type_catalog(&text).unwrap_or_else(builtin_type_catalog);
+        // keep the last valid catalog so completions survive while the user is
+        // midway through typing an address or record initializer.
+        let types = parsed_type_catalog(&text)
+            .or(previous_types)
+            .unwrap_or_else(builtin_type_catalog);
         Self {
             symbols: symbols(&text),
             text,
@@ -167,7 +183,7 @@ pub fn run() -> anyhow::Result<()> {
                         "jsonrpc":"2.0", "id":id,
                         "result":{"capabilities":{
                             "textDocumentSync":1,
-                            "completionProvider":{"triggerCharacters":[".", ":", ">"]},
+                            "completionProvider":{"triggerCharacters":[".", ":", ">", "(", ","]},
                             "hoverProvider":true,
                             "definitionProvider":true,
                             "referencesProvider":true,
@@ -210,7 +226,12 @@ pub fn run() -> anyhow::Result<()> {
                         if version <= current_version {
                             continue;
                         }
-                        let doc = Document::new(text.to_owned(), version);
+                        let previous_types = documents.get(&uri).map(|current| current.types.clone());
+                        let doc = Document::new_preserving_types(
+                            text.to_owned(),
+                            version,
+                            previous_types,
+                        );
                         documents.insert(uri.clone(), doc.clone());
                         schedule_diagnostics(&diagnostic_queue, &generation, &documents);
                     }
@@ -756,6 +777,115 @@ fn word_at(text: &str, line: usize, character: usize) -> Option<(String, usize, 
     ))
 }
 
+fn primitive_literal_hover(source_line: &str, character: usize) -> Option<String> {
+    let cursor = byte_offset_at_utf16_column(source_line, character);
+    let bytes = source_line.as_bytes();
+    let mut index = 0;
+    while index < bytes.len() {
+        let start = index;
+        let first = bytes[index];
+        if first == b'\'' {
+            index += 1;
+            while index < bytes.len() {
+                if bytes[index] == b'\\' {
+                    index = (index + 2).min(bytes.len());
+                } else if bytes[index] == b'\'' {
+                    index += 1;
+                    break;
+                } else {
+                    index += 1;
+                }
+            }
+        } else if first.is_ascii_digit()
+            || (matches!(first, b'+' | b'-')
+                && bytes.get(index + 1).is_some_and(u8::is_ascii_digit))
+        {
+            index += 1;
+            while index < bytes.len()
+                && (bytes[index].is_ascii_alphanumeric() || matches!(bytes[index], b'.' | b'_'))
+            {
+                index += 1;
+            }
+        } else if first.is_ascii_alphabetic() {
+            index += 1;
+            while index < bytes.len()
+                && (bytes[index].is_ascii_alphanumeric() || matches!(bytes[index], b'_' | b'-'))
+            {
+                index += 1;
+            }
+        } else {
+            index += 1;
+            continue;
+        }
+
+        if !(start <= cursor && cursor <= index) {
+            continue;
+        }
+        // Neither component of a time slot (such as `10:00`) is a value
+        // literal. The hour is followed by a colon; the minute follows a
+        // colon and a two-digit hour.
+        let is_hour = bytes.get(index) == Some(&b':')
+            && index - start == 2
+            && bytes[start..index].iter().all(u8::is_ascii_digit)
+            && bytes.get(index + 1).is_some_and(u8::is_ascii_digit)
+            && bytes.get(index + 2).is_some_and(u8::is_ascii_digit);
+        let is_minute = start >= 3
+            && bytes[start - 1] == b':'
+            && bytes[start - 3..start - 1]
+                .iter()
+                .all(u8::is_ascii_digit)
+            && index - start == 2
+            && bytes[start..index].iter().all(u8::is_ascii_digit);
+        if is_hour || is_minute || is_date_component(source_line, start, index) {
+            return None;
+        }
+        let literal = &source_line[start..index];
+        let expression = nineto5_ast::parser::parse_value(literal.as_bytes())?;
+        let kind = match expression {
+            ValueExpr::Bool(_) => "bool",
+            ValueExpr::Char(_) => "char",
+            ValueExpr::Int(_) => "u14",
+            ValueExpr::SignedInt(_) => "i14",
+            ValueExpr::Float(_) => "f14",
+            _ => return None,
+        };
+        return Some(format!("```9to5\n{kind}\n```\n\n---\n\nvalue of literal: `{literal}`"));
+    }
+    None
+}
+
+fn is_date_component(source_line: &str, start: usize, end: usize) -> bool {
+    let tokens = source_line
+        .split_whitespace()
+        .scan(0, |offset, token| {
+            let token_start = source_line[*offset..].find(token)? + *offset;
+            *offset = token_start + token.len();
+            Some((token, token_start, *offset))
+        })
+        .collect::<Vec<_>>();
+    let Some(index) = tokens
+        .iter()
+        .position(|(_, token_start, token_end)| *token_start == start && *token_end == end)
+    else {
+        return false;
+    };
+    let (token, _, _) = tokens[index];
+    if token.is_empty() || !token.bytes().all(|byte| byte.is_ascii_digit()) {
+        return false;
+    }
+    let is_weekday = |token: &str| {
+        matches!(token, "Mon" | "Tue" | "Wed" | "Thu" | "Fri" | "Sat" | "Sun")
+    };
+    let is_month = |token: &str| {
+        matches!(
+            token,
+            "Jan" | "Feb" | "Mar" | "Apr" | "May" | "Jun" | "Jul" | "Aug" | "Sep" | "Oct" | "Nov" | "Dec"
+        )
+    };
+    (index >= 1 && index + 1 < tokens.len() && is_weekday(tokens[index - 1].0) && is_month(tokens[index + 1].0))
+        || (index >= 1 && is_month(tokens[index - 1].0) && token.len() == 4)
+}
+
 fn symbols(text: &str) -> Vec<Symbol> {
     let mut symbols = Vec::new();
     let mut in_record = false;
@@ -1150,14 +1280,53 @@ fn type_catalog(text: &str) -> TypeCatalog {
 
 fn parsed_type_catalog(text: &str) -> Option<TypeCatalog> {
     let schedule = parse_schedule(text.as_bytes()).ok()?;
-    let mut catalog = TypeCatalog::default();
+    let mut catalog = TypeCatalog {
+        schedule_name: Some(schedule.header.name.clone()),
+        ..TypeCatalog::default()
+    };
+    if let Ok(days) = nineto5_sck::source_days(&schedule.body) {
+        let all_symbols = symbols(text);
+        let mut schedule_symbols = all_symbols
+            .iter()
+            .filter(|symbol| symbol.kind == 13 && symbol.detail == "schedule label");
+        let mut value_symbols = all_symbols
+            .iter()
+            .filter(|symbol| symbol.kind == 13 && symbol.detail.starts_with("data label:"));
+        for (index, entry) in schedule.body.entries.iter().enumerate() {
+            let Some(day) = days.get(index).copied() else {
+                continue;
+            };
+            if entry.is_data() || entry.declared_kind.is_some() || entry.value.is_some() {
+                let Some(label) = entry.label.as_ref() else {
+                    continue;
+                };
+                let Some(symbol) = value_symbols.find(|symbol| &symbol.name == label) else {
+                    continue;
+                };
+                catalog.value_label_dates.insert(symbol.line, format_source_day(day));
+                continue;
+            }
+            if entry.label.is_none() {
+                continue;
+            }
+            let Some(symbol) = schedule_symbols.find(|symbol| Some(&symbol.name) == entry.label.as_ref()) else {
+                continue;
+            };
+            catalog.schedule_label_dates.insert(symbol.line, format_source_day(day));
+        }
+    }
     for record in schedule.body.records {
+        let record_name = record.name.clone();
+        if let Some(comment) = record_comment(text, &record.name) {
+            catalog.record_comments.insert(record.name.clone(), comment);
+        }
         catalog.records.insert(
             record.name,
             record
                 .fields
                 .into_iter()
                 .map(|field| RecordFieldInfo {
+                    comment: record_field_comment(text, &record_name, &field.name),
                     name: field.name,
                     kind: field.kind,
                 })
@@ -1179,11 +1348,65 @@ fn parsed_type_catalog(text: &str) -> Option<TypeCatalog> {
             _ => None,
         });
         if let Some(kind) = kind {
+            if let Some(comment) = entry.leading_comment {
+                catalog.label_comments.insert(name.clone(), comment);
+            }
             catalog.labels.insert(name, kind);
         }
     }
     add_builtin_record_types(&mut catalog);
     Some(catalog)
+}
+
+fn record_comment(text: &str, name: &str) -> Option<String> {
+    let lines = text.lines().collect::<Vec<_>>();
+    let definition = format!("record {name}:");
+    let index = lines.iter().position(|line| line.trim() == definition)?;
+    let mut comment = Vec::new();
+    for line in lines[..index].iter().rev() {
+        let trimmed = line.trim();
+        if let Some(text) = trimmed.strip_prefix('#') {
+            comment.push(text.trim().to_owned());
+        } else {
+            break;
+        }
+    }
+    if comment.is_empty() {
+        None
+    } else {
+        comment.reverse();
+        Some(comment.join("\n"))
+    }
+}
+
+fn record_field_comment(text: &str, record: &str, field: &str) -> Option<String> {
+    let lines = text.lines().collect::<Vec<_>>();
+    let definition = format!("record {record}:");
+    let start = lines.iter().position(|line| line.trim() == definition)? + 1;
+    let mut pending = Vec::new();
+    for line in lines.iter().skip(start) {
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        if line.len() == line.trim_start().len() {
+            break;
+        }
+        if let Some(comment) = trimmed.strip_prefix('#') {
+            pending.push(comment.trim().to_owned());
+            continue;
+        }
+        let declaration = trimmed.split('#').next().unwrap_or_default();
+        let declaration = declaration.split_once('=').map_or(declaration, |(left, _)| left).trim();
+        let mut parts = declaration.split_ascii_whitespace();
+        let Some(_kind) = parts.next() else { continue };
+        let Some(name) = parts.next() else { continue };
+        if parts.next().is_none() && name == field {
+            return (!pending.is_empty()).then(|| pending.join("\n"));
+        }
+        pending.clear();
+    }
+    None
 }
 
 fn builtin_type_catalog() -> TypeCatalog {
@@ -1202,6 +1425,7 @@ fn add_builtin_record_types(catalog: &mut TypeCatalog) {
                 .map(|(name, kind)| RecordFieldInfo {
                     name: (*name).to_owned(),
                     kind: kind.tag().name().to_owned(),
+                    comment: None,
                 })
                 .collect(),
         );
@@ -1484,6 +1708,9 @@ fn contextual_field_items(
     character: usize,
     environment: &TypeEnvironment,
 ) -> Option<Vec<Value>> {
+    if let Some(items) = initializer_field_items(text, line, character, environment) {
+        return Some(items);
+    }
     let (path, member_prefix, dereference) = completion_path(text, line, character)?;
     let address = parse_address(path.as_bytes())?;
     let mut shape = resolve_address_type(&address, environment)?;
@@ -1524,6 +1751,61 @@ fn contextual_field_items(
     )
 }
 
+fn initializer_field_items(
+    text: &str,
+    line: usize,
+    character: usize,
+    environment: &TypeEnvironment,
+) -> Option<Vec<Value>> {
+    let source_line = line_at(text, line)?;
+    let cursor = byte_offset_at_utf16_column(source_line, character);
+    let prefix = &source_line[..cursor];
+    let open = prefix.rfind('(')?;
+    if prefix[open + 1..].contains(')') {
+        return None;
+    }
+    let before_open = prefix[..open].trim_end();
+    let type_start = before_open
+        .char_indices()
+        .rev()
+        .take_while(|(_, ch)| ch.is_ascii_alphanumeric() || *ch == '_')
+        .last()
+        .map(|(index, _)| index)?;
+    let record_name = &before_open[type_start..];
+    let fields = environment.records.get(record_name)?;
+    let arguments = &prefix[open + 1..];
+    let current = arguments.rsplit(',').next().unwrap_or_default().trim_start();
+    if current.contains('=') {
+        return None;
+    }
+    let partial = current.trim();
+    let assigned = arguments
+        .split(',')
+        .take(arguments.matches(',').count())
+        .filter_map(|argument| argument.split_once('=').map(|(name, _)| name.trim()))
+        .collect::<BTreeSet<_>>();
+
+    Some(
+        fields
+            .iter()
+            .filter(|field| {
+                field.name.starts_with(partial) && !assigned.contains(field.name.as_str())
+            })
+            .map(|field| {
+                json!({
+                    "label":field.name,
+                    "kind":5,
+                    "detail":format!("{} field of {record_name}", field.kind),
+                    "documentation":{"kind":"markdown","value":format!("`{}.{}` — field of type `{}`.", record_name, field.name, field.kind)},
+                    "filterText":field.name,
+                    "insertText":format!("{}=${{1}}", field.name),
+                    "insertTextFormat":2
+                })
+            })
+            .collect(),
+    )
+}
+
 fn field_owner_at(
     text: &str,
     line: usize,
@@ -1552,6 +1834,9 @@ fn field_owner_at(
 }
 
 fn field_hover(
+    uri: &str,
+    document: &Document,
+    documents: &BTreeMap<String, Document>,
     text: &str,
     line: usize,
     start: usize,
@@ -1589,9 +1874,61 @@ fn field_hover(
         .or_else(|| environment.records.get(&shape.name))?
         .iter()
         .find(|field| field.name == field_name)?;
-    Some(format!(
-        "**{}.{}** — `{}` record field",
-        shape.name, field.name, field.kind
+    Some(field_hover_text(
+        uri,
+        document,
+        documents,
+        &shape.name,
+        field,
+        catalog.schedule_name.as_deref().unwrap_or("Record type"),
+        false,
+        &environment.records,
+    ))
+}
+
+fn initializer_field_hover(
+    uri: &str,
+    document: &Document,
+    documents: &BTreeMap<String, Document>,
+    text: &str,
+    line: usize,
+    start: usize,
+    field_name: &str,
+    environment: &TypeEnvironment,
+) -> Option<String> {
+    let source_line = line_at(text, line)?;
+    let field_start = byte_offset_at_utf16_column(source_line, start);
+    let prefix = &source_line[..field_start];
+    let open = prefix.rfind('(')?;
+    let before_open = prefix[..open].trim_end();
+    let type_start = before_open
+        .char_indices()
+        .rev()
+        .take_while(|(_, ch)| ch.is_ascii_alphanumeric() || *ch == '_')
+        .last()
+        .map(|(index, _)| index)?;
+    let record_name = &before_open[type_start..];
+    let current_argument = prefix[open + 1..].rsplit(',').next()?.trim();
+    if !current_argument.is_empty() {
+        return None;
+    }
+    let after_field = source_line.get(field_start + field_name.len()..)?.trim_start();
+    if !after_field.starts_with('=') {
+        return None;
+    }
+    let field = environment.records.get(record_name)?
+        .iter()
+        .find(|field| field.name == field_name)?;
+    let schedule = environment.local.schedule_name.as_deref().unwrap_or("Schedule");
+    Some(field_hover_text(
+        uri,
+        document,
+        documents,
+        record_name,
+        field,
+        schedule,
+        false,
+        &environment.records,
     ))
 }
 
@@ -1857,7 +2194,7 @@ fn syscall_completion(name: &str, definition: &SyscallDefinition) -> Value {
         "label":name,
         "kind":3,
         "detail":stack,
-        "documentation":{"kind":"markdown","value":format!("{description}\n\nStack effect (inputs are listed top-first; outputs are listed in push order):\n\n`{stack}`")}
+        "documentation":{"kind":"markdown","value":description}
     })
 }
 
@@ -1944,6 +2281,20 @@ fn host_field_type_name(kind: &HostFieldType) -> String {
     }
 }
 
+fn host_field_type_lines(kind: &HostFieldType) -> Vec<String> {
+    match kind {
+        HostFieldType::Value(_) => vec![host_field_type_name(kind)],
+        HostFieldType::Array { element, length } => host_field_type_lines(element)
+            .into_iter()
+            .map(|line| format!("{line}[{length}]"))
+            .collect(),
+        HostFieldType::Pointer(target) => host_field_type_lines(target)
+            .into_iter()
+            .map(|line| format!("{line}*"))
+            .collect(),
+    }
+}
+
 fn hover(
     uri: &str,
     document: &Document,
@@ -1965,10 +2316,104 @@ fn hover(
                 symbol.detail.starts_with("data label:"),
             )
         });
-    let contents = if let Some(contents) = field_hover(text, line, start, &word, &environment) {
+    let field_definition = document.symbols.iter().find(|symbol| {
+        symbol.kind == 8
+            && symbol.name == word
+            && symbol.line == line
+            && symbol.start == start
+    });
+    let contents = if let Some(symbol) = field_definition {
+        let record_name = symbol.container.as_deref()?;
+        let field = environment
+            .local
+            .records
+            .get(record_name)?
+            .iter()
+            .find(|field| field.name == word)?;
+        field_hover_text(
+            uri,
+            document,
+            documents,
+            record_name,
+            field,
+            environment.local.schedule_name.as_deref().unwrap_or("Schedule"),
+            true,
+            &environment.local.records,
+        )
+    } else if let Some(contents) = initializer_field_hover(
+        uri, document, documents, text, line, start, &word, &environment,
+    ) {
         contents
+    } else if let Some(contents) = field_hover(uri, document, documents, text, line, start, &word, &environment) {
+        contents
+    } else if let Some(contents) = line_at(text, line)
+        .and_then(|source_line| primitive_literal_hover(source_line, character))
+    {
+        contents
+    } else if let Some(symbol) = symbol.as_ref().filter(|symbol| {
+        symbol.kind == 13 && !is_record_type_position(text, line, start)
+    }) {
+        if let Some(kind) = symbol.detail.strip_prefix("data label: ") {
+            let at_definition = symbol.line == line && symbol.start == start;
+            let compiled_info = field_type_size(kind, &environment.records)
+                .is_none()
+            .then(|| {
+                compiled_label_type_info(
+                    uri,
+                    document,
+                    documents,
+                    environment.local.schedule_name.as_deref().unwrap_or("Schedule"),
+                    &symbol.name,
+                    kind,
+                )
+            })
+            .flatten();
+            value_label_hover(
+                uri,
+                document,
+                documents,
+                &symbol.name,
+                kind,
+                environment.local.schedule_name.as_deref().unwrap_or("Schedule"),
+                environment.local.value_label_dates.get(&symbol.line).map(String::as_str),
+                environment.local.label_comments.get(&symbol.name).map(String::as_str),
+                at_definition,
+                &environment.records,
+                compiled_info,
+            )
+        } else {
+            schedule_label_hover(
+                text,
+                symbol,
+                environment.local.schedule_name.as_deref().unwrap_or("Schedule"),
+                environment.local.schedule_label_dates.get(&symbol.line).map(String::as_str),
+            )
+        }
     } else if let Some(fields) = environment.records.get(&word) {
-        host_type_help(&word).unwrap_or_else(|| record_type_help(&word, fields))
+        if let Some(local_fields) = environment.local.records.get(&word) {
+            if is_record_definition_at(text, line, &word) {
+                record_type_help_with_context(
+                    &word,
+                    local_fields,
+                    environment.local.schedule_name.as_deref().unwrap_or("Schedule"),
+                    environment.local.record_comments.get(&word).map(String::as_str),
+                    &environment.local.records,
+                )
+            } else {
+                let mut value = record_type_preview(
+                    &word,
+                    local_fields,
+                    environment.local.schedule_name.as_deref().unwrap_or("Schedule"),
+                );
+                append_record_comment(
+                    &mut value,
+                    environment.local.record_comments.get(&word).map(String::as_str),
+                );
+                value
+            }
+        } else {
+            host_type_help(&word).unwrap_or_else(|| record_type_help(&word, fields))
+        }
     } else if let Some(symbol) = symbol {
         format!(
             "**{}** — {}\n\nDefined on line {}.",
@@ -1979,12 +2424,384 @@ fn hover(
     } else {
         host_type_help(&word)
             .or_else(|| primitive_type_help(&word))
-            .or_else(|| keyword_help(&word).map(str::to_owned))
-            .or_else(|| syscall_help(&word))?
+            .or_else(|| {
+                keyword_help(&word).map(|description| {
+                    let schedule = environment
+                        .local
+                        .schedule_name
+                        .as_deref()
+                        .unwrap_or("Schedule");
+                    let source_time = compiled_instruction_time(
+                        uri,
+                        document,
+                        documents,
+                        schedule,
+                        line,
+                    );
+                    instruction_keyword_hover(&word, description, source_time.as_deref())
+                })
+            })
+            .or_else(|| {
+                syscall_help(&word).map(|help| {
+                    let schedule = environment
+                        .local
+                        .schedule_name
+                        .as_deref()
+                        .unwrap_or("Schedule");
+                    let source_time = compiled_instruction_time(
+                        uri,
+                        document,
+                        documents,
+                        schedule,
+                        line,
+                    );
+                    prepend_instruction_time(&help, &word, source_time.as_deref())
+                })
+            })?
     };
     Some(
         json!({"contents":{"kind":"markdown","value":contents},"range":{"start":{"line":line,"character":start},"end":{"line":line,"character":end}}}),
     )
+}
+
+fn instruction_keyword_hover(
+    keyword: &str,
+    description: &str,
+    source_time: Option<&str>,
+) -> String {
+    let source_time = source_time
+        .map(|source_time| format!("{source_time} {keyword}"))
+        .unwrap_or_else(|| keyword.to_owned());
+    format!("```9to5\n{source_time}\n```\n\n---\n\n{description}")
+}
+
+fn prepend_instruction_time(
+    hover: &str,
+    keyword: &str,
+    source_time: Option<&str>,
+) -> String {
+    let Some(source_time) = source_time else {
+        return hover.to_owned();
+    };
+    let current = format!("```9to5\n{keyword}\n```");
+    let replacement = format!("```9to5\n{source_time} {keyword}\n```");
+    hover.replacen(&current, &replacement, 1)
+}
+
+fn is_record_type_position(text: &str, line: usize, start: usize) -> bool {
+    let Some(source_line) = line_at(text, line) else {
+        return false;
+    };
+    let byte = byte_offset_at_utf16_column(source_line, start);
+    let prefix = &source_line[..byte];
+    let Some((word, _, end)) = word_at(text, line, start) else {
+        return false;
+    };
+    let end_byte = byte_offset_at_utf16_column(source_line, end);
+    let after_name = source_line[end_byte..].trim_start();
+    let type_declaration = prefix.trim().is_empty()
+        && (after_name.starts_with('(')
+            || after_name
+                .chars()
+                .next()
+                .is_some_and(|ch| ch.is_ascii_alphanumeric() || ch == '_'));
+    let declared_record = source_line
+        .trim_start()
+        .strip_prefix("record ")
+        .and_then(|declaration| declaration.split(':').next())
+        .is_some_and(|name| name.trim() == word);
+    type_declaration || declared_record
+}
+
+fn value_label_hover(
+    uri: &str,
+    document: &Document,
+    documents: &BTreeMap<String, Document>,
+    label: &str,
+    kind: &str,
+    schedule: &str,
+    source_date: Option<&str>,
+    comment: Option<&str>,
+    at_definition: bool,
+    records: &BTreeMap<String, Vec<RecordFieldInfo>>,
+    compiled_info: Option<(String, usize)>,
+) -> String {
+    let date = source_date.map(|date| format!("{date}\n")).unwrap_or_default();
+    let display_kind = compiled_info
+        .as_ref()
+        .map_or(kind, |(resolved_kind, _)| resolved_kind.as_str());
+    let mut value = format!("```9to5\n{schedule}\n{date}{display_kind} {label}\n```");
+    if at_definition {
+        let size = field_type_size(kind, records)
+            .or_else(|| compiled_info.as_ref().map(|(_, size)| *size))
+            .map(|size| format!("{size} {}", if size == 1 { "byte" } else { "bytes" }))
+            .unwrap_or_else(|| "unknown size".to_owned());
+        value.push_str(&format!("\n\n---\n\nSize: {size}"));
+    }
+    append_record_comment(&mut value, comment);
+    if at_definition {
+        if let Some(link) = record_type_link_any(uri, document, documents, kind) {
+            value.push_str(&format!("\n\n---\n\nGo to {link}"));
+        }
+    }
+    value
+}
+
+fn compiled_label_type_info(
+    uri: &str,
+    document: &Document,
+    documents: &BTreeMap<String, Document>,
+    schedule: &str,
+    label: &str,
+    kind: &str,
+) -> Option<(String, usize)> {
+    let package = compiled_document_package(uri, document, documents)?;
+    let qualified = format!("{schedule}.{label}");
+    let value_label = package
+        .label_named(&qualified)
+        .or_else(|| package.label_named(label))?;
+    let descriptor = package.types.get(usize::from(value_label.kind))?;
+    let size = usize::from(descriptor.value_span);
+    let resolved_kind = if kind.ends_with("[]")
+        && descriptor.tag() == nineto5_lang::CalendarTypeTag::Array
+    {
+        let element = package.types.get(usize::from(descriptor.payload))?;
+        let element_size = usize::from(element.value_span);
+        if element_size == 0 || size % element_size != 0 {
+            return None;
+        }
+        format!("{}[{}]", element.tag().name(), size / element_size)
+    } else {
+        kind.to_owned()
+    };
+    Some((resolved_kind, size))
+}
+
+fn compiled_document_package(
+    uri: &str,
+    document: &Document,
+    documents: &BTreeMap<String, Document>,
+) -> Option<nineto5_lang::Package> {
+    let file_path = url::Url::parse(uri).ok()?.to_file_path().ok();
+    if let Some(root) = file_path.as_deref().and_then(Path::parent) {
+        nineto5_sck::compile_packer_with_setup(
+            OverlayPacker::new(root, &document.text, documents),
+            &nineto5_host::compiler::compile_options(),
+            |compiler| {
+                nineto5_host::compiler::configure_compiler(compiler)?;
+                Ok(())
+            },
+        )
+        .ok()?
+    } else {
+        nineto5_sck::compile_packer_with_setup(
+            nineto5_sck::MemPacker::new(&document.text, BTreeMap::new()),
+            &nineto5_host::compiler::compile_options(),
+            |compiler| {
+                nineto5_host::compiler::configure_compiler(compiler)?;
+                Ok(())
+            },
+        )
+        .ok()?
+    }
+    .into()
+}
+
+fn compiled_instruction_time(
+    uri: &str,
+    document: &Document,
+    documents: &BTreeMap<String, Document>,
+    schedule_name: &str,
+    line: usize,
+) -> Option<String> {
+    let package = compiled_document_package(uri, document, documents)?;
+    let schedule = package
+        .source_map
+        .schedules
+        .iter()
+        .find(|schedule| schedule.header.name.as_deref() == Some(schedule_name))?;
+    let start = usize::from(schedule.start);
+    let end = start + usize::from(schedule.span);
+    package
+        .source_map
+        .days
+        .iter()
+        .filter(|(day, _)| (start..end).contains(&usize::from(**day)))
+        .find_map(|(_, day)| {
+            day.slots
+                .iter()
+                .enumerate()
+                .find(|(_, slot)| {
+                    slot.source.line_no == (line + 1) as u32 && !slot.source.raw.is_empty()
+                })
+                .and_then(|(slot, entry)| {
+                    nineto5_core::WORKING_HOURS
+                        .get(slot)
+                        .map(|hour| {
+                            format!(
+                                "{}\n{hour:02}:00",
+                                format_source_day(entry.source.source_day)
+                            )
+                        })
+                })
+        })
+}
+
+fn schedule_label_hover(
+    text: &str,
+    symbol: &Symbol,
+    schedule: &str,
+    source_date: Option<&str>,
+) -> String {
+    let date = source_date.map(|date| format!("{date}\n")).unwrap_or_default();
+    let mut value = format!("```9to5\n{schedule}\n{date}label {}\n```", symbol.name);
+    if let Some(comment) = comment_before_line(text, symbol.line) {
+        value.push_str("\n\n---\n\n");
+        value.push_str(&comment);
+    }
+    value
+}
+
+fn format_source_day(day: u32) -> String {
+    const WEEKDAYS: [&str; 7] = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
+    const MONTHS: [&str; 12] = [
+        "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov",
+        "Dec",
+    ];
+    let weekday = WEEKDAYS[usize::from(nineto5_core::weekday_of(day))];
+    let (year, month, day_of_month) = nineto5_core::civil_from_days(day);
+    format!("{weekday} {day_of_month} {} {year:04}", MONTHS[(month - 1) as usize])
+}
+
+fn comment_before_line(text: &str, line: usize) -> Option<String> {
+    let lines = text.lines().take(line).collect::<Vec<_>>();
+    let mut comments = Vec::new();
+    for source_line in lines.iter().rev() {
+        let trimmed = source_line.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        if let Some(comment) = trimmed.strip_prefix('#') {
+            comments.push(comment.trim().to_owned());
+        } else {
+            break;
+        }
+    }
+    if comments.is_empty() {
+        None
+    } else {
+        comments.reverse();
+        Some(comments.join("\n"))
+    }
+}
+
+fn record_type_link_any(
+    uri: &str,
+    document: &Document,
+    documents: &BTreeMap<String, Document>,
+    record_name: &str,
+) -> Option<String> {
+    let local = document
+        .symbols
+        .iter()
+        .find(|symbol| symbol.kind == 5 && symbol.name == record_name)
+        .map(|symbol| (uri.to_owned(), symbol.line));
+    let (target_uri, line) = local.or_else(|| {
+        documents.iter().find_map(|(candidate_uri, candidate)| {
+            candidate
+                .symbols
+                .iter()
+                .find(|symbol| symbol.kind == 5 && symbol.name == record_name)
+                .map(|symbol| (candidate_uri.clone(), symbol.line))
+        })
+    })?;
+    Some(format!("[`{record_name}`]({target_uri}#L{})", line + 1))
+}
+
+fn field_hover_text(
+    uri: &str,
+    document: &Document,
+    documents: &BTreeMap<String, Document>,
+    record_name: &str,
+    field: &RecordFieldInfo,
+    schedule: &str,
+    at_definition: bool,
+    records: &BTreeMap<String, Vec<RecordFieldInfo>>,
+) -> String {
+    let mut value = format!(
+        "```9to5\n{schedule}.{record_name}\n{} {}\n```",
+        field.kind, field.name,
+    );
+    if at_definition {
+        let size = field_type_size(&field.kind, records)
+            .map(|size| format!("{size} {}", if size == 1 { "byte" } else { "bytes" }))
+            .unwrap_or_else(|| "unknown size".to_owned());
+        value.push_str(&format!("\n\n---\n\nSize: {size}"));
+    }
+    append_record_comment(&mut value, field.comment.as_deref());
+    if !at_definition {
+        if let Some(link) = record_type_link(uri, document, documents, record_name, schedule) {
+            value.push_str(&format!("\n\n---\n\nGo to {link}"));
+        }
+    }
+    value
+}
+
+fn field_type_size(kind: &str, records: &BTreeMap<String, Vec<RecordFieldInfo>>) -> Option<usize> {
+    let kind = kind.trim();
+    if kind.ends_with('*') {
+        return Some(2);
+    }
+    if let Some((element, length)) = kind.split_once('[') {
+        let (length, rest) = length.split_once(']')?;
+        if !rest.is_empty() {
+            return None;
+        }
+        let length = length.parse::<usize>().ok()?;
+        return field_type_size(element, records)?.checked_mul(length);
+    }
+    match kind {
+        "bool" | "char" | "u7" | "i7" => Some(1),
+        "label" | "u14" | "i14" | "f14" | "type" => Some(2),
+        _ => record_size(kind, records, &mut BTreeSet::new()),
+    }
+}
+
+fn record_type_link(
+    uri: &str,
+    document: &Document,
+    documents: &BTreeMap<String, Document>,
+    record_name: &str,
+    schedule: &str,
+) -> Option<String> {
+    let local_schedule_matches = document.types.schedule_name.as_deref() == Some(schedule)
+        || (schedule == "Schedule" && document.types.schedule_name.as_deref() == Some(""));
+    let local = local_schedule_matches.then(|| {
+        document
+            .symbols
+            .iter()
+            .find(|symbol| symbol.kind == 5 && symbol.name == record_name)
+            .map(|symbol| (uri.to_owned(), symbol.line))
+    }).flatten();
+    let (target_uri, line) = local.or_else(|| {
+        documents.iter().find_map(|(candidate_uri, candidate)| {
+            if candidate.types.schedule_name.as_deref() != Some(schedule) {
+                return None;
+            }
+            candidate
+                .symbols
+                .iter()
+                .find(|symbol| symbol.kind == 5 && symbol.name == record_name)
+                .map(|symbol| (candidate_uri.clone(), symbol.line))
+        })
+    })?;
+    Some(format!("[`{record_name}`]({target_uri}#L{})", line + 1))
+}
+
+fn is_record_definition_at(text: &str, line: usize, name: &str) -> bool {
+    text.lines()
+        .nth(line)
+        .is_some_and(|source| source.trim() == format!("record {name}:"))
 }
 
 fn host_type_help(name: &str) -> Option<String> {
@@ -2004,16 +2821,62 @@ fn host_type_help(name: &str) -> Option<String> {
 }
 
 fn record_type_help(name: &str, fields: &[RecordFieldInfo]) -> String {
+    record_type_preview(name, fields, "Record type")
+}
+
+fn record_type_preview(name: &str, fields: &[RecordFieldInfo], schedule: &str) -> String {
     let fields = fields
         .iter()
-        .map(|field| format!("- `{}`: `{}`", field.name, field.kind))
+        .map(|field| format!("  {} {}", field.kind, field.name))
         .collect::<Vec<_>>()
         .join("\n");
-    if fields.is_empty() {
-        format!("`{name}` — record type with no fields.")
-    } else {
-        format!("`{name}` — record type.\n\nFields:\n{fields}")
+    format!("```9to5\n{schedule}\nrecord {name}:\n{fields}\n```")
+}
+
+fn record_type_help_with_context(
+    name: &str,
+    fields: &[RecordFieldInfo],
+    schedule: &str,
+    comment: Option<&str>,
+    records: &BTreeMap<String, Vec<RecordFieldInfo>>,
+) -> String {
+    let mut value = record_type_preview(name, fields, schedule);
+    let size = record_size(name, records, &mut BTreeSet::new())
+        .map(|size| format!("{size} {}", if size == 1 { "byte" } else { "bytes" }))
+        .unwrap_or_else(|| "unknown size".to_owned());
+    value.push_str(&format!("\n\n---\n\nSize: {size}"));
+    append_record_comment(&mut value, comment);
+    value
+}
+
+fn append_record_comment(value: &mut String, comment: Option<&str>) {
+    if let Some(comment) = comment.filter(|comment| !comment.is_empty()) {
+        value.push_str("\n\n---\n\n");
+        value.push_str(comment);
     }
+}
+
+fn record_size(
+    name: &str,
+    records: &BTreeMap<String, Vec<RecordFieldInfo>>,
+    visiting: &mut BTreeSet<String>,
+) -> Option<usize> {
+    if !visiting.insert(name.to_owned()) {
+        return None;
+    }
+    let fields = records.get(name)?;
+    let mut size = 0usize;
+    for field in fields {
+        let kind = field.kind.to_ascii_lowercase();
+        let span = match kind.as_str() {
+            "bool" | "char" | "u7" | "i7" => 1,
+            "label" | "u14" | "i14" | "f14" | "type" => 2,
+            _ => record_size(&field.kind, records, visiting)?,
+        };
+        size = size.checked_add(span)?;
+    }
+    visiting.remove(name);
+    Some(size)
 }
 
 fn primitive_type_help(name: &str) -> Option<String> {
@@ -2021,8 +2884,8 @@ fn primitive_type_help(name: &str) -> Option<String> {
         .into_iter()
         .map(|kind| kind.tag())
         .find(|tag| tag.name() == name)?;
-    let description = primitive_type_description(tag)?;
-    Some(format!("`{}` — {description}", tag.name()))
+    primitive_type_description(tag)?;
+    Some(format!("```9to5\n{}\n```", tag.name()))
 }
 
 fn primitive_type_description(tag: nineto5_lang::CalendarTypeTag) -> Option<&'static str> {
@@ -2047,10 +2910,56 @@ fn syscall_help(name: &str) -> Option<String> {
         .get(name)
         .map(String::as_str)
         .unwrap_or("No additional description is available.");
-    let stack = syscall_stack_signature(definition);
+    let popped = syscall_popped_types(definition);
+    let pushed = syscall_pushed_types(definition);
     Some(format!(
-        "`{name}` — built-in syscall\n\n{description}\n\nStack effect (inputs are listed top-first; outputs are listed in push order):\n\n`{stack}`"
+        "```9to5\n{name}\n```\n\n---\n\n{description}\n\n---\n\n```9to5\nUnshelved: {}\nShelved: {}\n```",
+        syscall_type_list(popped),
+        syscall_type_list(pushed),
     ))
+}
+
+fn syscall_popped_types(definition: &SyscallDefinition) -> Vec<String> {
+    if let Some(effect) = &definition.effect {
+        effect
+            .inputs
+            .iter()
+            .filter(|input| input.access == StackInputAccess::Consume)
+            .flat_map(|input| match &input.kind {
+                SyscallStackInputType::Any => vec!["any".to_owned()],
+                SyscallStackInputType::OneOf(kinds) => {
+                    kinds.iter().flat_map(host_field_type_lines).collect()
+                }
+            })
+            .collect()
+    } else {
+        definition.inputs.iter().flat_map(host_field_type_lines).collect()
+    }
+}
+
+fn syscall_pushed_types(definition: &SyscallDefinition) -> Vec<String> {
+    if let Some(effect) = &definition.effect {
+        effect
+            .outputs
+            .iter()
+            .flat_map(|output| match output {
+                SyscallStackValueType::Any => vec!["any".to_owned()],
+                SyscallStackValueType::OneOf(kinds) => {
+                    kinds.iter().flat_map(host_field_type_lines).collect()
+                }
+            })
+            .collect()
+    } else {
+        definition.outputs.iter().flat_map(host_field_type_lines).collect()
+    }
+}
+
+fn syscall_type_list(types: Vec<String>) -> String {
+    if types.is_empty() {
+        "—".to_owned()
+    } else {
+        types.join(", ")
+    }
 }
 
 fn lsp_builtin_syscalls() -> &'static SyscallMapping {
@@ -2075,70 +2984,36 @@ fn syscall_descriptions() -> &'static BTreeMap<String, String> {
 
 fn keyword_help(word: &str) -> Option<&'static str> {
     Some(match word {
-        "halt" => "`halt [if condition]` stops execution when its condition passes.",
-        "return" => "`return [if condition]` restores the caller's execution context.",
-        "on" => {
-            "`on address` selects the data pointer target, including an indexed element or record field."
-        }
-        "book" => {
-            "`book [value | address]` writes a value or copies data to the data pointer. Bare `book` marks the target occupied. `book not` and `book flip` perform logical negation and bitwise complement."
-        }
-        "overbook" => {
-            "`overbook [value | address]` adds to the integer at the data pointer. With no operand it adds one."
-        }
-        "underbook" => {
-            "`underbook [value | address]` subtracts from the integer at the data pointer. With no operand it subtracts one."
-        }
-        "recur" => {
-            "`recur value | address` multiplies the integer at the data pointer by the operand."
-        }
-        "settle" => {
-            "`settle [address]` stores the absolute value of the integer at the data pointer or the supplied address back at the data pointer."
-        }
-        "inc" => {
-            "`inc address` increments the integer at the address while leaving the data pointer in place."
-        }
-        "dec" => {
-            "`dec address` decrements the integer at the address while leaving the data pointer in place."
-        }
-        "compare" => "`compare value | address` saves an operand for later conditional branches.",
-        "dispatch" => {
-            "`dispatch syscall | address` invokes a named syscall or reads its ID from an address."
-        }
-        "free" => {
-            "`free [value | address]` clears a typed value or clears selected bits using a mask."
-        }
-        "merge" => {
-            "`merge [only-or | only-and] value | address` combines bits at the data pointer using OR by default, XOR with `only-or`, or AND with `only-and`."
-        }
-        "only-or" => "`only-or` selects XOR mode for `merge`.",
-        "only-and" => "`only-and` selects intersection mode for `merge`.",
-        "shift" => {
-            "`shift [roll] [by value | address]` shifts bits left for positive counts and right for negative counts. Use `roll` to rotate instead. The default count is one."
-        }
-        "roll" => "`roll` makes `shift` rotate bits within the pointed-to integer width.",
-        "by" => "`by value | address` supplies the count for `shift`.",
-        "handoff" => {
-            "`handoff address [if condition]` transfers execution to the target when its condition passes."
-        }
-        "consult" => {
-            "`consult address [if condition]` calls the target when its condition passes and saves the caller's execution context."
-        }
-        "swap" => {
-            "`swap address` exchanges the scalar at the address with the scalar at the data pointer."
-        }
-        "shelve" => {
-            "`shelve [value | address]` pushes a value onto the operand stack. With no operand it uses the data pointer."
-        }
-        "unshelve" => {
-            "`unshelve [address | discard | as type]` pops a value into calendar memory or discards it. `as` overrides the type used to read the stack payload."
-        }
-        "discard" => "`discard` discards the value popped by `unshelve`.",
-        "not" => "`not` selects logical negation for `book`.",
-        "flip" => "`flip` selects bitwise complement for `book`.",
-        "if" => "`if condition` controls whether a halt, return, handoff, or consult is taken.",
-        "as" => "`as Type` interprets a value using the specified type.",
-        "record" => "`record Name:` declares a record type and its fields.",
+        "halt" => "Stops execution when its condition passes.",
+        "return" => "Restores the caller's execution context.",
+        "on" => "Selects the calendar position that subsequent data operations use.",
+        "book" => "Stores a value at the selected calendar position.",
+        "overbook" => "Adds to the integer at the selected calendar position.",
+        "underbook" => "Subtracts from the integer at the selected calendar position.",
+        "recur" => "Multiplies the integer at the selected calendar position.",
+        "settle" => "Replaces the selected integer with its absolute value.",
+        "inc" => "Increments the integer at an addressed calendar position.",
+        "dec" => "Decrements the integer at an addressed calendar position.",
+        "compare" => "Saves a value for use by a later conditional instruction.",
+        "dispatch" => "Invokes a host syscall.",
+        "free" => "Clears data at the selected calendar position.",
+        "merge" => "Combines bits in the integer at the selected calendar position.",
+        "only-or" => "Selects XOR mode for the merge operation.",
+        "only-and" => "Selects AND mode for the merge operation.",
+        "shift" => "Shifts the integer at the selected calendar position.",
+        "roll" => "Makes a shift rotate bits within the integer's width.",
+        "by" => "Introduces the shift count.",
+        "handoff" => "Transfers execution to another calendar position when its condition passes.",
+        "consult" => "Calls another calendar position and saves the caller's execution context.",
+        "swap" => "Exchanges the values at two calendar positions.",
+        "shelve" => "Pushes a value onto the operand stack.",
+        "unshelve" => "Pops a value from the operand stack.",
+        "discard" => "Discards a value popped from the operand stack.",
+        "not" => "Selects logical negation for the book operation.",
+        "flip" => "Selects bitwise complement for the book operation.",
+        "if" => "Introduces the condition that controls a conditional instruction.",
+        "as" => "Selects the type used to interpret a value.",
+        "record" => "Declares a record type and its fields.",
         _ => return None,
     })
 }
@@ -2445,10 +3320,8 @@ mod tests {
             "name: Unsaved\nschedules: [hello]\n---\nMon 30 Nov 2026 Main:\n  halt\n".to_owned(),
             1,
         );
-        let mut output = Vec::new();
-        publish_diagnostics(&mut output, uri.as_str(), &doc).unwrap();
-        let output = String::from_utf8(output).unwrap();
-        assert!(output.contains("\"diagnostics\":[]"), "{output}");
+        let diagnostics = diagnostics_for(uri.as_str(), &doc, &BTreeMap::new());
+        assert!(diagnostics.is_empty(), "{diagnostics:?}");
     }
 
     #[test]

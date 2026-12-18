@@ -147,19 +147,19 @@ struct PicoTimeService<C> {
 }
 
 trait PicoClockService {
-    fn utc_seconds_since_midnight(&self) -> Option<u32>;
+    fn seconds_since_midnight(&self) -> Option<u32>;
 }
 
 impl PicoClockService for () {
-    fn utc_seconds_since_midnight(&self) -> Option<u32> {
+    fn seconds_since_midnight(&self) -> Option<u32> {
         None
     }
 }
 
 #[cfg(feature = "rtc-clock")]
 impl<I: embedded_hal::i2c::I2c> PicoClockService for clock::Ds3231Clock<I> {
-    fn utc_seconds_since_midnight(&self) -> Option<u32> {
-        clock::Ds3231Clock::utc_seconds_since_midnight(self)
+    fn seconds_since_midnight(&self) -> Option<u32> {
+        clock::Ds3231Clock::seconds_since_midnight(self)
     }
 }
 
@@ -550,8 +550,8 @@ impl<C: PicoClockService> TimeService for PicoTimeService<C> {
         Some(self.timer.get_counter().ticks() / 1_000)
     }
 
-    fn utc_seconds_since_midnight(&self) -> Option<u32> {
-        self.clock.utc_seconds_since_midnight()
+    fn local_seconds_since_midnight(&self) -> Option<u32> {
+        self.clock.seconds_since_midnight()
     }
 
     fn sleep_ms(&self, millis: nineto5_core::u14) {
