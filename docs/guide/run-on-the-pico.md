@@ -71,10 +71,12 @@ I2C terminal on GP20 SDA and GP21 SCL. Connect the module's 3.3 V, ground, SDA,
 and SCL pins to the selected pins.
 If the RTC time is invalid or its oscillator-stop flag is set, the firmware
 initializes it to 2000-01-01 `17:00:00` UTC; the clock then advances from that
-fixed starting point. Set the RTC to actual UTC externally if your program
-needs real wall-clock time. Its battery keeps time across Pico resets. The
-`time` syscall reports a runtime error if the RTC cannot be read. Without this
-feature, the `time` syscall reports a runtime error on Pico.
+fixed starting point. The RTC has no timezone conversion, so the `time`
+syscall returns its stored clock value directly. Set it to UTC for the example
+shown here, or to local time if your program should display local time. Its
+battery keeps time across Pico resets. The `time` syscall reports a runtime
+error if the RTC cannot be read. Without this feature, it reports a runtime
+error on Pico.
 
 The [pico-time.9t5](https://github.com/Nauja/9to5/blob/main/public/examples/pico-time.9t5)
 example uses the reusable [TM1637.9t5](https://github.com/Nauja/9to5/blob/main/schedules/TM1637.9t5)

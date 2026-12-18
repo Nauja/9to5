@@ -11,7 +11,7 @@
   ]],
   ["Timing", [
     [40, "sleep", "Pop a duration as u14 milliseconds and ask the host to wait that long. Hosts without delay support continue immediately."],
-    [41, "time", "Push one Bcd record (host tag 12) with u7 fields second, minute, and hour in that layout order, each encoded as packed BCD. For 23:45:59 the fields are 0x59, 0x45, and 0x23. A host without a wall clock raises a runtime error."],
+    [41, "time", "Push one Bcd record (host tag 12) with u7 fields second, minute, and hour in that layout order, each encoded as packed BCD. The fields come from the host's local wall clock; browser and standard OS hosts use the user's local timezone. Embedded hosts return their device clock value. For 23:45:59 the fields are 0x59, 0x45, and 0x23. A host without a wall clock raises a runtime error."],
     [42, "millis", "Shelve monotonic milliseconds as high then low u14 values. The low part is on top, so unshelve low then high. The origin is unspecified; the 28-bit count wraps every 268,435,456 ms. Resolution and behavior during system sleep depend on the host; a host without a monotonic clock raises a runtime error."]
   ]],
   ["Text I/O", [

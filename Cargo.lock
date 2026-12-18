@@ -1361,6 +1361,7 @@ dependencies = [
  "embedded-hal 1.0.0",
  "embedded-io 0.7.1",
  "embedded-sdmmc",
+ "libc",
  "nineto5-core",
  "nineto5-lang",
  "nineto5-sck",

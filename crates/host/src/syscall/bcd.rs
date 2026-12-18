@@ -19,7 +19,8 @@ pub const BCD_FIELDS: [(&str, CalendarTypeDescriptor); 3] = [
 ];
 
 static BCD_DESCRIPTOR: CalendarTypeDescriptor =
-    CalendarTypeDescriptor::Record(CalendarRecordType::Custom(BCD_TAG - 11), 3);
+    CalendarTypeDescriptor::Record(CalendarRecordType::Custom(BCD_TAG - 11), 3)
+        .with_indices(9, 9);
 
 /// Compiler and runtime metadata for the builtin BCD record.
 pub const BUILTIN_RECORD: HostRecordDefinition = HostRecordDefinition {

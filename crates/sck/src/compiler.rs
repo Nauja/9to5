@@ -854,7 +854,7 @@ pub struct Compiler {
     /// Value declarations are held until every schedule's instructions have
     /// been laid out, so values cannot split the instruction region.
     #[builder(default)]
-    pub(crate) pending_values: Vec<(String, SourceSchedule, Vec<u32>)>,
+    pub(crate) pending_values: Vec<(String, SourceSchedule, Vec<u32>, String)>,
     #[builder(default)]
     pub(crate) values_finalized: bool,
     #[builder(default)]

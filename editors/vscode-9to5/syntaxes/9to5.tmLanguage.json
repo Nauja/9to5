@@ -3,14 +3,16 @@
   "scopeName": "source.9to5",
   "patterns": [
     { "include": "#yaml-header" },
+    { "include": "#syscall-stack-types" },
     { "include": "#comments" },
     { "include": "#strings" },
     { "include": "#header" },
     { "include": "#record-declaration" },
     { "include": "#field-name" },
     { "include": "#types" },
-    { "include": "#instructions" },
+    { "include": "#timed-syscall" },
     { "include": "#time" },
+    { "include": "#instructions" },
     { "include": "#constants" },
     { "include": "#syscalls" },
     { "include": "#record-initializer-fields" },
@@ -18,9 +20,18 @@
     { "include": "#numbers" }
   ],
   "repository": {
+    "syscall-stack-types": {
+      "name": "meta.syscall.stack-types.9to5",
+      "begin": "^(Unshelved|Shelved):[ \\t]*",
+      "end": "$",
+      "patterns": [
+        { "include": "#types" },
+        { "name": "entity.name.type.9to5", "match": "\\b[A-Z][A-Za-z0-9_]*\\b" }
+      ]
+    },
     "yaml-header": {
       "name": "meta.header.yaml.9to5",
-      "begin": "\\A(?=[ \\t]*(?:#|$|[^#=\\r\\n]+?:(?=[ \\t]|$)))",
+      "begin": "\\A(?=[ \\t]*(?!(?:record)\\b|[A-Z][A-Za-z0-9_]*(?:\\s|:))(?:#|$|[^#=\\r\\n]+?:(?=[ \\t]|$)))",
       "while": "^(?!---[ \\t]*$)",
       "patterns": [{ "include": "source.yaml" }]
     },
@@ -39,7 +50,7 @@
       "patterns": [
         { "name": "meta.separator.yaml.9to5", "match": "^---\\s*$" },
         { "name": "meta.day-header.9to5", "match": "^((?:(?:Mon(?:day)?|Tue(?:sday)?|Wed(?:nesday)?|Thu(?:rsday)?|Fri(?:day)?|Sat(?:urday)?|Sun(?:day)?)\\s+\\d{1,2}\\s+)?(?:Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|Jul(?:y)?|Aug(?:ust)?|Sep(?:tember)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)\\s+-?\\d{4,})(?:\\s+([A-Z][A-Za-z0-9_]*))?(?=\\s*(?::|=|$))", "captures": { "1": { "name": "constant.numeric.date.9to5" }, "2": { "name": "variable.other.constant.9to5" } } },
-        { "name": "variable.other.constant.9to5", "match": "^[A-Z][A-Za-z0-9_]*(?=:)" },
+        { "name": "variable.other.constant.9to5", "match": "^[A-Z][A-Za-z0-9_]*(?=\\s*(?::|$))" },
         { "name": "keyword.other.header.9to5", "match": "^(?:name|author|blurb|version|schedules|calendar)(?=:)" }
       ]
     },
@@ -53,24 +64,38 @@
     },
     "types": {
       "patterns": [
-        { "name": "storage.type.9to5", "match": "\\b(?:bool|char|label|type|u7|i7|u14|i14|f14)\\b" },
+        { "name": "meta.typed-label-declaration.9to5", "match": "^\\s*((?:bool|char|label|type|u7|i7|u14|i14|f14))(\\s+)([A-Z][A-Za-z0-9_]*)(?=\\s*(?:=|$))", "captures": { "1": { "name": "storage.type.9to5" }, "3": { "name": "variable.other.constant.9to5" } } },
+        { "name": "storage.type.9to5", "match": "\\b(?:any|bool|char|label|type|u7|i7|u14|i14|f14)\\b" },
+        { "name": "entity.name.type.9to5", "match": "(?<=\\.)[A-Z][A-Za-z0-9_]*\\b" },
         { "name": "meta.typed-label-declaration.9to5", "match": "^\\s*([A-Z][A-Za-z0-9_]*)(\\s+)([A-Z][A-Za-z0-9_]*)(?=\\s*(?:=|$))", "captures": { "1": { "name": "entity.name.type.9to5" }, "3": { "name": "variable.other.constant.9to5" } } },
         { "name": "entity.name.type.9to5", "match": "\\b[A-Z][A-Za-z0-9_]*(?=\\s*\\()" },
         { "name": "variable.other.property.9to5", "match": "(?:\\.|->)[a-z][A-Za-z0-9_]*" }
       ]
     },
     "field-name": {
-      "match": "^([ \\t]*(?:bool|char|label|type|u7|i7|u14|i14|f14|[A-Z][A-Za-z0-9_]*)(?:\\[\\d+\\])?\\s+)([a-z][A-Za-z0-9_]*)\\b(?!\\s*=)",
+      "match": "^([ \\t]*(?:bool|char|label|type|u7|i7|u14|i14|f14|[A-Z][A-Za-z0-9_]*)(?:\\[\\d+\\])?\\s+)([a-z][A-Za-z0-9_]*)\\b",
       "captures": {
         "1": { "name": "storage.type.9to5" },
         "2": { "name": "variable.other.property.9to5" }
       }
     },
     "instructions": {
-      "name": "keyword.control.9to5",
+      "name": "entity.name.function.9to5",
       "match": "\\b(?:record|on|book|overbook|underbook|recur|settle|inc|dec|compare|dispatch|free|merge|shift|halt|return|handoff|consult|swap|shelve|unshelve|if|as|not|flip|only-or|only-and|roll|by|discard)\\b"
     },
-    "time": { "name": "constant.other.time.9to5", "match": "\\b(?:09|10|11|13|14|15|16):00\\b|\\b(?:9|10|11)\\s?am\\b|\\b[1-4]\\s?pm\\b", "captures": { "0": { "name": "constant.numeric.9to5" } } },
+    "timed-syscall": {
+      "name": "meta.timed-syscall.9to5",
+      "match": "^([ \\t]*)((?:09|10|11|13|14|15|16):00)([ \\t]+)(?!(?:record|on|book|overbook|underbook|recur|settle|inc|dec|compare|dispatch|free|merge|shift|halt|return|handoff|consult|swap|shelve|unshelve|if|as|not|flip|only-or|only-and|roll|by|discard)\\b)([a-z][A-Za-z0-9_-]*)\\b",
+      "captures": {
+        "2": { "name": "constant.numeric.date.9to5" },
+        "4": { "name": "entity.name.function.9to5" }
+      }
+    },
+    "time": {
+      "name": "meta.event-time.9to5",
+      "match": "^([ \\t]*)((?:09|10|11|13|14|15|16):00|(?:9|10|11)\\s?am|[1-4]\\s?pm)(?=[ \\t])",
+      "captures": { "2": { "name": "constant.numeric.date.9to5" } }
+    },
     "constants": {
       "patterns": [
         { "name": "constant.language.boolean.9to5", "match": "\\b(?:true|false)\\b" },
@@ -80,7 +105,7 @@
     "syscalls": {
       "name": "support.function.syscall.9to5",
       "match": "^([ \\t]*(?:(?:09|10|11|13|14|15|16):00[ \\t]+)?)([a-z][A-Za-z0-9_-]*)\\b",
-      "captures": { "2": { "name": "support.function.syscall.9to5" } }
+      "captures": { "2": { "name": "entity.name.function.9to5" } }
     },
     "record-initializer-fields": {
       "match": "\\b([a-z][A-Za-z0-9_]*)\\b(?=\\s*=)",

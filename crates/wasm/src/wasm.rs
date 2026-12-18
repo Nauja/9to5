@@ -9,13 +9,13 @@
 
 use nineto5_core::u14;
 use nineto5_host::syscall::{
-    BuiltinSyscallHandler, BuiltinSyscallHandlerBuilder, IoReadError, NullGpioService,
-    PrintService, ReadService, Syscall, TimeService,
+    BcdCustomTypeRegistry, BuiltinSyscallHandler, BuiltinSyscallHandlerBuilder, IoReadError,
+    NullGpioService, PrintService, ReadService, Syscall, TimeService,
 };
 use nineto5_lang::types::CalendarPrimitiveValue;
 use nineto5_lang::{
     CalendarType, CalendarTypeDescriptor, Machine, MachineError, MachineOptions, MachineStatus,
-    Memory, RecordType, SourceMap, Stack, SyscallFlow, SyscallHandler,
+    Memory, SourceMap, Stack, SyscallFlow, SyscallHandler,
 };
 use nineto5_sck::{compile_packer_with_setup, MemPacker, Package};
 use serde::de::DeserializeOwned;
@@ -117,7 +117,6 @@ pub fn run_schedule(schedule: &str, input: &str, schedules: JsValue) -> Result<J
     let host = BrowserIo {
         input: Arc::new(Mutex::new(input.as_bytes().to_vec().into())),
         output: output.clone(),
-        record_types: Arc::new(package.source_map.record_types.clone()),
         source_map: Arc::new(package.source_map.clone()),
         ..BrowserIo::default()
     };
@@ -162,7 +161,6 @@ pub fn run_schedule(schedule: &str, input: &str, schedules: JsValue) -> Result<J
 struct BrowserIo {
     input: Arc<Mutex<VecDeque<u8>>>,
     output: Arc<Mutex<String>>,
-    record_types: Arc<Vec<RecordType>>,
     source_map: Arc<SourceMap>,
     unread: Arc<Mutex<Option<char>>>,
     waiting_input: Arc<Mutex<bool>>,
@@ -173,7 +171,6 @@ impl Clone for BrowserIo {
         Self {
             input: self.input.clone(),
             output: self.output.clone(),
-            record_types: self.record_types.clone(),
             source_map: self.source_map.clone(),
             unread: self.unread.clone(),
             waiting_input: self.waiting_input.clone(),
@@ -184,10 +181,15 @@ impl Clone for BrowserIo {
 
 #[wasm_bindgen]
 extern "C" {
-    #[wasm_bindgen(js_namespace = Date, js_name = now)]
-    fn date_now() -> f64;
     #[wasm_bindgen(js_namespace = performance, js_name = now)]
     fn performance_now() -> f64;
+}
+
+#[wasm_bindgen(
+    inline_js = "export function local_seconds_since_midnight() { const now = new Date(); return now.getHours() * 3600 + now.getMinutes() * 60 + now.getSeconds(); }"
+)]
+extern "C" {
+    fn local_seconds_since_midnight() -> u32;
 }
 
 struct BrowserTimeService;
@@ -206,13 +208,8 @@ impl TimeService for BrowserTimeService {
             None
         }
     }
-    fn utc_seconds_since_midnight(&self) -> Option<u32> {
-        let millis = date_now();
-        if millis.is_finite() && millis >= 0.0 {
-            Some(((millis / 1000.0) as u64 % 86_400) as u32)
-        } else {
-            None
-        }
+    fn local_seconds_since_midnight(&self) -> Option<u32> {
+        Some(local_seconds_since_midnight())
     }
 }
 
@@ -264,6 +261,11 @@ impl SyscallHandler for BrowserSyscallHandler {
 }
 
 impl PrintService for BrowserIo {
+    fn custom_type_registry(&self) -> &dyn nineto5_lang::CalendarCustomTypeRegistry {
+        static REGISTRY: BcdCustomTypeRegistry = BcdCustomTypeRegistry;
+        &REGISTRY
+    }
+
     fn print_value(
         &self,
         value_address: nineto5_core::u14,
@@ -352,7 +354,6 @@ impl WasmMachine {
         let host = BrowserIo {
             input: input.clone(),
             output: output.clone(),
-            record_types: Arc::new(package.source_map.record_types.clone()),
             source_map: Arc::new(package.source_map.clone()),
             waiting_input: waiting_input.clone(),
             wait_when_empty: true,

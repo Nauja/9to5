@@ -437,7 +437,7 @@ const ARITHMETIC_SYSCALLS = [
 ];
 
 /** Built-ins shared with the language server (ID → grammar name → effect). */
-const DISPATCH_SYSCALLS = JSON.parse(readFileSync(join(root, "crates/cli/src/builtin_syscalls.json"), "utf8"));
+const DISPATCH_SYSCALLS = JSON.parse(readFileSync(join(root, "crates/host/src/syscall/builtin_syscalls.json"), "utf8"));
 
 const SYSCALL_STACK_SCHEMAS = {
   div: ["dividend (integer), divisor (integer)", "quotient (u14), remainder (u14; top)"],

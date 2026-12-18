@@ -8,8 +8,8 @@ pub trait TimeService {
     /// Wait for the requested number of milliseconds.
     fn sleep_ms(&self, _millis: u14) {}
 
-    /// UTC seconds since midnight, or `None` when no wall clock is available.
-    fn utc_seconds_since_midnight(&self) -> Option<u32> {
+    /// Local wall-clock seconds since midnight, or `None` when unavailable.
+    fn local_seconds_since_midnight(&self) -> Option<u32> {
         None
     }
 
@@ -34,13 +34,42 @@ impl TimeService for StdTimeService {
         let _ = millis;
     }
 
-    fn utc_seconds_since_midnight(&self) -> Option<u32> {
+    fn local_seconds_since_midnight(&self) -> Option<u32> {
         #[cfg(feature = "std")]
         {
-            std::time::SystemTime::now()
+            let timestamp = std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
                 .ok()
-                .map(|duration| (duration.as_secs() % 86_400) as u32)
+                .map(|duration| duration.as_secs())?;
+            #[cfg(unix)]
+            {
+                let timestamp = libc::time_t::try_from(timestamp).ok()?;
+                let mut local = core::mem::MaybeUninit::<libc::tm>::uninit();
+                // SAFETY: localtime_r initializes `local` when it returns non-null.
+                let result = unsafe { libc::localtime_r(&timestamp, local.as_mut_ptr()) };
+                if result.is_null() {
+                    return None;
+                }
+                // SAFETY: checked the non-null return from localtime_r above.
+                let local = unsafe { local.assume_init() };
+                Some((local.tm_hour * 3600 + local.tm_min * 60 + local.tm_sec) as u32)
+            }
+            #[cfg(windows)]
+            {
+                let timestamp = libc::time_t::try_from(timestamp).ok()?;
+                let mut local = core::mem::MaybeUninit::<libc::tm>::uninit();
+                // SAFETY: localtime_s initializes `local` when it returns zero.
+                if unsafe { libc::localtime_s(local.as_mut_ptr(), &timestamp) } != 0 {
+                    return None;
+                }
+                // SAFETY: checked the success return from localtime_s above.
+                let local = unsafe { local.assume_init() };
+                Some((local.tm_hour * 3600 + local.tm_min * 60 + local.tm_sec) as u32)
+            }
+            #[cfg(not(any(unix, windows)))]
+            {
+                Some((timestamp % 86_400) as u32)
+            }
         }
         #[cfg(not(feature = "std"))]
         {

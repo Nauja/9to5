@@ -528,6 +528,38 @@ fn source_location_for_instruction(
 }
 
 #[cfg(feature = "parser")]
+fn source_location_for_value_label(
+    source: &str,
+    label: &str,
+) -> Option<(usize, usize, usize, String)> {
+    source.lines().enumerate().find_map(|(line_index, source_line)| {
+        let line = source_line.split('#').next()?.trim_end();
+        let declaration = line.split_once('=').map_or(line, |(left, _)| left).trim_end();
+        let start = declaration
+            .char_indices()
+            .rev()
+            .find(|(_, ch)| !ch.is_ascii_whitespace())
+            .map(|(index, ch)| index + ch.len_utf8())?;
+        let label_start = declaration[..start].rfind(label)?;
+        if declaration[label_start + label.len()..start].trim().is_empty()
+            && declaration[..label_start]
+                .chars()
+                .last()
+                .is_some_and(|character| character.is_ascii_whitespace())
+        {
+            Some((
+                line_index + 1,
+                source_line[..label_start].chars().count() + 1,
+                label.chars().count(),
+                source_line.to_owned(),
+            ))
+        } else {
+            None
+        }
+    })
+}
+
+#[cfg(feature = "parser")]
 fn header_json_value(value: &serde_json::Value) -> ScheduleHeaderValue {
     match value {
         serde_json::Value::Null => ScheduleHeaderValue::Null,
@@ -1454,7 +1486,7 @@ impl Compiler {
             self.include_source,
         )?;
         self.pending_values
-            .push((key, original_schedule_for_values, authored_days));
+            .push((key, original_schedule_for_values, authored_days, source.to_owned()));
         self.entry = index;
         Ok(index)
     }
@@ -1471,7 +1503,7 @@ impl Compiler {
 
         // Resolve every value label's address before evaluating initializers,
         // allowing references to labels declared later in the source.
-        for (key, schedule, authored_days) in &pending_values {
+        for (key, schedule, authored_days, _) in &pending_values {
             for (entry_index, entry) in schedule.body.entries.iter().enumerate() {
                 if !is_value_label(entry) {
                     continue;
@@ -1499,7 +1531,7 @@ impl Compiler {
                 self.data_cursor = end;
             }
         }
-        for (key, schedule, authored_days) in &pending_values {
+        for (key, schedule, authored_days, source) in &pending_values {
             for (entry_index, entry) in schedule.body.entries.iter().enumerate() {
                 if !is_value_label(entry) {
                     continue;
@@ -1515,14 +1547,52 @@ impl Compiler {
                 let kind = self.source_entry_kind(key, entry)?;
                 let storage_span = usize::from(label_storage_span(&kind, &self.record_types)?);
                 let bytes = match &entry.value {
-                    Some(value) => self.header_entry_value_bytes(key, entry, value)?,
+                    Some(value) => match self.header_entry_value_bytes(key, entry, value) {
+                        Ok(bytes) => bytes,
+                        Err(error) => {
+                            if let Some((line_no, column, length, source_line)) =
+                                source_location_for_value_label(source, name)
+                            {
+                                self.compile_diagnostics.push(crate::CompileDiagnostic {
+                                    schedule: key.clone(),
+                                    location: nineto5_lang::SourceMapInstruction {
+                                        raw: source_line.clone(),
+                                        line_no: line_no as u32,
+                                        column: column as u32,
+                                        length: length as u32,
+                                        source_day,
+                                    },
+                                    source_line,
+                                    message: format!("{error:#}"),
+                                });
+                                continue;
+                            }
+                            return Err(error).with_context(|| format!("initializer for {name}"));
+                        }
+                    },
                     None => record_default_bytes(&kind, &self.record_types)?
                         .unwrap_or_else(|| vec![0; storage_span]),
                 };
-                ensure!(
-                    bytes.len() <= usize::from(label_storage_span(&kind, &self.record_types)?),
-                    "initializer for {name} exceeds its declared storage span"
-                );
+                if bytes.len() > usize::from(label_storage_span(&kind, &self.record_types)?) {
+                    if let Some((line_no, column, length, source_line)) =
+                        source_location_for_value_label(source, name)
+                    {
+                        self.compile_diagnostics.push(crate::CompileDiagnostic {
+                            schedule: key.clone(),
+                            location: nineto5_lang::SourceMapInstruction {
+                                raw: source_line.clone(),
+                                line_no: line_no as u32,
+                                column: column as u32,
+                                length: length as u32,
+                                source_day,
+                            },
+                            source_line,
+                            message: format!("initializer for {name} exceeds its declared storage span"),
+                        });
+                        continue;
+                    }
+                    anyhow::bail!("initializer for {name} exceeds its declared storage span");
+                }
                 for (offset, byte) in bytes.into_iter().enumerate() {
                     self.set_data_byte(day + offset as i32, byte, source_day + offset as u32);
                 }
@@ -1530,7 +1600,7 @@ impl Compiler {
         }
         self.data_end = self.data_cursor;
         self.values_finalized = true;
-        Ok(())
+        self.fail_on_compile_diagnostics()
     }
 
     /// Select the schedule that hosts should start executing.
@@ -1785,7 +1855,7 @@ impl Compiler {
             let include_source = self.include_source;
             self.layout_schedule(&key, &schedule, &source, include_source_map, include_source)?;
             self.pending_values
-                .push((key.clone(), original_schedule, authored_days[&key].clone()));
+                .push((key.clone(), original_schedule, authored_days[&key].clone(), source));
         }
         self.fail_on_compile_diagnostics()?;
         self.finalize_value_regions()?;
@@ -3657,8 +3727,8 @@ mod tests {
         let mut machine = Machine::from_bytecode_calendar(package, MachineOptions);
         run_machine(&mut machine, 100);
         assert_eq!(machine.status, MachineStatus::Halted);
-        let actual = u16::from(low_ram_byte(&machine, result + 1))
-            | (u16::from(low_ram_byte(&machine, result + 2)) << 7);
+        let actual = u16::from(low_ram_byte(&machine, result))
+            | (u16::from(low_ram_byte(&machine, result + 1)) << 7);
         assert_eq!(actual, 300);
         let formatted = nineto5_ast::dump::format_schedule(source).unwrap();
         assert!(formatted.contains("Data.x.y as u14"));
@@ -3675,7 +3745,7 @@ mod tests {
         let mut machine = Machine::from_bytecode_calendar(package, MachineOptions);
         run_machine(&mut machine, 100);
         assert_eq!(machine.status, MachineStatus::Halted);
-        assert_eq!(low_ram_byte(&machine, output + 1), 5);
+        assert_eq!(low_ram_byte(&machine, output), 5);
 
         let source = "name: UnshelveAsTag\n---\nrecord Pair:\n  u7 low\n  u7 high\nMon 30 Nov 2026 Start:\n  on Source\n  shelve\n  on Output\n  unshelve as\n  halt\nTue 1 Dec 2026 u7 Output\nPair Source = Pair(low=5, high=2)\n";
         let package = compile_packer(MemPacker::new(source, BTreeMap::new())).unwrap();
@@ -3683,7 +3753,7 @@ mod tests {
         let mut machine = Machine::from_bytecode_calendar(package, MachineOptions);
         run_machine(&mut machine, 100);
         assert_eq!(machine.status, MachineStatus::Halted);
-        assert_eq!(low_ram_byte(&machine, output + 1), 5);
+        assert_eq!(low_ram_byte(&machine, output), 5);
 
         let source = "name: UnshelveAsAlias\n---\nMon 30 Nov 2026 Start:\n  shelve 300\n  on Output\n  unshelve as MyLabel\n  halt\nTue 1 Dec 2026 type MyLabel = typeof(u14)\nu14 Output\n";
         let package = compile_packer(MemPacker::new(source, BTreeMap::new())).unwrap();
@@ -3692,8 +3762,8 @@ mod tests {
         run_machine(&mut machine, 100);
         assert_eq!(machine.status, MachineStatus::Halted);
         assert_eq!(
-            u16::from(low_ram_byte(&machine, output + 1))
-                | (u16::from(low_ram_byte(&machine, output + 2)) << 7),
+            u16::from(low_ram_byte(&machine, output))
+                | (u16::from(low_ram_byte(&machine, output + 1)) << 7),
             300
         );
 
@@ -3704,8 +3774,8 @@ mod tests {
         run_machine(&mut machine, 100);
         assert_eq!(machine.status, MachineStatus::Halted);
         assert_eq!(
-            u16::from(low_ram_byte(&machine, output + 1))
-                | (u16::from(low_ram_byte(&machine, output + 2)) << 7),
+            u16::from(low_ram_byte(&machine, output))
+                | (u16::from(low_ram_byte(&machine, output + 1)) << 7),
             300
         );
     }
@@ -3796,7 +3866,7 @@ mod tests {
         let buffer = calendar.label_named("Main.Buffer").unwrap();
         assert_data_label(&calendar, index);
         assert!(usize::from(index.day) < calendar.ram.len());
-        assert_eq!(i32::from(buffer.day), i32::from(index.day) + 3);
+        assert_eq!(i32::from(buffer.day), i32::from(index.day) + 2);
         assert!(i32::from(buffer.day) + 4 <= U14_MAX as i32);
         assert!(calendar.schedule().start_day() < calendar.source_map.program_map_size);
         assert_eq!(calendar.schedule().span, 2);
@@ -3809,12 +3879,12 @@ mod tests {
             Some(nineto5_lang::CalendarTypeDescriptor::Array(1, 4))
         );
         let ram_start = i32::from(calendar.source_map.program_map_size);
-        for day in ram_start + i32::from(buffer.day) + 1..ram_start + i32::from(buffer.day) + 5 {
+        for day in ram_start + i32::from(buffer.day)..ram_start + i32::from(buffer.day) + 4 {
             assert_eq!(calendar.get_byte(day), 3);
             assert!(calendar.get_day(day).is_none());
         }
         let loaded = Package::from_bytes(&calendar.to_bytes().unwrap()).unwrap();
-        assert_eq!(loaded.get_byte(ram_start + i32::from(buffer.day) + 1), 3);
+        assert_eq!(loaded.get_byte(ram_start + i32::from(buffer.day)), 3);
     }
 
     #[test]
@@ -3829,14 +3899,14 @@ mod tests {
         let buffer = calendar.label_named("Main.Buffer").unwrap();
         assert_data_label(&calendar, index);
         assert!(usize::from(index.day) < calendar.ram.len());
-        assert_eq!(buffer.day, index.day + 2);
+        assert_eq!(buffer.day, index.day + 1);
         for schedule in &calendar.source_map.schedules {
             assert!(schedule.start < calendar.source_map.program_map_size);
             assert_eq!(schedule.span, 2);
         }
-        assert_eq!(low_ram_byte(&calendar, index.day + 1), 1);
-        assert_eq!(low_ram_byte(&calendar, buffer.day + 1), 2);
-        assert_eq!(low_ram_byte(&calendar, buffer.day + 2), 0);
+        assert_eq!(low_ram_byte(&calendar, index.day), 1);
+        assert_eq!(low_ram_byte(&calendar, buffer.day), 2);
+        assert_eq!(low_ram_byte(&calendar, buffer.day + 1), 0);
     }
 
     #[test]
@@ -3863,10 +3933,10 @@ mod tests {
                 "{op}: {:?}",
                 machine.status
             );
-            let actual = u16::from(low_ram_byte(&machine, (wide + 1) as u14))
-                | (u16::from(low_ram_byte(&machine, (wide + 2) as u14)) << 7);
+            let actual = u16::from(low_ram_byte(&machine, wide as u14))
+                | (u16::from(low_ram_byte(&machine, (wide + 1) as u14)) << 7);
             assert_eq!(actual, expected, "{op}");
-            assert_eq!(low_ram_byte(&machine, (guard + 1) as u14), 127);
+            assert_eq!(low_ram_byte(&machine, guard as u14), 127);
         }
     }
 
@@ -3881,10 +3951,10 @@ mod tests {
         assert!(usize::from(data.day) < calendar.ram.len());
         assert!(code.day >= calendar.program_start() as u14);
         assert!(code.day < calendar.program_start() as u14 + calendar.source_map.opcode_end);
-        assert_eq!(low_ram_byte(&calendar, data.day + 1), 2);
+        assert_eq!(low_ram_byte(&calendar, data.day), 2);
         assert_eq!(
             calendar
-                .read_ram_byte(calendar.label_named("Main.Anonymous").unwrap().day + 1)
+                .read_ram_byte(calendar.label_named("Main.Anonymous").unwrap().day)
                 .unwrap(),
             4
         );
@@ -3999,7 +4069,7 @@ mod tests {
         );
         let calendar = compile_entry(schedule);
         let day = i32::from(calendar.label_named("Test.Flag").unwrap().day);
-        assert_eq!(low_ram_byte(&calendar, day as u14 + 1), 1);
+        assert_eq!(low_ram_byte(&calendar, day as u14), 1);
         assert_eq!(
             calendar
                 .label_placements()
@@ -4032,8 +4102,8 @@ mod tests {
         let calendar = compile_entry(schedule);
         let day = calendar.label_named("Test.Wide").unwrap().day;
         assert!(usize::from(day) < calendar.ram.len());
+        assert_eq!(low_ram_byte(&calendar, day), 2);
         assert_eq!(low_ram_byte(&calendar, day + 1), 2);
-        assert_eq!(low_ram_byte(&calendar, day + 2), 2);
         assert!(!matches!(
             test_slot(&calendar, day + 1, 0),
             Some(Bytecode::Halt(_))
@@ -4163,7 +4233,7 @@ mod tests {
             .unwrap();
         let calendar = compile_entry(valued);
         let day = i32::from(calendar.label_named("Test.Flag").unwrap().day);
-        assert_eq!(low_ram_byte(&calendar, day as u14 + 1), 3);
+        assert_eq!(low_ram_byte(&calendar, day as u14), 3);
     }
 
     #[test]
@@ -4193,7 +4263,7 @@ mod tests {
         let packed = calendar.label_named("Test.Packed").unwrap();
         assert_data_label(&calendar, packed);
         assert!(usize::from(packed.day) < calendar.ram.len());
-        assert_eq!(low_ram_byte(&calendar, packed.day + 1), 3);
+        assert_eq!(low_ram_byte(&calendar, packed.day), 3);
     }
 
     #[test]
@@ -4205,9 +4275,9 @@ mod tests {
         );
         let calendar = compile_entry(schedule);
         let day = i32::from(calendar.label_named("Test.Greeting").unwrap().day);
-        assert_eq!(low_ram_byte(&calendar, day as u14 + 1), b'h');
-        assert_eq!(low_ram_byte(&calendar, day as u14 + 2), b'i');
-        assert_eq!(low_ram_byte(&calendar, day as u14 + 3), b'\n');
+        assert_eq!(low_ram_byte(&calendar, day as u14), b'h');
+        assert_eq!(low_ram_byte(&calendar, day as u14 + 1), b'i');
+        assert_eq!(low_ram_byte(&calendar, day as u14 + 2), b'\n');
         assert_eq!(low_ram_byte(&calendar, day as u14 + 4), 0);
         assert_eq!(
             calendar
