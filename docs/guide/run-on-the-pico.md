@@ -70,7 +70,7 @@ GP5 SCL. Enable the `pimoroni` feature to use the Pico Explorer Base's labeled
 I2C terminal on GP20 SDA and GP21 SCL. Connect the module's 3.3 V, ground, SDA,
 and SCL pins to the selected pins.
 If the RTC time is invalid or its oscillator-stop flag is set, the firmware
-initializes it to 2000-01-01 17:00:00 UTC; the clock then advances from that
+initializes it to 2000-01-01 `17:00:00` UTC; the clock then advances from that
 fixed starting point. Set the RTC to actual UTC externally if your program
 needs real wall-clock time. Its battery keeps time across Pico resets. The
 `time` syscall reports a runtime error if the RTC cannot be read. Without this

@@ -46,7 +46,7 @@ export function registerNineToFiveLanguage(prism: typeof Prism = Prism): void {
     },
     'record-type': [
       {
-        pattern: /(^[ \t]*)[A-Z][A-Za-z0-9_]*(?=[ \t]+[A-Za-z_][A-Za-z0-9_]*[ \t]*=)/m,
+        pattern: /(^[ \t]*)[A-Z][A-Za-z0-9_]*(?=[ \t]+[A-Za-z_][A-Za-z0-9_]*(?:[ \t]*=[ \t]*|[ \t]*$))/m,
         lookbehind: true,
         alias: 'type',
       },

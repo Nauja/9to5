@@ -6,7 +6,6 @@ import type { Plugin } from 'unified';
 import { FeatureCalendar } from '../FeatureCalendar';
 import { DeferredSchedulePlayer } from '../DeferredProgramPlayer';
 import { SourceBox } from '../SourceBox';
-import { SourceEmbed } from '../SourceEmbed';
 import styles from '../../styles/Documentation.module.css';
 import { markdownHref, slugifyHeading, type MarkdownDocument } from './markdown';
 
@@ -23,7 +22,6 @@ type DirectiveNode = {
 };
 
 const componentNames: Record<string, string> = {
-  'source-embed': 'sourceembed',
   'source-example': 'sourceexample',
   'player-embed': 'playerembed',
   'working-hour-calendar': 'workinghourcalendar',
@@ -51,13 +49,6 @@ function nodeText(node: ReactNode): string {
   return '';
 }
 
-function hasLanguage(children: ReactNode, language: string): boolean {
-  return Children.toArray(children).some((child) => {
-    if (!isValidElement<{ className?: string }>(child)) return false;
-    return child.props.className?.split(/\s+/).includes(`language-${language}`) ?? false;
-  });
-}
-
 function createComponents(document: Pick<MarkdownDocument, 'slug' | 'sourceExamples'>): Components {
   const headings = new Map<string, number>();
   const sources = new Map((document.sourceExamples ?? []).map((source) => [source.path, source]));
@@ -77,6 +68,9 @@ function createComponents(document: Pick<MarkdownDocument, 'slug' | 'sourceExamp
     h4: heading('h4'),
     h5: heading('h5'),
     h6: heading('h6'),
+    code: ({ node: _node, className, children, ...props }) => {
+      return <code className={className} {...props}>{children}</code>;
+    },
     a: ({ href, children, ...props }) => (
       <a href={href ? markdownHref(href, document.slug) : undefined} {...props}>
         {children}
@@ -89,21 +83,20 @@ function createComponents(document: Pick<MarkdownDocument, 'slug' | 'sourceExamp
         : source;
       return <img src={resolved} alt={alt ?? ''} loading="lazy" decoding="async" {...props} />;
     },
-    pre: ({ children, ...props }) => {
-      if (hasLanguage(children, '9to5')) return <pre {...props}>{children}</pre>;
+    pre: ({ node: _node, children }) => {
+      const child = Children.toArray(children).find((item) => isValidElement(item));
+      const className = isValidElement<{ className?: string }>(child) ? child.props.className : undefined;
+      const language = /(?:^|\s)language-(\S+)/.exec(className ?? '')?.[1];
+      const source = isValidElement<{ children?: ReactNode }>(child) ? nodeText(child.props.children) : '';
+      const sourceTitle = language === '9to5' || language === 'nineto5'
+        ? '9to5'
+        : language === 'sh' || language === 'bash'
+          ? 'Shell'
+          : language?.toUpperCase();
       return (
-        <SourceBox className={styles.codeSnippetBox}>
-          <pre {...props}>{children}</pre>
+        <SourceBox title={sourceTitle} className={styles.codeSnippetBox} language={language ?? 'text'} code={language ? source : undefined}>
+          {language ? null : <pre className={className} tabIndex={0}>{children}</pre>}
         </SourceBox>
-      );
-    },
-    sourceembed: ({ src }: { src?: string }) => {
-      const source = src ? sources.get(src) : undefined;
-      if (!source) return <p>Source file not found: {src ?? '(missing src)'}</p>;
-      return (
-        <div className={styles.embeddedSource}>
-          <SourceEmbed source={source.source} title={source.filename} />
-        </div>
       );
     },
     sourceexample: ({ src }: { src?: string }) => {

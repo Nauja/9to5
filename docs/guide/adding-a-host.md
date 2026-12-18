@@ -41,7 +41,7 @@ compatible `Memory` implementation. Load or compile the image before starting
 execution, and retain package metadata such as the source map if the host will
 show source locations in diagnostics.
 
-```rust,ignore
+```rust
 let mut machine = Machine::from_bytecode_calendar(package, MachineOptions);
 machine.start();
 ```
@@ -75,7 +75,7 @@ capabilities:
 Construct the shared builtin handler with the builder. The builder takes
 owned services, so they do not need to implement `Clone`:
 
-```rust,ignore
+```rust
 let builtins = BuiltinSyscallHandlerBuilder::default()
     .print_service(print_service)
     .read_service(read_service)
@@ -102,7 +102,7 @@ extend or change it as needed. A host that adds IDs can wrap the shared
 handler; check host IDs first, then delegate unknown IDs so the builtins
 continue to work:
 
-```rust,ignore
+```rust
 struct HostSyscalls<P, R, G, T> {
     builtins: BuiltinSyscallHandler<P, R, G, T>,
 }
@@ -144,7 +144,7 @@ host handler and pass its result back to the machine with the same ID. Also
 handle task-root returns, input waits, halts, pauses, and errors according to
 the host's UI or device model:
 
-```rust,ignore
+```rust
 loop {
     machine.run();
     match machine.status {

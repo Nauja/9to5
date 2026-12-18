@@ -32,8 +32,7 @@ export default function NewsArticlePage({ article, builtAt }: NewsArticleProps) 
       </Head>
       <section className={styles.newsArchive} aria-labelledby="news-title">
         <SiteSection
-          as="article"
-          className={styles.newsArticlePage}
+          className={`${styles.newsArticlePage} col-12 col-xl-9 mx-auto`}
           title={article.title}
           titleId="news-title"
           ariaLabelledBy="news-title"
