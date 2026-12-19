@@ -2068,9 +2068,22 @@ mod calendar_clear_tests {
     use super::*;
     use crate::{Calendar, Calendar32k};
 
+    fn stack_test_calendar() -> Calendar32k {
+        let mut calendar = Calendar32k::new();
+        calendar
+            .rom
+            .set_type(3, crate::CalendarTypeDescriptor::U7.with_indices(3, 3))
+            .unwrap();
+        calendar
+            .rom
+            .set_type(5, crate::CalendarTypeDescriptor::U14.with_indices(5, 5))
+            .unwrap();
+        calendar
+    }
+
     #[test]
     fn unshelve_as_uses_the_requested_stack_span() {
-        let mut machine = Machine::from_bytecode_calendar(Calendar32k::new(), MachineOptions);
+        let mut machine = Machine::from_bytecode_calendar(stack_test_calendar(), MachineOptions);
         machine
             .push_primitive::<crate::types::U14>(0x1234 as u14)
             .unwrap();
@@ -2078,7 +2091,7 @@ mod calendar_clear_tests {
         machine.pop_bytes_into(0, 3, Some(3)).unwrap();
         assert_eq!(machine.stack_pointer, top + 2);
 
-        let mut machine = Machine::from_bytecode_calendar(Calendar32k::new(), MachineOptions);
+        let mut machine = Machine::from_bytecode_calendar(stack_test_calendar(), MachineOptions);
         machine.push_primitive::<crate::types::U7>(5 as u7).unwrap();
         assert_eq!(
             machine.pop_bytes_into(0, 5, Some(5)),
@@ -2096,7 +2109,7 @@ mod calendar_clear_tests {
             "type index 5 is too large for the available stack in unshelve as"
         );
 
-        let mut machine = Machine::from_bytecode_calendar(Calendar32k::new(), MachineOptions);
+        let mut machine = Machine::from_bytecode_calendar(stack_test_calendar(), MachineOptions);
         machine.push_primitive::<crate::types::U7>(5 as u7).unwrap();
         machine
             .push_primitive::<crate::types::U14>(0x1234 as u14)

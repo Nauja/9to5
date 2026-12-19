@@ -3721,7 +3721,7 @@ mod tests {
     #[test]
     fn terminal_record_path_type_override_executes() {
         use nineto5_lang::{Machine, MachineOptions, MachineStatus};
-        let source = "name: CastTest\n---\nrecord Raw:\n  u7 x\n  u7 y\n  u7 tail\nMon 30 Nov 2026 Start:\n  on Data.x.y as u14\n  book 300\n  on Result\n  book Data.x.y as u14\n  halt\nRaw Data\nu14 Result\n";
+        let source = "name: CastTest\n---\nrecord Pair:\n  u7 x\n  u7 y\nrecord Raw:\n  Pair value\n  u7 tail\nMon 30 Nov 2026 Start:\n  on Data.value as u14\n  book 300\n  on Result\n  book Data.value as u14\n  halt\nRaw Data\nu14 Result\n";
         let package = compile_packer(MemPacker::new(source, BTreeMap::new())).unwrap();
         let result = package.label_named("CastTest.Result").unwrap().day;
         let mut machine = Machine::from_bytecode_calendar(package, MachineOptions);
@@ -3731,7 +3731,7 @@ mod tests {
             | (u16::from(low_ram_byte(&machine, result + 1)) << 7);
         assert_eq!(actual, 300);
         let formatted = nineto5_ast::dump::format_schedule(source).unwrap();
-        assert!(formatted.contains("Data.x.y as u14"));
+        assert!(formatted.contains("Data.value as u14"));
         compile_packer(MemPacker::new(formatted, BTreeMap::new())).unwrap();
     }
 
@@ -3796,8 +3796,7 @@ mod tests {
     fn record_path_overrides_format_pointer_paths() {
         let source = "name: PointerCast\n---\nrecord Node:\n  u7 value\nMon 30 Nov 2026 Start:\n  on (*Ptr).value as u14\n  on Ptr->value as u14\n  halt\nNode Data\nNode* Ptr = &Data\n";
         let formatted = nineto5_ast::dump::format_schedule(source).unwrap();
-        assert!(formatted.contains("(*Ptr).value as u14"));
-        assert!(formatted.contains("Ptr->value as u14"));
+        assert_eq!(formatted.matches("Ptr->value as u14").count(), 2);
         compile_packer(MemPacker::new(formatted, BTreeMap::new())).unwrap();
     }
 
@@ -3876,7 +3875,13 @@ mod tests {
         );
         assert_eq!(
             calendar.types().get(usize::from(buffer.kind)).copied(),
-            Some(nineto5_lang::CalendarTypeDescriptor::Array(1, 4))
+            Some(
+                nineto5_lang::CalendarTypeDescriptor::Array(
+                    nineto5_lang::CalendarTypeDescriptor::U7.type_index,
+                    4,
+                )
+                .with_indices(buffer.kind, buffer.kind)
+            )
         );
         let ram_start = i32::from(calendar.source_map.program_map_size);
         for day in ram_start + i32::from(buffer.day)..ram_start + i32::from(buffer.day) + 4 {
