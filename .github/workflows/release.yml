@@ -34,26 +34,33 @@ jobs:
     if: ${{ always() && (needs.build.result == 'success' || needs.build.result == 'skipped') }}
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
-
-      - name: Validate selected build run
-        if: ${{ inputs.build_run_id != '' }}
+      - name: Resolve release commit
+        id: release_commit
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           RUN_ID: ${{ inputs.build_run_id }}
-          RELEASE_COMMIT: ${{ github.sha }}
+          WORKFLOW_COMMIT: ${{ github.sha }}
         run: |
           set -euo pipefail
-          run="$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${RUN_ID}")"
-          run_sha="$(jq -r '.head_sha' <<<"$run")"
-          run_path="$(jq -r '.path' <<<"$run")"
-          run_path="${run_path%@*}"
-          run_status="$(jq -r '.status' <<<"$run")"
-          run_conclusion="$(jq -r '.conclusion' <<<"$run")"
-          if [[ "$run_sha" != "$RELEASE_COMMIT" || "$run_path" != ".github/workflows/cli.yml" || "$run_status" != "completed" || "$run_conclusion" != "success" ]]; then
-            echo "Selected run must be a successful Language CLI workflow run for the release commit" >&2
-            exit 1
+          release_commit="$WORKFLOW_COMMIT"
+          if [[ -n "$RUN_ID" ]]; then
+            run="$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${RUN_ID}")"
+            run_sha="$(jq -r '.head_sha' <<<"$run")"
+            run_path="$(jq -r '.path' <<<"$run")"
+            run_path="${run_path%@*}"
+            run_status="$(jq -r '.status' <<<"$run")"
+            run_conclusion="$(jq -r '.conclusion' <<<"$run")"
+            if [[ "$run_path" != ".github/workflows/cli.yml" || "$run_status" != "completed" || "$run_conclusion" != "success" ]]; then
+              echo "Selected run must be a successful Language CLI workflow run" >&2
+              exit 1
+            fi
+            release_commit="$run_sha"
           fi
+          echo "sha=$release_commit" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ steps.release_commit.outputs.sha }}
 
       - name: Download artifacts from selected workflow run
         if: ${{ inputs.build_run_id != '' }}
@@ -118,7 +125,7 @@ jobs:
       - uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ inputs.tag }}
-          target_commitish: ${{ github.sha }}
+          target_commitish: ${{ steps.release_commit.outputs.sha }}
           prerelease: ${{ inputs.prerelease }}
           generate_release_notes: true
           files: release-files/*
