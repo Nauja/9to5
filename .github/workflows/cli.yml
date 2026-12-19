@@ -128,7 +128,7 @@ jobs:
           set -euo pipefail
           case "${{ matrix.variant }}" in
             slim)
-              cargo build --locked --release -p nineto5-cli --bin 9to5 --no-default-features
+              cargo build --locked --release -p nineto5-cli --bin 9to5 --no-default-features --features std
               ;;
             full)
               cargo build --locked --release -p nineto5-cli --bin 9to5
