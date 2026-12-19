@@ -21,7 +21,7 @@ The `example` parameter selects a `.9t5` file under the website's
 
 The same `/embed/player/` URL is embedded below in an iframe:
 
-<!-- player-embed: /embed/player/?example=hello -->
+::player-embed{path="/embed/player/?example=hello"}
 
 For example, `?example=hello` selects `public/examples/hello.9t5`. Nested
 examples use their path below `public/examples/`, without the `.9t5` extension.
@@ -70,39 +70,4 @@ Combine parameters with `&`, such as
 encoding for values that contain reserved characters. Boolean options also
 accept `true` or `yes`; omit the parameter or use `0` to disable them.
 
-## Embed highlighted source
-
-Use `/embed/source/` to show source text with the website's 9to5 syntax
-highlighting and copy button. Pass the complete source as the `source` query
-parameter and an optional display name as `title`:
-
-```html
-<iframe
-  src="https://nauja.github.io/9to5/embed/source/?title=Tiny%20program&source=Mon%2030%20Nov%202026%20Main%3A%0A%20%2009%3A00%20halt"
-  title="Highlighted 9to5 source"
-  width="100%"
-  height="130"
-  loading="lazy"
-  style="border: 0"
-></iframe>
-```
-
-The same endpoint is embedded here:
-
-<!-- source: docs/embed-on-the-web/highlighted-source.9t5 -->
-
-## Build a source embed URL
-
-For multiline source, use `URLSearchParams` to encode newlines and reserved
-characters instead of encoding the query string by hand:
-
-```js
-const source = `Mon 30 Nov 2026 Main:
-  09:00 halt`;
-const embed = new URL('https://nauja.github.io/9to5/embed/source/');
-embed.search = new URLSearchParams({ title: 'Tiny program', source }).toString();
-iframe.src = embed.toString();
-```
-
-The source embed only displays and highlights text; use `/embed/player/` when
-you want visitors to run a schedule.
+Use `/embed/player/` when you want visitors to run a schedule in your page.

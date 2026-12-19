@@ -37,7 +37,7 @@ export function registerNineToFiveLanguage(prism: typeof Prism = Prism): void {
     time: {
       // Only the seven working-hour slots and their supported am/pm spellings.
       pattern: /\b(?:09|10|11|13|14|15|16):00\b|\b(?:9|10|11)\s?am\b|\b[1-4]\s?pm\b/i,
-      alias: 'number',
+      alias: 'important',
     },
     'record-name': {
       pattern: /(\brecord\s+)[A-Z][A-Za-z0-9_]*/,
@@ -46,7 +46,7 @@ export function registerNineToFiveLanguage(prism: typeof Prism = Prism): void {
     },
     'record-type': [
       {
-        pattern: /(^[ \t]*)[A-Z][A-Za-z0-9_]*(?=[ \t]+[A-Za-z_][A-Za-z0-9_]*[ \t]*=)/m,
+        pattern: /(^[ \t]*)[A-Z][A-Za-z0-9_]*(?=[ \t]+[A-Za-z_][A-Za-z0-9_]*(?:[ \t]*=[ \t]*|[ \t]*$))/m,
         lookbehind: true,
         alias: 'type',
       },

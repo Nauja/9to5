@@ -14,9 +14,9 @@ small host.
 
 Compile parsed instructions into a finite bytecode instruction set. Store the
 bytecode and its operands as consecutive U14 words in the calendar program. Each
-instruction starts with an opcode ID; opcode arguments and any record-path
-extension words follow it. A terminal halt is included at the end of the ROM
-instruction stream.
+instruction starts with one U14 word containing the seven-bit opcode ID and its
+seven-bit argument (when present); operands and record-path extension words follow it. A
+terminal halt is included at the end of the ROM instruction stream.
 
 The source map stores a program map from logical program days to instruction
 addresses. This lets tools relate authored calendar days to compiled code. The
@@ -24,7 +24,7 @@ machine executes the linear instruction stream from its entry address; branch
 and call instructions jump directly to code-label addresses. Source dates and
 hour slots do not control run-time stepping.
 
-The SCK lays out the type descriptors and spans, label table, and program in the
+The SCK lays out the type descriptors, label table, and program in the
 calendar image. The program contains the instruction stream, while writable
 data and the stack occupy separate RAM. Labels resolve to either instruction
 addresses or writable data addresses. Source maps retain optional source
@@ -37,8 +37,8 @@ element stride, and array bound. Pointer dereferences remain explicit runtime
 steps. A path ends with its final type-table index, except a length operation,
 whose result is always U14.
 
-Each program word stores one U14 value. Opcode IDs, path-step IDs, and operands
-are not packed together into a smaller byte representation.
+Each program word stores one U14 value. The opcode tag and its small argument
+share that word; path-step IDs and operands each occupy their own words.
 
 ## Consequences
 

@@ -1,4 +1,4 @@
-//! UTC time service for a DS3231-compatible I2C RTC.
+//! Wall-clock service for a DS3231-compatible I2C RTC.
 
 use core::cell::RefCell;
 use embedded_hal::i2c::{Error as I2cError, ErrorKind, I2c};
@@ -25,7 +25,7 @@ impl<I: I2c> Ds3231Clock<I> {
 
     /// Keep a valid RTC time, or seed an unset clock to 2000-01-01 17:00:00 UTC.
     pub fn ensure_valid(&self) -> RtcStartupStatus {
-        if self.utc_seconds_since_midnight().is_some() {
+        if self.seconds_since_midnight().is_some() {
             return RtcStartupStatus::AlreadyValid;
         }
 
@@ -49,7 +49,7 @@ impl<I: I2c> Ds3231Clock<I> {
         if let Err((stage, kind)) = initialized {
             return RtcStartupStatus::Failed(stage, Some(kind));
         }
-        if self.utc_seconds_since_midnight().is_some() {
+        if self.seconds_since_midnight().is_some() {
             RtcStartupStatus::Initialized
         } else {
             RtcStartupStatus::Failed("verifying the fallback time", None)
@@ -71,9 +71,10 @@ impl<I: I2c> Ds3231Clock<I> {
         (addresses, count)
     }
 
-    /// Read and validate the RTC's current time. An unset/stopped RTC or I2C
-    /// failure is reported as unavailable to the language runtime.
-    pub fn utc_seconds_since_midnight(&self) -> Option<u32> {
+    /// Read the RTC's configured clock time. An unset/stopped RTC or I2C
+    /// failure is reported as unavailable to the language runtime. The RTC
+    /// does not apply or store a timezone.
+    pub fn seconds_since_midnight(&self) -> Option<u32> {
         let mut i2c = self.i2c.borrow_mut();
         let mut time = [0u8; 3];
         i2c.write_read(ADDRESS, &[0x00], &mut time).ok()?;

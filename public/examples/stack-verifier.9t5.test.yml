@@ -1,0 +1,10 @@
+max_steps: 1000
+stdout: ""
+stderr: |
+  Error: compiling public/examples/stack-verifier.9t5: compilation found 1 errors
+
+  StackVerifier:11:9
+    11:00 print
+          ^^^^^
+  error: needs another Any input, but the stack is empty
+exit_code: 1

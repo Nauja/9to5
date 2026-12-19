@@ -1,0 +1,405 @@
+//! Shared syscall dispatch and builtin behavior.
+
+use super::bcd::Bcd;
+use super::gpio::{GpioService, NullGpioService};
+use super::id::Syscall;
+use super::print::{DefaultPrintService, PrintService};
+use super::read::{DefaultReadService, IoReadError, ReadService};
+use super::time::{DefaultTimeService, TimeService};
+use nineto5_core::{u14, u7};
+use nineto5_lang::machine::{MachineStatus, RETURN_STACK_CAPACITY};
+use nineto5_lang::types::{CalendarType, CalendarTypeDescriptor, Type, TypeType, F14};
+use nineto5_lang::{
+    CalendarTypeIndex, Machine, MachineError, Memory, ReturnStack, Stack, SyscallFlow,
+    SyscallHandler,
+};
+
+/// CLI builtin dispatcher. Returns `None` for IDs not handled here so a host
+/// dispatcher can handle extensions before falling back to this handler.
+#[derive(derive_builder::Builder)]
+#[builder(pattern = "owned", no_std)]
+pub struct BuiltinSyscallHandler<
+    P: PrintService = DefaultPrintService,
+    R: ReadService = DefaultReadService,
+    G: GpioService = NullGpioService,
+    T: TimeService = DefaultTimeService,
+> {
+    print_service: P,
+    read_service: R,
+    gpio_service: G,
+    time_service: T,
+}
+
+impl<P: PrintService, R: ReadService, G: GpioService, T: TimeService>
+    BuiltinSyscallHandler<P, R, G, T>
+{
+    pub fn print_service(&self) -> &P {
+        &self.print_service
+    }
+
+    pub fn dispatch<M: Memory>(
+        &self,
+        id: u14,
+        machine: &mut Machine<M>,
+    ) -> Result<Option<SyscallFlow>, MachineError> {
+        match Syscall::try_from(id) {
+            Ok(Syscall::Noop) => Ok(Some(SyscallFlow::Advance)),
+            Ok(Syscall::Break) => {
+                machine.status = MachineStatus::Paused;
+                Ok(Some(SyscallFlow::Advance))
+            }
+            Ok(syscall @ (Syscall::Print | Syscall::Println)) => {
+                let calendar_type = machine.peek_type()?.ok_or(MachineError::StackUnderflow)?;
+                let value_address = machine.position();
+                self.print_service.print_value(
+                    value_address,
+                    machine,
+                    calendar_type,
+                    syscall == Syscall::Println,
+                )?;
+                machine.pop_discard()?;
+                Ok(Some(SyscallFlow::Advance))
+            }
+            Ok(Syscall::Trace) => {
+                let mut trace = [0; RETURN_STACK_CAPACITY + 1];
+                let mut len = 0;
+                let stack_len = machine.size().min(RETURN_STACK_CAPACITY);
+                for frame in machine.frames()[..stack_len].iter().rev() {
+                    trace[len] = frame.call_site;
+                    len += 1;
+                }
+                trace[len] = machine.instruction_pointer;
+                len += 1;
+                self.print_service.print_trace(&trace[..len]);
+                Ok(Some(SyscallFlow::Advance))
+            }
+            Ok(Syscall::Brief) => match { self.read_service.read() } {
+                Ok(character) if character.is_ascii() => {
+                    machine.push_primitive::<nineto5_lang::types::Char>(character as u7)?;
+                    Ok(Some(SyscallFlow::Advance))
+                }
+                Ok(_) => Err(MachineError::Runtime),
+                Err(IoReadError::NoInput) => Ok(Some(SyscallFlow::WaitForInput)),
+                Err(IoReadError::Eof) => Err(MachineError::Runtime),
+            },
+            Ok(Syscall::Peek) => match { self.read_service.read() } {
+                Ok(character) if character.is_ascii() => {
+                    self.read_service.unread(character);
+                    machine.push_primitive::<nineto5_lang::types::Char>(character as u7)?;
+                    Ok(Some(SyscallFlow::Advance))
+                }
+                Ok(character) => {
+                    self.read_service.unread(character);
+                    Err(MachineError::Runtime)
+                }
+                Err(IoReadError::NoInput) => Ok(Some(SyscallFlow::WaitForInput)),
+                Err(IoReadError::Eof) => Err(MachineError::Runtime),
+            },
+            Ok(Syscall::Flush) => {
+                self.print_service.flush();
+                Ok(Some(SyscallFlow::Advance))
+            }
+            Ok(Syscall::Sleep) => {
+                let millis: u14 = machine.pop_numeric()?.into();
+                self.time_service.sleep_ms(millis);
+                Ok(Some(SyscallFlow::Advance))
+            }
+            Ok(Syscall::Time) => {
+                let seconds = self
+                    .time_service
+                    .local_seconds_since_midnight()
+                    .ok_or(MachineError::Runtime)?
+                    % 86_400;
+                let bcd = |value: u7| ((value / 10) * 16 + value % 10) as u7;
+                let bcd = Bcd {
+                    second: bcd((seconds % 60) as u7),
+                    minute: bcd(((seconds / 60) % 60) as u7),
+                    hour: bcd((seconds / 3600) as u7),
+                };
+                machine.push_value(&bcd)?;
+                Ok(Some(SyscallFlow::Advance))
+            }
+            Ok(Syscall::Millis) => {
+                let millis = self
+                    .time_service
+                    .monotonic_millis()
+                    .ok_or(MachineError::Runtime)?;
+                machine
+                    .push_primitive::<nineto5_lang::types::U14>(((millis >> 14) & 0x3fff) as u14)?;
+                machine.push_primitive::<nineto5_lang::types::U14>((millis & 0x3fff) as u14)?;
+                Ok(Some(SyscallFlow::Advance))
+            }
+            Ok(Syscall::Type) => {
+                let type_index = machine
+                    .peek_type()?
+                    .ok_or(MachineError::StackUnderflow)?
+                    .type_index;
+                machine.push_value(&Type {
+                    value: u14::from(type_index),
+                })?;
+                Ok(Some(SyscallFlow::Advance))
+            }
+            Ok(Syscall::DataType) => {
+                machine.push_value(&Type {
+                    value: u14::from(machine.data_pointer_type.type_index),
+                })?;
+                Ok(Some(SyscallFlow::Advance))
+            }
+            Ok(Syscall::Span) | Ok(Syscall::Length) => {
+                let syscall = Syscall::try_from(id).expect("matched syscall id");
+                let type_index = stack_type_argument(machine, syscall)?;
+                let kind = machine
+                    .get_type(type_index)
+                    .map_err(|_| MachineError::Runtime)?;
+                let value = if syscall == Syscall::Span {
+                    kind.value_span()
+                } else {
+                    if let Some(element) = kind.array_element() {
+                        let total = kind.value_span();
+                        let stride = machine
+                            .get_type(element)
+                            .map_err(|_| MachineError::Runtime)?
+                            .value_span()
+                            .max(1);
+                        total / stride
+                    } else {
+                        1
+                    }
+                };
+                machine.push_primitive::<nineto5_lang::types::U14>(value)?;
+                Ok(Some(SyscallFlow::Advance))
+            }
+            Ok(Syscall::IsNumeric) => {
+                type_predicate(machine, Syscall::IsNumeric, |_, kind| Ok(kind.is_numeric()))
+            }
+            Ok(Syscall::IsString) => type_predicate(machine, Syscall::IsString, |machine, kind| {
+                Ok(kind.is_array()
+                    && kind
+                        .array_element()
+                        .and_then(|element| {
+                            u7::try_from(element).ok().and_then(|index| {
+                                u7::try_from(index)
+                                    .ok()
+                                    .and_then(|index| machine.get_type(index).ok())
+                            })
+                        })
+                        .is_some_and(|kind| kind.is_char()))
+            }),
+            Ok(Syscall::IsBool) => {
+                type_predicate(machine, Syscall::IsBool, |_, kind| Ok(kind.is_bool()))
+            }
+            Ok(Syscall::IsType) => {
+                type_predicate(machine, Syscall::IsType, |_, kind| Ok(kind.is_type()))
+            }
+            Ok(Syscall::IsFloat) => {
+                type_predicate(machine, Syscall::IsFloat, |_, kind| Ok(kind.is_float()))
+            }
+            Ok(Syscall::IsSigned) => {
+                type_predicate(machine, Syscall::IsSigned, |_, kind| Ok(kind.is_signed()))
+            }
+            Ok(Syscall::IsUnsigned) => type_predicate(machine, Syscall::IsUnsigned, |_, kind| {
+                Ok(kind.is_unsigned())
+            }),
+            Ok(Syscall::IsInt) => {
+                type_predicate(machine, Syscall::IsInt, |_, kind| Ok(kind.is_int()))
+            }
+            Ok(Syscall::IsPointer) => {
+                type_predicate(machine, Syscall::IsPointer, |_, kind| Ok(kind.is_pointer()))
+            }
+            Ok(Syscall::IsRecord) => {
+                type_predicate(machine, Syscall::IsRecord, |_, kind| Ok(kind.is_record()))
+            }
+            Ok(Syscall::IsArray) => {
+                type_predicate(machine, Syscall::IsArray, |_, kind| Ok(kind.is_array()))
+            }
+            Ok(Syscall::IsChar) => {
+                type_predicate(machine, Syscall::IsChar, |_, kind| Ok(kind.is_char()))
+            }
+            Ok(Syscall::IsLabel) => {
+                type_predicate(machine, Syscall::IsLabel, |_, kind| Ok(kind.is_label()))
+            }
+            Ok(Syscall::IsInstance) => {
+                let requested_index = stack_type_argument(machine, Syscall::IsInstance)?;
+                let value_type_index = machine
+                    .peek_type()?
+                    .ok_or(MachineError::StackUnderflow)?
+                    .type_index;
+                let value_kind = machine
+                    .get_type(value_type_index)
+                    .map_err(|_| MachineError::Runtime)?;
+                if !value_kind.is_type() {
+                    return Err(MachineError::ExpectedTypeOnStack {
+                        syscall_id: Syscall::IsInstance.id(),
+                        expected_type: CalendarTypeDescriptor::Type,
+                        actual_type: *value_kind,
+                    });
+                }
+                let actual_index = machine
+                    .read_value_with_type::<TypeType>(machine.position())?
+                    .value;
+                let is_same_type = match (
+                    u7::try_from(actual_index).ok().and_then(|index| {
+                        u7::try_from(index)
+                            .ok()
+                            .and_then(|index| machine.get_type(index).ok())
+                    }),
+                    u7::try_from(requested_index).ok().and_then(|index| {
+                        u7::try_from(index)
+                            .ok()
+                            .and_then(|index| machine.get_type(index).ok())
+                    }),
+                ) {
+                    (Some(actual), Some(requested)) => actual.is_same_type(machine, requested),
+                    _ => false,
+                };
+                machine.push_primitive::<nineto5_lang::types::Bool>(is_same_type)?;
+                Ok(Some(SyscallFlow::Advance))
+            }
+            Ok(Syscall::FFrom) => {
+                machine.cast_primitive_from::<nineto5_lang::types::NumericType, u14, _>(
+                    &nineto5_lang::types::F14Type,
+                )?;
+                Ok(Some(SyscallFlow::Advance))
+            }
+            Ok(Syscall::FToU) => {
+                machine.cast_primitive_from::<nineto5_lang::types::F14Type, nineto5_core::f14, _>(
+                    &nineto5_lang::types::U14Type,
+                )?;
+                Ok(Some(SyscallFlow::Advance))
+            }
+            Ok(Syscall::FToI) => {
+                machine.cast_primitive_from::<nineto5_lang::types::F14Type, nineto5_core::f14, _>(
+                    &nineto5_lang::types::I14Type,
+                )?;
+                Ok(Some(SyscallFlow::Advance))
+            }
+            Ok(Syscall::FCmp) => {
+                machine.pop_compare_into::<F14>()?;
+                Ok(Some(SyscallFlow::Advance))
+            }
+            Ok(Syscall::FAdd) => {
+                machine.pop_add_into::<F14>()?;
+                Ok(Some(SyscallFlow::Advance))
+            }
+            Ok(Syscall::FSub) => {
+                machine.pop_sub_into::<F14>()?;
+                Ok(Some(SyscallFlow::Advance))
+            }
+            Ok(Syscall::FMul) => {
+                machine.pop_mul_into::<F14>()?;
+                Ok(Some(SyscallFlow::Advance))
+            }
+            Ok(Syscall::FDiv) => {
+                machine.pop_div_into::<F14>()?;
+                Ok(Some(SyscallFlow::Advance))
+            }
+            Ok(Syscall::FLerp) => {
+                let t = machine.pop_value::<nineto5_lang::types::F14Type>()?;
+                let b = machine.pop_value::<nineto5_lang::types::F14Type>()?;
+                let a = machine.pop_value::<nineto5_lang::types::F14Type>()?;
+                machine.push_value(&(a + (b - a) * t))?;
+                Ok(Some(SyscallFlow::Advance))
+            }
+            Ok(Syscall::FSqrt) => {
+                let value = machine.pop_numeric_into::<F14>()?.sqrt();
+                machine.push_value(&value)?;
+                Ok(Some(SyscallFlow::Advance))
+            }
+            Ok(Syscall::FFloor) => {
+                let value = machine.pop_numeric_into::<F14>()?.floor();
+                machine.push_value(&value)?;
+                Ok(Some(SyscallFlow::Advance))
+            }
+            Ok(Syscall::FCeil) => {
+                let value = machine.pop_numeric_into::<F14>()?.ceil();
+                machine.push_value(&value)?;
+                Ok(Some(SyscallFlow::Advance))
+            }
+            Ok(Syscall::FMod) => {
+                let b = machine.pop_numeric_into::<F14>()?;
+                let a = machine.pop_numeric_into::<F14>()?;
+                machine.push_value(&(a % b))?;
+                Ok(Some(SyscallFlow::Advance))
+            }
+            Ok(Syscall::Div) => {
+                let divisor: u14 = machine.pop_numeric()?.into();
+                let dividend: u14 = machine.pop_numeric()?.into();
+                let (quotient, remainder) = if divisor == 0 {
+                    (0, 0)
+                } else {
+                    (dividend / divisor, dividend % divisor)
+                };
+                machine.push_primitive::<nineto5_lang::types::U14>(quotient as u14)?;
+                machine.push_primitive::<nineto5_lang::types::U14>(remainder as u14)?;
+                Ok(Some(SyscallFlow::Advance))
+            }
+            Ok(Syscall::GpioGet) => {
+                let pin = machine.pop_primitive::<nineto5_lang::types::U7>()?;
+                machine.push_primitive::<nineto5_lang::types::Bool>(self.gpio_service.get(pin))?;
+                Ok(Some(SyscallFlow::Advance))
+            }
+            Ok(Syscall::GpioSet) => {
+                let value = machine.pop_primitive::<nineto5_lang::types::Bool>()?;
+                let pin = machine.pop_primitive::<nineto5_lang::types::U7>()?;
+                self.gpio_service.set(pin, value);
+                Ok(Some(SyscallFlow::Advance))
+            }
+            Ok(Syscall::GpioRelease) => {
+                let pin = machine.pop_primitive::<nineto5_lang::types::U7>()?;
+                self.gpio_service.release(pin);
+                Ok(Some(SyscallFlow::Advance))
+            }
+            _ => Ok(None),
+        }
+    }
+}
+
+impl<P: PrintService, R: ReadService, G: GpioService, T: TimeService> SyscallHandler
+    for BuiltinSyscallHandler<P, R, G, T>
+{
+    fn dispatch<M: Memory>(
+        &self,
+        id: u14,
+        machine: &mut Machine<M>,
+    ) -> Result<Option<SyscallFlow>, MachineError> {
+        BuiltinSyscallHandler::dispatch(self, id, machine)
+    }
+}
+
+fn stack_type_argument<M: Memory>(
+    machine: &mut Machine<M>,
+    syscall: Syscall,
+) -> Result<CalendarTypeIndex, MachineError> {
+    let value_type = machine
+        .peek_type()?
+        .ok_or(MachineError::StackUnderflow)?
+        .type_index;
+    match machine.pop_value::<TypeType>() {
+        Ok(value) => CalendarTypeIndex::try_from(value.value).map_err(|_| MachineError::Runtime),
+        Err(_) => {
+            let actual_type = machine
+                .get_type(value_type)
+                .copied()
+                .unwrap_or(CalendarTypeDescriptor::Empty);
+            Err(MachineError::ExpectedTypeOnStack {
+                syscall_id: syscall.id(),
+                expected_type: CalendarTypeDescriptor::Type,
+                actual_type,
+            })
+        }
+    }
+}
+
+fn type_predicate<M: Memory>(
+    machine: &mut Machine<M>,
+    syscall: Syscall,
+    predicate: impl FnOnce(&mut Machine<M>, CalendarTypeDescriptor) -> Result<bool, MachineError>,
+) -> Result<Option<SyscallFlow>, MachineError> {
+    let type_index = stack_type_argument(machine, syscall)?;
+    let kind = *machine
+        .get_type(type_index)
+        .map_err(|_| MachineError::Runtime)?;
+    let result = predicate(machine, kind)?;
+    machine.push_primitive::<nineto5_lang::types::Bool>(result)?;
+    Ok(Some(SyscallFlow::Advance))
+}

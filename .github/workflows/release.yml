@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: Git tag for this release (for example v0.2.0).
+        description: Git tag for this release (for example v0.3.0).
         required: true
         type: string
       prerelease:
@@ -25,6 +25,8 @@ jobs:
   build:
     if: ${{ inputs.build_run_id == '' }}
     uses: ./.github/workflows/cli.yml
+    with:
+      ref: ${{ inputs.tag }}
 
   publish:
     name: Publish language CLI release
@@ -33,6 +35,41 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.tag }}
+
+      - name: Resolve release tag commit
+        id: release_tag
+        env:
+          RELEASE_TAG: ${{ inputs.tag }}
+        run: |
+          set -euo pipefail
+          tag_commit="$(git rev-parse "refs/tags/${RELEASE_TAG}^{commit}")"
+          checkout_commit="$(git rev-parse HEAD)"
+          if [[ "$tag_commit" != "$checkout_commit" ]]; then
+            echo "Checked out commit does not match release tag $RELEASE_TAG" >&2
+            exit 1
+          fi
+          echo "commit=$tag_commit" >> "$GITHUB_OUTPUT"
+
+      - name: Validate selected build run
+        if: ${{ inputs.build_run_id != '' }}
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RUN_ID: ${{ inputs.build_run_id }}
+          TAG_COMMIT: ${{ steps.release_tag.outputs.commit }}
+        run: |
+          set -euo pipefail
+          run="$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${RUN_ID}")"
+          run_sha="$(jq -r '.head_sha' <<<"$run")"
+          run_path="$(jq -r '.path' <<<"$run")"
+          run_path="${run_path%@*}"
+          run_status="$(jq -r '.status' <<<"$run")"
+          run_conclusion="$(jq -r '.conclusion' <<<"$run")"
+          if [[ "$run_sha" != "$TAG_COMMIT" || "$run_path" != ".github/workflows/cli.yml" || "$run_status" != "completed" || "$run_conclusion" != "success" ]]; then
+            echo "Selected run must be a successful Language CLI workflow run for the release tag commit" >&2
+            exit 1
+          fi
 
       - name: Download artifacts from selected workflow run
         if: ${{ inputs.build_run_id != '' }}

@@ -3,21 +3,20 @@
 A calendar has a fixed U14-word ROM image and separate byte-addressed RAM.
 ROM words carry two seven-bit cells. RAM is a const-sized `[U7]` buffer with
 addresses independent of ROM word addresses. Profile names give total memory:
-base profiles allocate 80% to ROM and 20% to RAM, and `ram` profiles split
-capacity evenly.
+base profiles allocate 80% to ROM and 20% to RAM, and larger `ram` profiles
+split capacity evenly. The `128` profile is rebalanced to fit its required type
+table.
 
 ```text
 lower addresses
 ┌────────────────────────────────────┐
-│ Type descriptors         N words   │  one per type index
-├────────────────────────────────────┤
-│ Type spans               N words   │  one per type index
+│ Type descriptors         4N words  │  eight-byte descriptor per type index
 ├────────────────────────────────────┤
 │ Label addresses          L words   │  word addresses or RAM byte offsets
 ├────────────────────────────────────┤
 │ Label types              L words   │  address-space/type for each label
 ├────────────────────────────────────┤
-│ Program                              │
+│ Program                            │
 │   Opcode words                     │  compiled instructions
 ├────────────────────────────────────┤
 │ Metadata                 1 word    │  program start
@@ -31,7 +30,9 @@ Source map metadata
 
 separate RAM, zero-based byte addresses
 ┌────────────────────────────────────┐
-│ Type-index byte, payload bytes ... │  packed U7 values and stack
+│ Label-backed value payloads        │  payload only; label table supplies type
+├────────────────────────────────────┤
+│ Stack entries                      │  one type-index byte + payload
 └────────────────────────────────────┘
 ```
 
@@ -60,19 +61,27 @@ program. Future metadata fields can be added after the existing section.
 
 ## Type descriptors
 
-The descriptor table assigns a type index to each built-in or composite type
-used by the program. Both kinds share one dense table, so unused built-in types
-do not reserve slots. Builtin syscall signatures also add the types their
-handlers consume or return. One slot represents one distinct type, so reusing
-a type does not need another entry. Unused capacity slots are marked empty.
+The first nine descriptors are always emitted at fixed indices in this order:
+`Label`, `Bool`, `Char`, `U7`, `I7`, `U14`, `I14`, `F14`, and `Type`. Their
+assigned and canonical indices are each their table index. This keeps the
+language API's built-in type indices stable, including for built-ins unused by
+the program. The SCK appends configured host built-ins, then interns used
+composite and source-defined types. Each
+four-word entry stores its U14 tag and payload, payload span, and a word
+containing separate U7 assigned and canonical type indices. For arrays, the
+canonical index points to the first array with the same element type,
+regardless of span. The host's syscall mapping can reference types consumed or
+returned by its handlers; the primitive descriptors are already in the fixed
+prefix. SCK does not include a builtin syscall list. Unused capacity slots are
+marked empty.
 
 The profile sets a hard maximum on distinct types. Compilation can exceed this
 limit even if the label table and program still have free space. Keeping this
 table fixed avoids growing type metadata at runtime and makes the maximum
 lookup cost known in advance.
 
-The `info --types` output includes the built-ins and the types declared by the
-program beneath the ROM subsection:
+The `info --types` output includes the nine primitives, configured host
+built-ins, and types used by the program beneath the ROM subsection:
 
 ```text
 ├── ROM: used ROM address range
@@ -81,17 +90,13 @@ program beneath the ROM subsection:
 
 ## Type spans
 
-Each type index has a corresponding span word. It records how many payload
-bytes a value of that type occupies, allowing the runtime to advance across
-arrays, records, and other multi-byte values without recalculating their layouts. A
-separate table keeps this lookup direct: the type index selects both its
-descriptor and its span.
-
-The span table has exactly as many entries as the descriptor table. It cannot
-grow independently, and every available type slot consumes one word in each
-table even when that type is not used by a value. This spends a small, fixed
-amount of space so the runtime can find a value's size directly from its type
-index.
+Each descriptor is four U14 words (eight bytes): a U14 tag, a U7 payload and
+padding byte, a U14 payload span, and a word containing two separate U7
+type-index bytes. The last word stores two independent indices, not one U14
+numeric value. Primitive spans are defined by their type; array and record
+descriptors carry their payload span. The runtime
+reads the descriptor by type index and gets its span from that same entry, so
+there is no separate span table.
 
 The type listing shows each type's span, as in `Point 2B`:
 
@@ -129,10 +134,11 @@ in a host program. Code labels point directly to their first opcode, so runtime
 execution does not need a program map. The SCK keeps the logical-day-to-opcode
 map in source metadata for display and tooling.
 
-Data labels reserve one type-index byte followed by their payload bytes.
-Payload bytes occupy consecutive U7 RAM elements. RAM addresses are zero-based
-and profile-specific. The stack grows down from the exclusive end of the RAM
-buffer and uses the same type-prefix encoding.
+Data labels point directly to payload bytes; their type comes from the
+label-type table, so label-backed RAM values have no type-index prefix. Payload
+bytes occupy consecutive U7 RAM elements. RAM addresses are zero-based and
+profile-specific. The stack grows down from the exclusive end of the RAM buffer
+and stores a type-index byte before each stack value.
 
 Instructions use the ROM program capacity. Logical program days and their
 opcode mapping use source metadata; typed data and the stack use the separate
@@ -142,42 +148,52 @@ The detailed `--full` output reports the ROM and RAM ranges separately:
 
 ```text
 ├── ROM: program, types, labels, and metadata
-└── RAM: typed values and stack
+└── RAM: value payloads and typed stack
 ```
 
 ## Calendar profile limits
 
-Every profile uses the same one-word metadata section after the program. Each profile name gives the total ROM-plus-RAM capacity. Base profiles allocate 80% to ROM and 20% to RAM, and `ram` profiles split capacity evenly. ROM byte allocations are rounded down to an even number so they contain whole U14 words. ROM word counts include metadata, type and label tables, and the program:
+Every profile uses the same one-word metadata section after the program. Each
+profile name gives the total ROM-plus-RAM capacity. Base profiles allocate 80%
+to ROM and 20% to RAM; larger `ram` profiles split capacity evenly. The `128`
+layout is rebalanced as shown below. ROM byte allocations are rounded
+down to an even number so they contain whole U14 words. ROM word counts include
+metadata, type and label tables, and the program:
 
-| Calendar type | ROM U14 words | Type slots | Label slots | Program words | RAM bytes | Total storage |
-| --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| `128` | 51 | 6 | 2 | 34 | 26 | 128 B |
-| `ram128` | 32 | 6 | 2 | 15 | 64 | 128 B |
-| `256` | 102 | 10 | 8 | 65 | 52 | 256 B |
-| `ram256` | 64 | 10 | 2 | 39 | 128 | 256 B |
-| `512` | 204 | 16 | 16 | 139 | 104 | 512 B |
-| `ram512` | 128 | 10 | 8 | 91 | 256 | 512 B |
-| `1k` | 409 | 16 | 32 | 312 | 206 | 1 KiB |
-| `ram1k` | 256 | 16 | 16 | 191 | 512 | 1 KiB |
-| `2k` | 819 | 32 | 64 | 626 | 410 | 2 KiB |
-| `ram2k` | 512 | 16 | 32 | 415 | 1,024 | 2 KiB |
-| `4k` | 1,638 | 64 | 256 | 997 | 820 | 4 KiB |
-| `ram4k` | 1,024 | 64 | 128 | 639 | 2,048 | 4 KiB |
-| `8k` | 3,276 | 128 | 512 | 1,995 | 1,640 | 8 KiB |
-| `ram8k` | 2,048 | 128 | 256 | 1,279 | 4,096 | 8 KiB |
-| `16k` | 6,553 | 128 | 1,024 | 4,248 | 3,278 | 16 KiB |
-| `ram16k` | 4,096 | 128 | 512 | 2,815 | 8,192 | 16 KiB |
-| `32k` | 13,107 | 128 | 1,024 | 10,802 | 6,554 | 32 KiB |
-| `ram32k` | 8,192 | 128 | 1,024 | 6,911 | 16,384 | 32 KiB |
-| `vec` | Dynamic | 128 max | U14-bounded | U14-bounded | 16,384 max | Dynamic |
+| Calendar type | ROM U14 words | ROM bytes | Type slots | Label slots | Program words | RAM bytes | Total storage |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| `128` | 59 | 118 | 10 | 2 | 14 | 10 | 128 B |
+| `256` | 102 | 204 | 10 | 8 | 45 | 52 | 256 B |
+| `ram256` | 64 | 128 | 10 | 3 | 17 | 128 | 256 B |
+| `512` | 204 | 408 | 16 | 16 | 107 | 104 | 512 B |
+| `ram512` | 128 | 256 | 10 | 8 | 71 | 256 | 512 B |
+| `1k` | 409 | 818 | 16 | 32 | 280 | 206 | 1 KiB |
+| `ram1k` | 256 | 512 | 16 | 16 | 159 | 512 | 1 KiB |
+| `2k` | 819 | 1,638 | 32 | 64 | 562 | 410 | 2 KiB |
+| `ram2k` | 512 | 1,024 | 16 | 32 | 383 | 1,024 | 2 KiB |
+| `4k` | 1,638 | 3,276 | 64 | 256 | 869 | 820 | 4 KiB |
+| `ram4k` | 1,024 | 2,048 | 64 | 128 | 511 | 2,048 | 4 KiB |
+| `8k` | 3,276 | 6,552 | 128 | 512 | 1,739 | 1,640 | 8 KiB |
+| `ram8k` | 2,048 | 4,096 | 128 | 256 | 1,023 | 4,096 | 8 KiB |
+| `16k` | 6,553 | 13,106 | 128 | 1,024 | 3,992 | 3,278 | 16 KiB |
+| `ram16k` | 4,096 | 8,192 | 128 | 512 | 2,559 | 8,192 | 16 KiB |
+| `32k` | 13,107 | 26,214 | 128 | 1,024 | 10,546 | 6,554 | 32 KiB |
+| `ram32k` | 8,192 | 16,384 | 128 | 1,024 | 5,631 | 16,384 | 32 KiB |
+| `vec` | Dynamic | Dynamic | 128 max | U14-bounded | U14-bounded | 16,384 max | Dynamic |
 
-The 64-byte profile leaves only one program word after its type and label tables
-and metadata, so it cannot fit a source instruction alongside the terminal
-halt. This is why `16`, `32`, and `64` are unavailable. The half-ROM `ram16`,
-`ram32`, and `ram64` profiles are also unavailable because their ROM allocations
-cannot hold the required tables and an executable program.
+The `128` profile has 10 type slots, two label slots, 14 program words, and
+10 RAM bytes. This allocation is an exception to the even split used by the
+larger `ram` profiles.
 
-Every fixed profile supports at least one custom type and two labels. Type slots are shared by built-in and custom types, and only types used by the compiled calendar are emitted. Each ROM word uses two bytes, including table and program words. Type, label, and program limits are independent constraints: a calendar may exhaust one table while space remains in the others. `ram32k` uses the full 16 KiB U14 RAM address range; the stack pointer is capped at the maximum U14 value.
+Every other fixed profile has at least three label slots. Profiles with at
+least ten type slots support at least one additional type. The host supplies
+the nine primitive descriptors and assigns their table indices, along with any
+configured host built-ins. Used composite and source-defined types follow the
+configured entries. Each ROM
+word uses two bytes, including table and program words. Type, label, and program
+limits are independent constraints: a calendar may exhaust one table while
+space remains in the others. `ram32k` uses the full 16 KiB U14 RAM address
+range; the stack pointer is capped at the maximum U14 value.
 
 The `info` summary reports total memory use, ROM and RAM use, and type and
 label usage. It does not print the selected profile name.

@@ -9,7 +9,7 @@ Declare typed data with a label, move the data pointer to it with `on`, and
 write with `book`. To print a value, push it onto the stack with `shelve` and
 call `println`:
 
-<!-- example: docs/cookbook/store-and-print.9t5 -->
+::source-example{src="docs/cookbook/store-and-print.9t5"}
 
 `Count` is a writable `u7` value initialized to zero. `&Count` is its address;
 `shelve` pushes the value stored there. See [data types](data-types.md) and
@@ -20,7 +20,7 @@ call `println`:
 Use a label as the loop target and a conditional `handoff` to leave the loop.
 This example counts up to five:
 
-<!-- example: count-to-five.9t5 -->
+::source-example{src="count-to-five.9t5"}
 
 The instructions continue in order when `halt if >= 5` is false. Once the
 condition is true, execution stops; otherwise `handoff Count` starts the next
@@ -30,7 +30,7 @@ iteration. See [control flow](control-flow.md).
 
 Compare a value and branch to a label when the condition matches:
 
-<!-- example: docs/cookbook/choose-a-path.9t5 -->
+::source-example{src="docs/cookbook/choose-a-path.9t5"}
 
 An inline comparison reads the value at the data pointer (`Score`) and compares
 it with the immediate `10`. See [control flow](control-flow.md) for other
@@ -41,7 +41,7 @@ conditions and calls.
 Declare a record when values belong together, then access a field through the
 record label:
 
-<!-- example: records.9t5 -->
+::source-example{src="records.9t5"}
 
 Here `Position.x` addresses the `x` field. Record fields are packed according
 to their declared types. See [data types](data-types.md) and
@@ -52,7 +52,7 @@ to their declared types. See [data types](data-types.md) and
 Use `consult` to call a code label and `return` to resume after the call. A
 routine can read and update shared data labels:
 
-<!-- example: docs/cookbook/call-a-routine.9t5 -->
+::source-example{src="docs/cookbook/call-a-routine.9t5"}
 
 `inc Value` updates the value in place. `consult` saves the return location;
 `handoff` would transfer control without saving one.
@@ -62,7 +62,7 @@ routine can read and update shared data labels:
 The `brief` syscall reads one character from the host and pushes it onto the
 stack. Print that character with `println`:
 
-<!-- example: docs/cookbook/read-a-character.9t5 -->
+::source-example{src="docs/cookbook/read-a-character.9t5"}
 
 Syscalls depend on host support. See [text I/O and syscalls](syscalls.md) for
 the available operations and stack conventions.

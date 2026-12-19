@@ -7,10 +7,10 @@
 use alloc::format;
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
-use core::fmt::{self, Write as _};
+use core::fmt::Write as _;
 
 use nineto5_core::date::{day_to_date, weekday_of};
-use nineto5_core::{F14, MONTHS_SHORT_TITLE};
+use nineto5_core::{f14, MONTHS_SHORT_TITLE};
 
 use crate::{
     AddressExpr, BranchCondition, CombineMode, DayRef, HeaderRecordField, HeaderValue, Instruction,
@@ -19,58 +19,37 @@ use crate::{
 };
 
 /// An AST construct that cannot be represented as valid 9to5 source.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum DumpError {
     /// A string containing `"""` cannot be written with the literal string
     /// syntax supported by the language.
+    #[error("string contains a triple quote and cannot be represented")]
     UnrepresentableString,
     /// The AST contains a working-hour slot outside the language's seven slots.
+    #[error("invalid working-hour slot {0}")]
     InvalidHour(u8),
     /// An unknown header key collides with a modeled header field.
+    #[error("extra header field {0:?} duplicates a modeled field")]
     DuplicateHeaderField(String),
     /// A value in the extra YAML header map could not be serialized.
+    #[error("could not serialize an extra header value")]
     InvalidHeaderValue,
     /// An AST entry has no source-level day or label header.
+    #[error("an undated entry must declare a label")]
     InvalidUndatedEntry,
     /// A day header combines a label, type, and initializer inconsistently.
+    #[error("day header has an invalid label/type/value combination")]
     InvalidHeaderDeclaration,
     /// A dispatch node does not correspond to a source-level dispatch form.
+    #[error("invalid dispatch instruction in the AST")]
     InvalidDispatch,
     /// A non-finite compact float has no source literal.
+    #[error("non-finite floats have no source literal")]
     NonFiniteFloat,
     /// An AST-only expression has no equivalent in the current source grammar.
+    #[error("{0} expressions are not supported by the source grammar")]
     UnsupportedExpression(&'static str),
 }
-
-impl fmt::Display for DumpError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::UnrepresentableString => {
-                f.write_str("string contains a triple quote and cannot be represented")
-            }
-            Self::InvalidHour(hour) => write!(f, "invalid working-hour slot {hour}"),
-            Self::DuplicateHeaderField(name) => {
-                write!(f, "extra header field {name:?} duplicates a modeled field")
-            }
-            Self::InvalidHeaderValue => f.write_str("could not serialize an extra header value"),
-            Self::InvalidUndatedEntry => f.write_str("an undated entry must declare a label"),
-            Self::InvalidHeaderDeclaration => {
-                f.write_str("day header has an invalid label/type/value combination")
-            }
-            Self::InvalidDispatch => f.write_str("invalid dispatch instruction in the AST"),
-            Self::NonFiniteFloat => f.write_str("non-finite floats have no source literal"),
-            Self::UnsupportedExpression(expression) => {
-                write!(
-                    f,
-                    "{expression} expressions are not supported by the source grammar"
-                )
-            }
-        }
-    }
-}
-
-#[cfg(feature = "std")]
-impl std::error::Error for DumpError {}
 
 /// Dump a schedule AST as canonical 9to5 source.
 pub fn dump_schedule(schedule: &SourceSchedule) -> Result<String, DumpError> {
@@ -96,24 +75,13 @@ pub fn format_schedule(source: &str) -> Result<String, FormatError> {
 
 /// Error returned when parsing or dumping source in [`format_schedule`].
 #[cfg(all(feature = "parser", feature = "yaml"))]
-#[derive(Debug)]
+#[derive(Debug, thiserror::Error)]
 pub enum FormatError {
+    #[error(transparent)]
     Parse(crate::parser::ParseError),
+    #[error(transparent)]
     Dump(DumpError),
 }
-
-#[cfg(all(feature = "parser", feature = "yaml"))]
-impl fmt::Display for FormatError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::Parse(error) => write!(f, "{error}"),
-            Self::Dump(error) => write!(f, "{error}"),
-        }
-    }
-}
-
-#[cfg(all(feature = "parser", feature = "yaml", feature = "std"))]
-impl std::error::Error for FormatError {}
 
 fn dump_header(output: &mut String, header: &SourceScheduleHeader) -> Result<(), DumpError> {
     yaml_pair(output, "name", &header.name);
@@ -177,7 +145,11 @@ fn dump_body(
     for record in records {
         writeln!(output, "record {}:", record.name).unwrap();
         for field in &record.fields {
-            writeln!(output, "  {} {}", field.kind, field.name).unwrap();
+            write!(output, "  {} {}", field.kind, field.name).unwrap();
+            if let Some(value) = &field.default_value {
+                write!(output, " = {}", dump_header_value(value, 0)?).unwrap();
+            }
+            output.push('\n');
         }
     }
 
@@ -285,19 +257,14 @@ fn dump_declaration(entry: &SourceScheduleEntry) -> String {
 
 fn absolute_header(day: i32) -> String {
     const WEEKDAYS: [&str; 7] = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
+    let day = u32::try_from(day).expect("source dates are not before the epoch");
     let date = day_to_date(day);
-    let year = i64::from(date.year);
-    let year_text = if year < 0 {
-        format!("-{:04}", -year)
-    } else {
-        format!("{:04}", year)
-    };
     format!(
         "{} {:02} {} {}",
         WEEKDAYS[weekday_of(day) as usize],
         date.day,
         MONTHS_SHORT_TITLE[date.month],
-        year_text
+        date.year
     )
 }
 
@@ -510,7 +477,7 @@ fn dump_value(value: &ValueExpr) -> Result<String, DumpError> {
         ValueExpr::Bool(value) => value.to_string(),
         ValueExpr::Char(value) => dump_character(*value),
         ValueExpr::Int(value) => value.to_string(),
-        ValueExpr::SignedInt(value) => signed_literal(i64::from(value.get())),
+        ValueExpr::SignedInt(value) => signed_literal(i64::from(*value)),
         ValueExpr::Float(value) => float_literal(decode_f14(*value)?)?,
         ValueExpr::Syscall(name) => name.clone(),
         ValueExpr::TypeOf(kind) => format!("typeof({kind})"),
@@ -533,7 +500,7 @@ fn signed_literal(value: i64) -> String {
     }
 }
 
-fn decode_f14(value: F14) -> Result<f32, DumpError> {
+fn decode_f14(value: f14) -> Result<f32, DumpError> {
     let half = value.bits() << 2;
     let sign = u32::from(half & 0x8000) << 16;
     let exponent = (half >> 10) & 0x1f;

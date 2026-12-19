@@ -1,15 +1,15 @@
 [package]
 name = "nineto5-lang"
-version = "0.2.2"
+version = "0.3.0"
 edition = "2021"
 description = "9to5 bytecode and Calendar storage"
 license = "MIT"
 documentation = "https://docs.rs/nineto5-lang"
 homepage.workspace = true
 repository.workspace = true
-
-[lib]
-crate-type = ["rlib"]
+readme = "README.md"
+keywords = ["9to5", "language", "bytecode", "virtual-machine"]
+categories = ["compilers", "no-std"]
 
 [features]
 default = ["std", "source-map"]
@@ -18,15 +18,16 @@ alloc = [
     "nineto5-core/serde",
     "dep:serde",
     "dep:postcard",
+    "dep:thiserror",
 ]
 std = [
     "alloc",
     "nineto5-core/std",
     "serde/std",
     "dep:postcard",
+    "thiserror/std",
 ]
 source-map = ["alloc"]
-embedded = ["alloc", "dep:embedded-hal", "dep:embedded-sdmmc", "dep:embedded-io"]
 
 [[bench]]
 name = "runtime"
@@ -40,8 +41,4 @@ anyhow = { workspace = true, default-features = false, optional = true }
 postcard = { workspace = true, optional = true }
 zerocopy = { workspace = true }
 num_enum = { workspace = true }
-derive_builder = { workspace = true }
-embedded-hal = { workspace = true, optional = true }
-embedded-sdmmc = { workspace = true, optional = true }
-embedded-io = { workspace = true, optional = true }
-
+thiserror = { workspace = true, optional = true }

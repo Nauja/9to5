@@ -34,7 +34,10 @@ day-block = ( absolute-header header-declaration?
             | line-end ) ;
 day-content = blank-line | comment-line | event-line ;
 record-declaration = "record" record-name ":" line-end
-                     ( blank-line* record-field-type field-name line-end )+ ;
+                     ( ( blank-line | indented-comment-line )*
+                       record-field-type field-name ( "=" header-value )? line-end )+ ;
+indented-comment-line = horizontal-space+ comment-line ;
+horizontal-space = " " | "\t" ;
 scalar-type = "bool" | "char"
             | "label" | "type"
             | "u7" | "i7" | "u14" | "i14"
@@ -97,6 +100,8 @@ pm-time = ( "1" | "2" | "3" | "4" )
           ( "pm" | "PM" | "pM" | "Pm" ) ;
 time-list = time ( "," time ){0,6} ;
 
+# A path type override may occur once and must be the final segment, including
+# across parenthesized address paths (enforced by the parser).
 address = ( "*" )? ( label | "(" address ")" ) ( record-path-step )* ( "as" record-field-type )? ;
 record-path-step = "[" index-offset "]"
                  | "." field-name

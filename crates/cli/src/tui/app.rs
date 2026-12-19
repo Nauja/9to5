@@ -373,7 +373,7 @@ impl App {
             .min(last);
         self.selected_label = 0;
         let schedule = &self.schedules[self.selected_schedule];
-        self.selected_day = schedule.source_start_day.max(0);
+        self.selected_day = schedule.source_start_day;
         self.selected_hour = WORK_START;
         self.week_start = monday_of(self.selected_day);
         self.ensure_selected_week_visible();
@@ -663,7 +663,7 @@ fn move_workdays(day: i64, delta: i64) -> i64 {
             break;
         }
         day += direction;
-        if nineto5_core::weekday_of(day as i32) < 5 {
+        if nineto5_core::weekday_of(day as u32) < 5 {
             remaining -= 1;
         }
     }

@@ -222,7 +222,28 @@
   color: inherit;
 }
 
-.article .codeSnippetBox {
+code.highlightedCode :global(.token.comment) { color: #66513a; }
+code.highlightedCode :global(.token.keyword),
+code.highlightedCode :global(.token.boolean) { color: #a3261c; font-weight: 700; }
+code.highlightedCode :global(.token.function),
+code.highlightedCode :global(.token.class-name),
+code.highlightedCode :global(.token.builtin),
+code.highlightedCode :global(.token.tag),
+code.highlightedCode :global(.token.selector) { color: #6238a1; }
+code.highlightedCode :global(.token.string),
+code.highlightedCode :global(.token.char),
+code.highlightedCode :global(.token.attr-value) { color: #176b3b; }
+code.highlightedCode :global(.token.number),
+code.highlightedCode :global(.token.constant),
+code.highlightedCode :global(.token.attr-name) { color: #1b5794; }
+code.highlightedCode :global(.token.important),
+code.highlightedCode :global(.token.day-header) { color: #5c4a2e; }
+code.highlightedCode :global(.token.punctuation),
+code.highlightedCode :global(.token.operator) { color: #675330; }
+code.highlightedCode :global(.token.table),
+code.highlightedCode :global(.token.key) { color: #6238a1; }
+
+.codeSnippetBox {
   margin: 22px 0;
 }
 
@@ -254,16 +275,6 @@
   border: 0;
 }
 
-.embeddedSource {
-  margin: 22px 0;
-}
-
-.embeddedSource iframe {
-  display: block;
-  width: 100%;
-  border: 0;
-}
-
 .article hr {
   border: 0;
   border-top: 1px solid #e5e1d8;
@@ -280,23 +291,36 @@
 .article table {
   width: 100%;
   margin: 22px 0 28px;
-  border-collapse: collapse;
+  border: 2px solid var(--ink, #212530);
+  border-collapse: separate;
+  border-spacing: 0;
+  background: var(--card, #fbf7eb);
+  box-shadow: 6px 6px 0 rgba(33, 37, 48, 0.22);
   font-size: 14px;
   line-height: 1.55;
 }
 
 .article th,
 .article td {
-  border: 1px solid #e2ded5;
+  border-right: 1px solid #c2b292;
+  border-bottom: 1px solid #c2b292;
   padding: 9px 11px;
   text-align: left;
   vertical-align: top;
 }
 
 .article th {
-  color: #313b45;
-  background: #f0ede6;
+  color: var(--ink, #212530);
+  background: var(--paper-deep, #e6dcc3);
   font-weight: 650;
+}
+
+.article tr > :last-child {
+  border-right: 0;
+}
+
+.article tbody tr:last-child > * {
+  border-bottom: 0;
 }
 
 .article :global(.featureCalendar) {

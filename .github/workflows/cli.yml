@@ -2,6 +2,10 @@ name: Language CLI
 
 on:
   workflow_call:
+    inputs:
+      ref:
+        required: false
+        type: string
   push:
     branches: [main]
     paths:
@@ -26,6 +30,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.ref || github.sha }}
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
         with:
@@ -37,7 +43,7 @@ jobs:
         run: cargo check --locked -p nineto5-cli --bin 9to5-analyzer --no-default-features --features sck
       - name: Check standalone SCK
         if: github.event_name != 'pull_request'
-        run: cargo check --locked -p nineto5-sck --features cli --bin 9to5-sck
+        run: cargo check --locked -p nineto5-cli --features sck --bin 9to5-sck
 
   build:
     name: Build ${{ matrix.artifact }}
@@ -110,6 +116,8 @@ jobs:
             output: 9to5-analyzer.exe
     steps:
       - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.ref || github.sha }}
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
         with:
@@ -126,7 +134,7 @@ jobs:
               cargo build --locked --release -p nineto5-cli --bin 9to5
               ;;
             sck)
-              cargo build --locked --release -p nineto5-sck --bin 9to5-sck --features cli
+              cargo build --locked --release -p nineto5-cli --bin 9to5-sck --features sck
               ;;
             analyzer)
               cargo build --locked --release -p nineto5-cli --bin 9to5-analyzer --no-default-features --features sck
@@ -153,6 +161,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.ref || github.sha }}
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
         with:

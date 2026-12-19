@@ -1,0 +1,15 @@
+name: "Time"
+author: "9to5"
+blurb: "Print BCD time"
+---
+Mon 30 Nov 2026
+Loop:
+    time
+    unshelve Time
+    shelve &Time
+    println
+    shelve 1000
+    sleep
+    handoff Loop
+
+Bcd Time

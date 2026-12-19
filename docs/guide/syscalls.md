@@ -1,17 +1,21 @@
 # Syscalls and text I/O
 
-Built-in syscall names can be written directly as instructions, such as
-`print`, `brief`, or `sleep`. `dispatch <name>` is the equivalent explicit
-form; `dispatch <address>` reads the syscall ID from a typed value. Syscalls
-exchange typed arguments and results through the data stack. Hosts can add
-their own IDs in a host dispatcher that tries them before falling back to the
-language `SyscallHandler`. Clock and delay behavior for `sleep`, `time`, and
-`millis` is provided separately through `TimeService`.
+Syscall names are resolved by the host's compiler mapping. The language and
+SCK do not reserve names or assign builtin syscall IDs. The `nineto5-host`
+crate provides the standard `Syscall` ID enum, runtime handler, and (behind
+the `sck` feature) `compiler::builtin_syscall_mapping()`, which recognizes
+names such as `print`, `brief`, and `sleep`. A different host can supply a
+different mapping and handler. Keep their IDs and stack behavior aligned.
+`dispatch <name>`
+resolves through the same mapping; `dispatch <address>` reads the syscall ID
+from a typed value. Syscalls exchange typed arguments and results through the
+data stack. Clock and delay behavior for the builtin `sleep`, `time`, and
+`millis` syscalls is provided through `TimeService`.
 
 This example combines `print`, `println`, and `flush` to write text through
 the host I/O service:
 
-<!-- example: docs/syscalls/text-output.9t5 -->
+::source-example{src="docs/syscalls/text-output.9t5"}
 
 ## Text input and output
 
@@ -41,7 +45,13 @@ The value expressions `typeof(...)`, `span(...)`, and `length(...)` are
 resolved when the schedule is compiled. They accept a type expression or label;
 the resulting value is stored in the compiled program.
 
-## Other built-ins
+## Builtin host syscalls
+
+The following names and behaviors are provided by the shared host mapping and
+`BuiltinSyscallHandler` from `nineto5-host`. Other hosts can use that
+handler or provide compatible behavior with matching IDs and stack contracts.
+To register and implement host-specific calls when embedding SCK, see
+[Add custom syscalls](adding-syscalls.md).
 
 - **Integer division:** `div` takes a dividend followed by a divisor (the
   divisor is on top), converts both to `u14`, and shelves the quotient followed
@@ -56,12 +66,17 @@ the resulting value is stored in the compiled program.
   reads low and ignores writes and releases.
 - **Timing:** `sleep` pops a `u14` duration in milliseconds. The host may
   provide its own sleep implementation. `time` takes no arguments and shelves
-  the current UTC hour, minute, and second in that order as three `u7` values;
-  the second is on top, so callers unshelve second, minute, then hour. Each value
-  is packed BCD, with the tens digit in the
-  high nibble (for example, 23 is `0x23`). A host without a wall clock reports
-  a runtime error. Hosts can provide a clock through
-  `TimeService::utc_seconds_since_midnight`.
+  one `Bcd` record with `u7` fields `second`, `minute`, and `hour`, in that
+  layout order. Each field is packed BCD, with the tens digit in the high
+  nibble (for example, 23 is `0x23`). A host without a wall clock reports a
+  runtime error. The shared host compiler configuration registers its `Bcd`
+  record at host tag 12, so a schedule compiled with that configuration can
+  declare `Bcd Now` and unshelve the returned record into it. Other hosts
+  assign their own meaning to tag 12 through their compiler configuration and
+  custom type registry.
+  The syscall reports the host's local wall-clock time. Hosts can provide it
+  through `TimeService::local_seconds_since_midnight`; browser and standard OS
+  hosts use the user's local timezone.
   `millis` shelves monotonic milliseconds as two `u14` values: high 14 bits
   first, then low 14 bits on top. Callers unshelve low, then high. The origin
   is unspecified and the 28-bit

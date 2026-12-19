@@ -24,9 +24,11 @@ read, write, and convert values. Arrays and records describe values composed
 of other typed values, and pointers describe typed references to values.
 
 Keep executable code in U14 calendar words and store writable values in a
-zero-based RAM byte address space. A value label points
-to a type-index byte followed by its payload; the label's type entry marks the
-address as RAM. Payload spans count bytes and do not include the type prefix.
+zero-based RAM byte address space. A value label points directly to its
+payload; the label's type entry marks the address as RAM and supplies the
+value's type. Label-backed RAM stores only payload bytes; it has no type-index
+prefix. Payload spans count only value bytes. Shelving adds a type-index prefix
+so stack values retain their types when detached from labels.
 Calendar words provide two consecutive seven-bit byte lanes, so payload bytes
 pack continuously across words. The data pointer selects a typed payload, so
 ordinary operations do not need to repeat its type or width.

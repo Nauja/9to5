@@ -26,13 +26,15 @@ use hal::pac;
 #[cfg(not(feature = "embedded-calendar"))]
 use hal::spi::Spi;
 use hal::uart::{DataBits, StopBits, UartConfig, UartPeripheral};
-use nineto5_core::U7;
-#[cfg(not(feature = "embedded-calendar"))]
-use nineto5_lang::SD_BLOCK_SIZE;
+use nineto5_core::u7;
+use nineto5_host::syscall::{
+    BuiltinSyscallHandler, BuiltinSyscallHandlerBuilder, EmbeddedReadService,
+    EmptyCalendarCustomTypeRegistry, GpioService, PrintService, ReadService, TimeService,
+    WritePrintServiceBuilder,
+};
+use nineto5_host::{SdBlockDevice, SdMemory, SD_BLOCK_SIZE};
 use nineto5_lang::{
-    EmbeddedReadService, GpioService, Machine, MachineOptions, MachineStatus,
-    Memory, MemoryError, PrintService, ReadService, SdBlockDevice, SdMemory, SyscallFlow,
-    SyscallHandler, SyscallHandlerBuilder, TimeService, WritePrintServiceBuilder,
+    Machine, MachineOptions, MachineStatus, Memory, MemoryError, SyscallFlow, SyscallHandler,
 };
 use panic_halt as _;
 use rp2040_hal as hal;
@@ -58,8 +60,6 @@ use nineto5_lang::Calendar4k as PicoCalendar;
 use nineto5_lang::Calendar512 as PicoCalendar;
 #[cfg(pico_calendar_4k)]
 use nineto5_lang::Calendar8k as PicoCalendar;
-#[cfg(pico_calendar_ram64)]
-use nineto5_lang::CalendarRam128 as PicoCalendar;
 #[cfg(pico_calendar_ram8k)]
 use nineto5_lang::CalendarRam16k as PicoCalendar;
 #[cfg(pico_calendar_ram512)]
@@ -114,23 +114,27 @@ struct PicoGpioService {
 
 impl PicoGpioService {
     fn new(pins: [PicoGpioPin; 30]) -> Self {
-        Self { pins: core::cell::RefCell::new(pins) }
+        Self {
+            pins: core::cell::RefCell::new(pins),
+        }
     }
 }
 
 impl GpioService for PicoGpioService {
-    fn get(&self, pin: U7) -> bool {
-        self.pins.borrow_mut().get_mut(usize::from(pin))
+    fn get(&self, pin: u7) -> bool {
+        self.pins
+            .borrow_mut()
+            .get_mut(usize::from(pin))
             .is_some_and(|pin| pin.is_high().unwrap_or(false))
     }
 
-    fn set(&self, pin: U7, high: bool) {
+    fn set(&self, pin: u7, high: bool) {
         if let Some(pin) = self.pins.borrow_mut().get_mut(usize::from(pin)) {
             pin.set_output(high);
         }
     }
 
-    fn release(&self, pin: U7) {
+    fn release(&self, pin: u7) {
         if let Some(pin) = self.pins.borrow_mut().get_mut(usize::from(pin)) {
             pin.release();
         }
@@ -143,19 +147,19 @@ struct PicoTimeService<C> {
 }
 
 trait PicoClockService {
-    fn utc_seconds_since_midnight(&self) -> Option<u32>;
+    fn seconds_since_midnight(&self) -> Option<u32>;
 }
 
 impl PicoClockService for () {
-    fn utc_seconds_since_midnight(&self) -> Option<u32> {
+    fn seconds_since_midnight(&self) -> Option<u32> {
         None
     }
 }
 
 #[cfg(feature = "rtc-clock")]
 impl<I: embedded_hal::i2c::I2c> PicoClockService for clock::Ds3231Clock<I> {
-    fn utc_seconds_since_midnight(&self) -> Option<u32> {
-        clock::Ds3231Clock::utc_seconds_since_midnight(self)
+    fn seconds_since_midnight(&self) -> Option<u32> {
+        clock::Ds3231Clock::seconds_since_midnight(self)
     }
 }
 
@@ -275,7 +279,7 @@ where
     fn write_at(&mut self, offset: u32, input: &[u8]) -> Result<(), MemoryError> {
         let end = offset
             .checked_add(input.len() as u32)
-            .ok_or(MemoryError::OutOfRange)?;
+            .ok_or_else(|| MemoryError::out_of_range(offset as usize))?;
         let zeros = [0u8; SD_BLOCK_SIZE];
         while self.length < offset {
             let count = (offset - self.length).min(zeros.len() as u32) as usize;
@@ -396,11 +400,11 @@ impl SdBlockDevice for EmbeddedCalendar {
     fn read_block(
         &mut self,
         block: u32,
-        bytes: &mut [u8; nineto5_lang::SD_BLOCK_SIZE],
+        bytes: &mut [u8; SD_BLOCK_SIZE],
     ) -> Result<(), MemoryError> {
         let start = (block as usize)
-            .checked_mul(nineto5_lang::SD_BLOCK_SIZE)
-            .ok_or(MemoryError::OutOfRange)?;
+            .checked_mul(SD_BLOCK_SIZE)
+            .ok_or_else(|| MemoryError::out_of_range(block as usize))?;
         bytes.fill(0);
         if let Some(source) = self.0.get(start..) {
             let count = source.len().min(bytes.len());
@@ -412,7 +416,7 @@ impl SdBlockDevice for EmbeddedCalendar {
     fn write_block(
         &mut self,
         _block: u32,
-        _bytes: &[u8; nineto5_lang::SD_BLOCK_SIZE],
+        _bytes: &[u8; SD_BLOCK_SIZE],
     ) -> Result<(), MemoryError> {
         Err(MemoryError::Unavailable)
     }
@@ -519,12 +523,12 @@ impl PicoGpioPin {
         *self = match current {
             PicoGpioPin::Reserved => PicoGpioPin::Reserved,
             PicoGpioPin::Input(input) => PicoGpioPin::Input(input),
-            PicoGpioPin::Output(output) => match output
-                .try_into_function::<hal::gpio::FunctionSioInput>()
-            {
-                Ok(input) => PicoGpioPin::Input(input),
-                Err(output) => PicoGpioPin::Output(output),
-            },
+            PicoGpioPin::Output(output) => {
+                match output.try_into_function::<hal::gpio::FunctionSioInput>() {
+                    Ok(input) => PicoGpioPin::Input(input),
+                    Err(output) => PicoGpioPin::Output(output),
+                }
+            }
         };
     }
 }
@@ -546,18 +550,18 @@ impl<C: PicoClockService> TimeService for PicoTimeService<C> {
         Some(self.timer.get_counter().ticks() / 1_000)
     }
 
-    fn utc_seconds_since_midnight(&self) -> Option<u32> {
-        self.clock.utc_seconds_since_midnight()
+    fn local_seconds_since_midnight(&self) -> Option<u32> {
+        self.clock.seconds_since_midnight()
     }
 
-    fn sleep_ms(&self, millis: nineto5_core::U14) {
+    fn sleep_ms(&self, millis: nineto5_core::u14) {
         // RP2040 runs at the configured 125 MHz system clock.
         cortex_m::asm::delay(u32::from(millis).saturating_mul(125_000));
     }
 }
 
 struct PicoSyscallHandler<P: PrintService, R: ReadService, G: GpioService, T: TimeService> {
-    language: SyscallHandler<P, R, G, T>,
+    language: BuiltinSyscallHandler<P, R, G, T>,
 }
 
 impl<P: PrintService, R: ReadService, G: GpioService, T: TimeService>
@@ -565,7 +569,7 @@ impl<P: PrintService, R: ReadService, G: GpioService, T: TimeService>
 {
     fn new(print_service: P, read_service: R, gpio: G, time: T) -> Self {
         Self {
-            language: SyscallHandlerBuilder::default()
+            language: BuiltinSyscallHandlerBuilder::default()
                 .print_service(print_service)
                 .read_service(read_service)
                 .gpio_service(gpio)
@@ -577,7 +581,7 @@ impl<P: PrintService, R: ReadService, G: GpioService, T: TimeService>
 
     fn dispatch<M: Memory>(
         &self,
-        id: nineto5_core::U14,
+        id: nineto5_core::u14,
         machine: &mut Machine<M>,
     ) -> Result<Option<SyscallFlow>, nineto5_lang::MachineError> {
         if let Some(result) = self.dispatch_extra(id, machine)? {
@@ -597,10 +601,22 @@ impl<P: PrintService, R: ReadService, G: GpioService, T: TimeService>
 
     fn dispatch_extra<M: Memory>(
         &self,
-        _id: nineto5_core::U14,
+        _id: nineto5_core::u14,
         _machine: &mut Machine<M>,
     ) -> Result<Option<SyscallFlow>, nineto5_lang::MachineError> {
         Ok(None)
+    }
+}
+
+impl<P: PrintService, R: ReadService, G: GpioService, T: TimeService> SyscallHandler
+    for PicoSyscallHandler<P, R, G, T>
+{
+    fn dispatch<M: Memory>(
+        &self,
+        id: nineto5_core::u14,
+        machine: &mut Machine<M>,
+    ) -> Result<Option<SyscallFlow>, nineto5_lang::MachineError> {
+        PicoSyscallHandler::dispatch(self, id, machine)
     }
 }
 
@@ -756,6 +772,7 @@ fn main() -> ! {
     }
     let print_service = WritePrintServiceBuilder::default()
         .writer(uart_writer)
+        .custom_type_registry(EmptyCalendarCustomTypeRegistry)
         .build()
         .expect("UART output is configured");
     let read_service = EmbeddedReadService::new(uart_reader);
@@ -765,7 +782,7 @@ fn main() -> ! {
         gpio_service,
         PicoTimeService { timer, clock },
     );
-    let mut machine = Machine::<PicoCalendar>::new_empty(MachineOptions);
+    let mut calendar = PicoCalendar::new();
 
     #[cfg(feature = "embedded-calendar")]
     {
@@ -776,8 +793,9 @@ fn main() -> ! {
             { PicoCalendar::TYPES_CAPACITY },
             { PicoCalendar::LABELS_CAPACITY },
             { PicoCalendar::PROGRAM_WORD_CAPACITY },
-        >::new(EmbeddedCalendar(EMBEDDED_IMAGE), 0);
-        memory.copy_to_calendar(&mut machine.memory).unwrap();
+        >::new(EmbeddedCalendar(EMBEDDED_IMAGE), 0)
+        .unwrap();
+        memory.copy_to_calendar(&mut calendar).unwrap();
     }
     #[cfg(not(feature = "embedded-calendar"))]
     {
@@ -810,13 +828,15 @@ fn main() -> ! {
             { PicoCalendar::TYPES_CAPACITY },
             { PicoCalendar::LABELS_CAPACITY },
             { PicoCalendar::PROGRAM_WORD_CAPACITY },
-        >::new(calendar_file, 0);
+        >::new(calendar_file, 0)
+        .unwrap();
 
         // SdMemory is only used here as the startup image loader; runtime reads
         // and writes use the calendar owned by the Machine.
-        memory.copy_to_calendar(&mut machine.memory).unwrap();
+        memory.copy_to_calendar(&mut calendar).unwrap();
     }
 
+    let mut machine = Machine::from_bytecode_calendar(calendar, MachineOptions);
     machine.start();
 
     loop {

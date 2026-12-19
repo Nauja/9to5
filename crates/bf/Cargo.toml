@@ -1,12 +1,16 @@
 [package]
 name = "nineto5-bf"
-version = "0.2.1"
+version = "0.3.0"
 edition = "2021"
 description = "Brainfuck to 9to5 schedule compiler"
 license = "MIT"
 documentation = "https://docs.rs/nineto5-bf"
 homepage.workspace = true
 repository.workspace = true
+readme = "README.md"
+keywords = ["9to5", "brainfuck", "compiler", "schedule"]
+categories = ["compilers"]
 
 [dependencies]
 nineto5-core = { workspace = true, features = ["std"] }
+thiserror.workspace = true

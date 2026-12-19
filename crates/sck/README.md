@@ -2,9 +2,9 @@
 
 Schedule Compiler Kit for the [9to5](https://github.com/Nauja/9to5) calendar language.
 
-The `packer` feature enables package serialization/output APIs and the CLI
-`pack` subcommand. It is enabled by default. Build the CLI without it using
-`--no-default-features --features cli`; that binary omits `pack`.
+The `packer` feature enables package serialization and output APIs. It is
+enabled by default. The `9to5-sck` executable lives in `nineto5-cli`; its
+`sck` feature enables the shared SCK commands, including `pack`.
 
 ## Usage
 
@@ -15,13 +15,16 @@ Compile a text schedule and its dependencies into a `.9t5c` calendar package:
 ```
 
 The entry schedule can select a memory profile in its `memory` header: `128`, `256`, `512`,
-`1k`, `2k`, `ram128`, `ram256`, `ram512`, `ram1k`, `ram2k`, `4k`, `8k`, `16k`, `32k`,
+`1k`, `2k`, `ram256`, `ram512`, `ram1k`, `ram2k`, `4k`, `8k`, `16k`, `32k`,
 `ram4k`, `ram8k`, `ram16k`, `ram32k`, or `vec`. Without an explicit profile, SCK selects
-the smallest fixed profile that fits. Base profiles allocate 80% of total storage to ROM and 20% to RAM;
-`ram` profiles split memory evenly.
-`ram32k` uses 16 KiB RAM, the full U14 RAM address space. Every fixed profile supports at least one custom type and two
-labels. Type, label, and program sections are initialized as needed; unused
-words are zero-filled. `vec` grows
+the smallest fixed profile that fits. Base profiles allocate 80% of total
+storage to ROM and 20% to RAM; larger `ram` profiles split memory evenly. The
+`128` profile is rebalanced for its type table.
+`ram32k` uses 16 KiB RAM, the full U14 RAM address space. The `128`
+profile has 10 type slots, two label slots, 14 program words, and 10 RAM bytes.
+Other fixed profiles support at least one additional type and three labels. Type, label, and program sections are
+initialized as needed; unused words are zero-filled, while unused type slots
+are marked empty. `vec` grows
 its type, label, and program sections to fit the compiled program, up to 128
 type entries and U14-bounded label, ROM, and RAM addresses.
 If an explicit fixed profile is too small, `pack` prints its section usage
@@ -31,20 +34,25 @@ The `.9t5c` container starts with `9T5C`, a length-prefixed version string
 from `nineto5-lang`, and a calendar type ID. It then stores the complete
 fixed-size U14 ROM image in little-endian order, followed by the profile-sized
 RAM byte array and an optional length-prefixed source map. The ROM image
-contains type descriptors, type spans, label addresses, the shared opcode
-program, and metadata at the end. The logical-day-to-opcode program map lives in
+contains four-word type descriptors (including each type's payload span), label
+addresses, the shared opcode program, and metadata at the end. The
+logical-day-to-opcode program map lives in
 the optional source map. The selected profile determines the ROM and RAM
 capacities.
 
-The compiler places only used primitive and composite types in the type table.
-Builtin syscall stack contracts are defined in SCK and contribute the
-primitive types their handlers consume or shelve; they are compiler metadata
-and do not add source-language dependencies to the runtime crate. When
-embedding SCK, custom syscall mappings can declare the same contract with
-`insert_typed` so those types are included too. Its input list follows
-stack-pop order (top first); its output list follows shelf order.
+The host supplies all nine primitive descriptors and assigns their type-table
+indices, alongside any other configured built-ins. SCK recognizes primitive
+tags without reserving particular indices; generated composite and
+source-defined types are added after the configured entries. SCK has no builtin
+syscall enum, name table, or stack contracts. The host supplies
+syscall names, numeric IDs, and stack contracts through `SyscallMapping`; the
+runtime host must dispatch those same IDs with matching behavior. Use
+`insert_typed` for consumed inputs and outputs, or `insert_effect` for peeked
+inputs and other complete stack effects. Input lists follow stack-pop order
+(top first); output lists follow shelf order.
 
-Register custom syscall names with numeric IDs using repeated options:
+The `9to5-sck` executable is provided by `nineto5-cli` and starts with the
+CLI's standard syscall mapping. Add a custom name and ID with repeated options:
 
 ```bash
 9to5-sck pack path/to/schedule.9t5 --syscall log=4 --syscall trace=5
@@ -83,8 +91,14 @@ schedule-grouped listings:
 9to5-sck info path/to/calendar.9t5c --full
 ```
 
-IDs may be decimal or hexadecimal (`0x04`) and must fit in 14 bits. When using
-the Rust API, provide the mapping to `PackArgs::run` instead.
+IDs may be decimal or hexadecimal (`0x04`) and must fit in 14 bits. An added
+name has an unknown stack effect to static verification. When embedding SCK,
+provide the host's mapping to `PackArgs::run` or to the relevant
+`*_with_source_options_and_syscalls` compile function. The plain compile
+helpers use an empty mapping, so source-level syscall names must be supplied
+explicitly when using those APIs. `Compiler::new` and `Compiler::builder()`
+also start with an empty mapping; configure one through the builder before
+compiling source that uses named syscalls.
 
 Use `--no-source-map` to omit per-instruction source locations and authored text
 from the package source map. Use `--no-source` to omit the full schedule text
@@ -112,20 +126,23 @@ Fetch a `.9t5c` package from a URL and restore its schedule sources:
 9to5-sck unpack https://example.com/demo.9t5c
 ```
 
-When embedding SCK, pass the syscall name-to-ID mapping directly to the pack
-command. This lets a host compile its own syscall vocabulary without modifying
-or rebuilding SCK:
+The clap command types are provided by `nineto5-cli`, while compiler and
+package APIs remain in `nineto5-sck`. Pass the syscall name-to-ID mapping
+directly to the pack command to compile a host's syscall vocabulary without
+modifying or rebuilding SCK:
 
 ```rust
-use nineto5_sck::{cli::PackArgs, SyscallMapping, TypeExpr};
+use nineto5_cli::cli::PackArgs;
+use nineto5_lang::CalendarTypeDescriptor as T;
+use nineto5_sck::{HostFieldType, SyscallMapping};
 
 fn pack_custom(pack_args: PackArgs) -> anyhow::Result<()> {
     let mut syscalls = SyscallMapping::new();
     syscalls.insert_typed(
         "log".to_owned(),
         12,
-        vec![TypeExpr::U14],
-        vec![TypeExpr::Bool],
+        vec![T::U14.into()],
+        vec![T::Bool.into()],
     );
     pack_args.run(syscalls)
 }
@@ -138,31 +155,33 @@ and schedule loader through the library API:
 
 ```rust
 use nineto5_sck::{
-    compile_path, compile_path_with_home, load_path, pack_path, unpack_path, Compiler,
-    HomeScheduleLoader, SourcePacker,
+    compile_path_with_options, load_path, pack_path, unpack_path, CompileOptions, Compiler,
+    HomeScheduleLoader, SourcePacker, SyscallMapping,
 };
 use nineto5_lang::{Machine, MachineOptions};
 
-// Compile sources from a path (`$NINETO5_HOME/schedules` supplies dependencies)
-let compiled_package = compile_path("path/to/schedule.9t5")?;
+// Compile sources from a path (`$NINETO5_HOME/schedules` supplies dependencies).
+// Provide the host mapping if the schedule uses named syscalls.
+let options = CompileOptions::builder()
+    .syscalls(SyscallMapping::new()) // Replace with the host's configured mapping.
+    .build()?;
+let compiled_package = compile_path_with_options("path/to/schedule.9t5", &options)?;
 let mut machine = Machine::from_bytecode_calendar(compiled_package, MachineOptions);
 machine.run();
 
-// Pass a home directory in code (no env mutation)
-let package_with_home =
-    compile_path_with_home("path/to/schedule.9t5", Some(std::path::Path::new("/path/to/nineto5/public")))?;
-
 // Or drive the session with an explicit schedule fallback
-let package_with_fallback = Compiler::with_packer(
-    SourcePacker::from_schedule_path("path/to/schedule.9t5")?
-        .with_schedule_loader(HomeScheduleLoader::from_home("/path/to/nineto5/public")),
-)
-.compile()?;
+let package_with_fallback = Compiler::builder()
+    .packer(Box::new(
+        SourcePacker::from_schedule_path("path/to/schedule.9t5")?
+            .with_schedule_loader(HomeScheduleLoader::from_home("/path/to/nineto5/public")),
+    ))
+    .build()?
+    .compile()?;
 
 // Or compile a source schedule with host-provided global schedules.
-let mut compiler = Compiler::with_packer(
-    SourcePacker::from_schedule_path("path/to/schedule.9t5")?,
-);
+let mut compiler = Compiler::builder()
+    .packer(Box::new(SourcePacker::from_schedule_path("path/to/schedule.9t5")?))
+    .build()?;
 compiler.add_global_schedule_source(
     "name: Globals\n---\nu7 LF = 10\n",
 )?;
@@ -176,8 +195,16 @@ let package_from_source = compiler.compile()?;
 
 // Call set_entry_schedule(name) to explicitly select a different entry.
 
-// Pack → serialized `.9t5c` bytes
+// Pack source without named syscall instructions → serialized `.9t5c` bytes.
+// For custom compiler options, configure one options value instead of choosing
+// among a growing set of pack function variants.
 let bytes = pack_path("path/to/schedule.9t5")?;
+
+let options = PackOptions::builder()
+    .include_source_map(false)
+    .syscalls(SyscallMapping::new())
+    .build()?;
+let bytes = pack_path_with_options("path/to/schedule.9t5", &options)?;
 
 // Extract a packaged calendar image (`.9t5c` / PNG / URL)
 let extracted_package = unpack_path("path/to/calendar.9t5c")?;

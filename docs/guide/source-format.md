@@ -13,7 +13,7 @@ The toolchain recognizes these header fields:
 | `blurb` | Optional short description. |
 | `version` | Optional version string for this schedule. |
 | `schedules` | Dependency names to load recursively from the schedule home. |
-| `memory` | Optional memory layout: `128`, `256`, `512`, `1k`, `2k`, `ram128`, `ram256`, `ram512`, `ram1k`, `ram2k`, `4k`, `8k`, `16k`, `32k`, `ram4k`, `ram8k`, `ram16k`, `ram32k`, or `vec`. Without this field, the compiler selects the smallest fixed profile that fits. See the [memory model guide](memory-model.md#calendar-profile-limits). |
+| `memory` | Optional memory layout: `128`, `256`, `512`, `1k`, `2k`, `ram256`, `ram512`, `ram1k`, `ram2k`, `4k`, `8k`, `16k`, `32k`, `ram4k`, `ram8k`, `ram16k`, `ram32k`, or `vec`. Without this field, the compiler selects the smallest fixed profile that fits. See the [memory model guide](memory-model.md#calendar-profile-limits). |
 
 The legacy `calendar` header remains accepted as an alias for `memory`.
 Other header entries are retained as metadata for embedding hosts. The base
@@ -21,11 +21,18 @@ language and CLI do not assign them additional meaning.
 
 This header belongs to a minimal runnable schedule that demonstrates metadata:
 
-<!-- example: docs/source-format/metadata.9t5 -->
+::source-example{src="docs/source-format/metadata.9t5"}
 
 This program loads `Helpers` and calls its `Done` code label:
 
-<!-- source: docs/source-format/dependency-use.9t5 -->
+```9to5
+name: DependencyExample
+schedules:
+  - Helpers
+---
+Mon 30 Nov 2026 Main:
+  consult Helpers.Done
+```
 
 The `schedules` header lists source dependencies. Bare labels resolve in the
 current schedule first, then among explicitly exported global labels; use
@@ -34,6 +41,8 @@ current schedule first, then among explicitly exported global labels; use
 Dependencies are linked with the entry schedule into one compiled calendar.
 Their labels share its address space, supporting reusable code across
 schedules.
+
+Record fields may be separated by blank lines or indented `#` comments.
 
 For a file entry schedule, the compiler first looks beside that file for
 `{name}.9t5`, then falls back to
@@ -49,21 +58,30 @@ Typed value labels, such as `u14 Count = 0`, declare writable values; omit the
 initializer for a zero value. Code labels, such as `Main:`, mark instruction
 entry points. Execution starts at `Main` when present, otherwise at the first
 instruction. Value labels cannot contain instructions.
+Undated data declarations occupy RAM without advancing the next instruction header's date.
 
 Events may include a time (`10:00 inc Count`) or leave it out for the next
-slot. Slots run from 09:00–11:00 and 13:00–16:00. A later time stays on the
+slot. Slots run from `09:00`–`11:00` and `13:00`–`16:00`. A later time stays on the
 same day; a repeated or earlier time moves to the next workday. Overflow also
 continues on later workdays, skipping Saturday and Sunday.
 
 This eight-instruction program continues onto the next workday without another
 header:
 
-<!-- example: docs/source-format/multi-day.9t5 -->
+::source-example{src="docs/source-format/multi-day.9t5"}
 
 Labels and initial data values can be placed on a day header. A header with a
 value-bearing header cannot have instructions beneath it:
 
-<!-- source: docs/source-format/dated-value.9t5 -->
+```9to5
+name: DatedValue
+blurb: Initialize a value on a dated header
+---
+Mon 02 Nov 2026 u14 Count = 0
+Init:
+  on Count
+  inc Count
+```
 
 Labels are capitalized. Prefix a label with `_` to make it private to that
 schedule. A pointer label declares its target type before the name, for

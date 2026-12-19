@@ -155,31 +155,31 @@ where
         .then(month_name_ci())
         .then_ignore(gap)
         .then(
-            just(b'-')
-                .or_not()
-                .then(
-                    any()
-                        .filter(|c: &u8| c.is_ascii_digit())
-                        .repeated()
-                        .at_least(4)
-                        .collect::<Vec<u8>>(),
-                )
-                .try_map(|(sign, digits), span| {
-                    let mut s = String::new();
-                    if sign.is_some() {
-                        s.push('-');
-                    }
-                    s.push_str(&String::from_utf8(digits).expect("ascii-filtered"));
-                    s.parse::<i32>()
+            any()
+                .filter(|c: &u8| c.is_ascii_digit())
+                .repeated()
+                .at_least(4)
+                .collect::<Vec<u8>>()
+                .try_map(|digits, span| {
+                    String::from_utf8(digits)
+                        .expect("ascii-filtered")
+                        .parse::<u32>()
                         .map_err(|_| Rich::custom(span, "invalid year"))
                 }),
         )
         .try_map(|((weekday_and_day, month), year), span| {
+            if year < 1970 {
+                return Err(Rich::custom(
+                    span,
+                    "source dates before 1970-01-01 are not supported",
+                ));
+            }
             let day = match weekday_and_day {
-                Some((_weekday, day)) => day_from_ymd(year, month, day as i32),
-                None => day_from_ymd(year, month, 1).map(|first| {
+                Some((_weekday, day)) => day_from_ymd(year, month as u32, day as u32)
+                    .and_then(|day| i32::try_from(day).ok()),
+                None => day_from_ymd(year, month as u32, 1).and_then(|first| {
                     let days_until_monday = (7 - weekday_of(first)) % 7;
-                    first + i32::from(days_until_monday)
+                    i32::try_from(first + u32::from(days_until_monday)).ok()
                 }),
             };
             day.ok_or_else(|| Rich::custom(span, "invalid absolute date or month and year"))
@@ -258,7 +258,7 @@ fn peel_label_name(text: &str) -> PeeledLabelName {
 }
 
 /// Parse the optional declaration prefix before a day-header label. The
-/// accepted forms are `Label` and `u7 Label`.
+/// accepted forms are `Label` and `U7 Label`.
 fn parse_header_declaration(text: &str) -> Result<(Option<String>, Option<String>), &'static str> {
     let trimmed = text.trim();
     if trimmed.is_empty() {
@@ -1122,6 +1122,10 @@ where
                 continue;
             }
             if raw.iter().skip_while(|b| b.is_ascii_whitespace()).next() == Some(&b'#') {
+                if raw.first().is_some_and(u8::is_ascii_whitespace) {
+                    // Indented comments are allowed between record fields.
+                    continue;
+                }
                 inp.rewind(field_start);
                 break;
             }
@@ -1132,7 +1136,11 @@ where
             }
             let field_line = String::from_utf8_lossy(&raw);
             let field_text = field_line.trim();
-            let mut parts = field_text.split_ascii_whitespace();
+            let (field_declaration, default_text) = match field_text.split_once('=') {
+                Some((declaration, value)) => (declaration.trim(), Some(value.trim())),
+                None => (field_text, None),
+            };
+            let mut parts = field_declaration.split_ascii_whitespace();
             let kind = parts.next().unwrap_or_default();
             let field = parts.next().unwrap_or_default();
             if parts.next().is_some()
@@ -1144,9 +1152,27 @@ where
                     "invalid field declaration in record {name}"
                 )));
             }
+            let default_value = default_text
+                .map(|value| {
+                    if value.is_empty() {
+                        return Err(ParseError::Message(format!(
+                            "missing default value for field {name}.{field}"
+                        )));
+                    }
+                    typed_header_value_parser()
+                        .parse(value.as_bytes())
+                        .into_output()
+                        .ok_or_else(|| {
+                            ParseError::Message(format!(
+                                "invalid default value for field {name}.{field}"
+                            ))
+                        })
+                })
+                .transpose()?;
             fields.push(RecordFieldDecl {
                 name: field.into(),
                 kind: kind.into(),
+                default_value,
             });
         }
         if fields.is_empty() {
@@ -1246,7 +1272,7 @@ mod tests {
     #[test]
     fn blank_lines_between_record_fields_parse() {
         let source =
-            "name: Records\n---\nrecord Point:\n  u7 x\n\n  \n  u7 y\n\nMon 13 Apr 1970 Start:\n  halt\n";
+            "name: Records\n---\nrecord Point:\n  U7 x\n\n  \n  U7 y\n\nMon 13 Apr 1970 Start:\n  halt\n";
         let body = parse_schedule_body(source.split_once("---\n").unwrap().1.as_bytes()).unwrap();
         assert_eq!(body.records.len(), 1);
         assert_eq!(body.records[0].fields.len(), 2);
@@ -1255,8 +1281,8 @@ mod tests {
         assert_eq!(body.entries.len(), 1);
 
         let formatted = crate::dump::format_schedule(source).unwrap();
-        assert!(formatted.contains("record Point:\n  u7 x\n  u7 y\n"));
-        assert!(!formatted.contains("u7 x\n\n"));
+        assert!(formatted.contains("record Point:\n  U7 x\n  U7 y\n"));
+        assert!(!formatted.contains("U7 x\n\n"));
     }
 
     #[test]
@@ -1328,27 +1354,25 @@ mod tests {
 
     #[test]
     fn parses_day_header_byte() {
-        let body = parse_schedule_body("Mon 13 Apr 1970 = 65".as_bytes()).unwrap();
-        assert!(matches!(
-            &body.entries[0].value,
-            Some(HeaderValue::Byte(65))
-        ));
+        let body = parse_schedule_body("Mon 13 Apr 1970 u7 Value = 65".as_bytes()).unwrap();
+        assert!(matches!(&body.entries[0].value, Some(HeaderValue::U14(65))));
     }
 
     #[test]
     fn parses_day_header_bool_and_times_mask_values() {
-        let body = parse_schedule_body("Mon 13 Apr 1970 = true".as_bytes()).unwrap();
+        let body = parse_schedule_body("Mon 13 Apr 1970 bool Value = true".as_bytes()).unwrap();
         assert_eq!(body.entries[0].value, Some(HeaderValue::Bool(true)));
 
-        let body = parse_schedule_body("Mon 13 Apr 1970 = 9am, 11am".as_bytes()).unwrap();
+        let body = parse_schedule_body("Mon 13 Apr 1970 u7 Value = 9am, 11am".as_bytes()).unwrap();
         assert_eq!(body.entries[0].value, Some(HeaderValue::Byte(0b0000_0101)));
     }
 
     #[test]
     fn parses_day_header_triple_quoted_string_value() {
-        let body =
-            parse_schedule_body("Mon 13 Apr 1970 = \"\"\"a \"quoted\" word\"\"\"".as_bytes())
-                .unwrap();
+        let body = parse_schedule_body(
+            "Mon 13 Apr 1970 char[32] Value = \"\"\"a \"quoted\" word\"\"\"".as_bytes(),
+        )
+        .unwrap();
         assert_eq!(
             body.entries[0].value,
             Some(HeaderValue::String("a \"quoted\" word".into()))
@@ -1378,7 +1402,7 @@ mod tests {
 
     #[test]
     fn crlf_line_endings_are_tolerated() {
-        let body = parse_schedule_body("Mon 13 Apr 1970\r\n  09:00 halt\r\n".as_bytes()).unwrap();
+        let body = parse_schedule_body("Mon 13 Apr 1970:\r\n  09:00 halt\r\n".as_bytes()).unwrap();
         assert_eq!(
             body.entries[0].slots[0].instruction,
             Instruction::Halt { cond: None }
@@ -1421,7 +1445,7 @@ mod tests {
 
     #[test]
     fn unterminated_triple_quote_reports_the_header_line_not_the_last_continuation_line() {
-        let src = "Mon 13 Apr 1970 Greet = \"\"\"line one\nline two\nline three\n";
+        let src = "Mon 13 Apr 1970 char[32] Greet = \"\"\"line one\nline two\nline three\n";
         let err = parse_schedule_body(src.as_bytes()).unwrap_err();
         let ParseError::Chumsky(rich) = err else {
             panic!("expected a Chumsky error, got: {err:?}");
@@ -1601,7 +1625,7 @@ mod tests {
 
     #[test]
     fn header_value_cannot_have_day_content() {
-        let err = parse_schedule_body("Mon 13 Apr 1970 Count = 0u14\n  on Count\n".as_bytes())
+        let err = parse_schedule_body("Mon 13 Apr 1970 u14 Count = 0\n  on Count\n".as_bytes())
             .unwrap_err();
         assert!(err.to_string().contains("cannot have day content"));
     }
@@ -1655,9 +1679,17 @@ mod data_label_tests {
         assert!("Mon 01 Jan 2024 const Count:\n"
             .parse::<SourceScheduleBody>()
             .is_err());
-        for header in ["= 3", "Count = 0u14"] {
+        for header in ["u7 Count = 3", "u14 Count = 0"] {
             let body: SourceScheduleBody = format!("Mon 01 Jan 2024 {header}\n").parse().unwrap();
             assert!(!body.entries[0].is_data());
+            assert!(body.entries[0].declared_kind.is_some());
+            let body: SourceScheduleBody = format!("{header}\n").parse().unwrap();
+            assert!(body.entries[0].is_data());
+        }
+        for header in ["= 3", "Count = 0u14"] {
+            assert!(format!("Mon 01 Jan 2024 {header}\n")
+                .parse::<SourceScheduleBody>()
+                .is_err());
         }
         for modifier in ["data", "low data", "data low", "low low"] {
             assert!(

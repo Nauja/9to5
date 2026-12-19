@@ -4,6 +4,14 @@ blurb: Exercise syscall instructions and dispatch operands
 Jan 2024 Start:
   brief
   print
+  brief
+  print
+  brief
+  print
+  brief
+  print
+  brief
+  print
   shelve &Newline
   print
   shelve &Passed
@@ -15,4 +23,4 @@ Jan 2024 Start:
 
 char[15] Passed = "PASS: dispatch"
 char[2] Newline = "\n"
-u14 PrintId = 1
+u14 PrintId = print

@@ -24,7 +24,9 @@ NINETO5_PICO_EMBEDDED_CALENDAR=public/examples/blink.9t5 \
 
 The schedule's `memory` header selects the runtime memory profile. Each
 profile name gives total ROM-plus-RAM capacity. Base profiles allocate 80% to
-ROM and 20% to RAM; `ram` profiles split capacity evenly. The build copies the compiled package into flash;
+ROM and 20% to RAM; larger `ram` profiles split capacity evenly. The `128`
+profile is rebalanced to fit the required type table. The build copies the
+compiled package into flash;
 at startup, the firmware copies its ROM image and RAM into SRAM and runs the
 mutable SRAM copy.
 
@@ -48,6 +50,9 @@ cargo build --release --target thumbv6m-none-eabi \
 
 That firmware expects `CALENDAR.9T5C` at the root of an MBR-partitioned FAT
 card. It uses SPI0 with GP16 MISO, GP17 chip select, GP18 SCK, and GP19 MOSI.
+The SPI-backed calendar memory adapter is provided by
+`nineto5_host::spi::SdMemory` in the host crate's `embedded` feature; the
+language crate defines the `Memory` interface it implements.
 
 ## Read serial output
 
@@ -65,11 +70,13 @@ GP5 SCL. Enable the `pimoroni` feature to use the Pico Explorer Base's labeled
 I2C terminal on GP20 SDA and GP21 SCL. Connect the module's 3.3 V, ground, SDA,
 and SCL pins to the selected pins.
 If the RTC time is invalid or its oscillator-stop flag is set, the firmware
-initializes it to 2000-01-01 17:00:00 UTC; the clock then advances from that
-fixed starting point. Set the RTC to actual UTC externally if your program
-needs real wall-clock time. Its battery keeps time across Pico resets. The
-`time` syscall reports a runtime error if the RTC cannot be read. Without this
-feature, the `time` syscall reports a runtime error on Pico.
+initializes it to 2000-01-01 `17:00:00` UTC; the clock then advances from that
+fixed starting point. The RTC has no timezone conversion, so the `time`
+syscall returns its stored clock value directly. Set it to UTC for the example
+shown here, or to local time if your program should display local time. Its
+battery keeps time across Pico resets. The `time` syscall reports a runtime
+error if the RTC cannot be read. Without this feature, it reports a runtime
+error on Pico.
 
 The [pico-time.9t5](https://github.com/Nauja/9to5/blob/main/public/examples/pico-time.9t5)
 example uses the reusable [TM1637.9t5](https://github.com/Nauja/9to5/blob/main/schedules/TM1637.9t5)

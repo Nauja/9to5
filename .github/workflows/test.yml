@@ -1,0 +1,89 @@
+name: Test and compile language examples
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - "crates/**"
+      - "tests/**"
+      - "schedules/**"
+      - "public/examples/**"
+      - "docs/**"
+      - ".github/workflows/test.yml"
+  pull_request:
+    paths:
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - "crates/**"
+      - "tests/**"
+      - "schedules/**"
+      - "public/examples/**"
+      - "docs/**"
+      - ".github/workflows/test.yml"
+  workflow_dispatch:
+
+env:
+  CARGO_TERM_COLOR: always
+  NINETO5_HOME: ${{ github.workspace }}
+  CARGO_PROFILE_TEST_DEBUG: 0
+  CARGO_PROFILE_TEST_INCREMENTAL: false
+  CARGO_PROFILE_TEST_CODEGEN_UNITS: 256
+
+jobs:
+  compile:
+    name: Run tests and compile examples
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: language-examples
+      - name: Run Cargo tests
+        run: cargo test --locked --workspace
+      - name: Check embedded host runtime
+        run: cargo check --locked -p nineto5-host --no-default-features --features embedded
+      - name: Check host SCK feature switches
+        run: |
+          set -euo pipefail
+          for feature in parser png net packer bf; do
+            echo "Checking nineto5-host feature: ${feature}"
+            cargo check --locked -p nineto5-host --no-default-features --features "${feature}"
+          done
+      - name: Check embedded CLI services
+        run: cargo check --locked -p nineto5-cli --lib --no-default-features --features embedded
+      - name: Build SCK
+        run: cargo build --locked -p nineto5-cli --features sck --bin 9to5-sck
+      - name: Compile examples
+        shell: bash
+        run: |
+          set -euo pipefail
+          for schedule in public/examples/*.9t5; do
+            case "${schedule##*/}" in
+              multi-errors.9t5|stack-verifier.9t5)
+                echo "Skipping expected-failure example ${schedule}"
+                continue
+                ;;
+            esac
+            echo "Compiling ${schedule}"
+            target/debug/9to5-sck info "${schedule}" >/dev/null
+          done
+          while IFS= read -r -d '' schedule; do
+            if grep -q '^---$' "${schedule}"; then
+              echo "Compiling docs example ${schedule}"
+              target/debug/9to5-sck info "${schedule}" >/dev/null
+            else
+              echo "Compiling docs source fragment ${schedule} with a temporary header"
+              temp_dir="$(mktemp -d "${schedule%/*}/.docs-compile.XXXXXX")"
+              trap 'rm -rf "${temp_dir}"' EXIT
+              {
+                printf 'name: DocsFragment\n---\n'
+                cat "${schedule}"
+              } > "${temp_dir}/example.9t5"
+              target/debug/9to5-sck info "${temp_dir}/example.9t5" >/dev/null
+              rm -rf "${temp_dir}"
+              trap - EXIT
+            fi
+          done < <(find public/examples/docs -type f -name '*.9t5' -print0 | sort -z)

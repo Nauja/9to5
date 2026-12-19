@@ -43,7 +43,7 @@ const samples: SampleMeta[] = [
   {
     "slug": "docs/addresses/type-override",
     "name": "TypeOverride",
-    "blurb": "Interpret the same calendar cells through different types"
+    "blurb": "Interpret the same calendar cells through a different type"
   },
   {
     "slug": "docs/calendar-model/implicit-slots",
@@ -66,29 +66,9 @@ const samples: SampleMeta[] = [
     "blurb": "Consult preserves a caller's saved comparison"
   },
   {
-    "slug": "docs/data-types/data-labels",
-    "name": "data-labels",
-    "blurb": ""
-  },
-  {
     "slug": "docs/data-types/records",
     "name": "Records",
     "blurb": "Declare a record and access its fields"
-  },
-  {
-    "slug": "docs/embed-on-the-web/highlighted-source",
-    "name": "highlighted-source",
-    "blurb": ""
-  },
-  {
-    "slug": "docs/source-format/dated-value",
-    "name": "DatedValue",
-    "blurb": "Initialize a value on a dated header"
-  },
-  {
-    "slug": "docs/source-format/dependency-use",
-    "name": "DependencyExample",
-    "blurb": ""
   },
   {
     "slug": "docs/source-format/Helpers",
@@ -134,6 +114,11 @@ const samples: SampleMeta[] = [
     "slug": "stack-verifier",
     "name": "StackVerifier",
     "blurb": "Demonstrate SCK stack verifier"
+  },
+  {
+    "slug": "time",
+    "name": "Time",
+    "blurb": "Print BCD time"
   }
 ];
 export default samples;

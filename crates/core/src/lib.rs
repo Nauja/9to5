@@ -12,20 +12,25 @@ extern crate alloc;
 
 pub mod constants;
 pub mod date;
-pub mod f14;
-pub mod i14;
-pub mod i7;
+#[path = "f14.rs"]
+mod float;
+#[path = "i14.rs"]
+mod i14_impl;
+#[path = "i7.rs"]
+mod i7_impl;
 #[cfg(feature = "alloc")]
 pub mod std;
-pub mod u14;
-pub mod u7;
+#[path = "u14.rs"]
+mod u14_impl;
+#[path = "u7.rs"]
+mod u7_impl;
 pub mod value;
 
 pub use constants::*;
 pub use date::*;
-pub use f14::{encode_f14, F14};
-pub use i14::I14;
-pub use i7::I7;
-pub use u14::{CalendarDay, DataPointer, U14, U14_MAX};
-pub use u7::{Char, U7, U7_MAX};
+pub use float::{encode_f14, f14};
+pub use i14_impl::{decode_i14, encode_i14, i14};
+pub use i7_impl::{decode_i7, encode_i7, i7};
+pub use u14_impl::{u14, CalendarDay, DataPointer, SourceDay, U14_MAX};
+pub use u7_impl::{asciichar, u7, U7_MAX};
 pub use value::{cells_for_width, mask_for_width, pack_u32_7, unpack_u32_7};

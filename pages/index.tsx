@@ -15,8 +15,7 @@ import {
 } from 'react-bootstrap-icons';
 import { DeferredProgramPlayer } from '../src/DeferredProgramPlayer';
 import { DownloadSection } from '../src/DownloadSection';
-import { renderMarkdown } from '../src/docs/markdown';
-import { SourceEmbed } from '../src/SourceEmbed';
+import { MarkdownContent } from '../src/docs/MarkdownContent';
 import { SourceBox } from '../src/SourceBox';
 import { readNews } from '../src/news';
 import { SiteLayout } from '../src/SiteLayout';
@@ -54,25 +53,17 @@ type HomeProps = {
   news: { slug: string; path: string; title: string; date: string }[];
 };
 
-function UsageCode({ children }: { children: string }) {
+function UsageCode({ children, language, title }: { children: string; language: string; title?: string }) {
   return (
     <SourceBox
-      allowCopy
+      title={title ?? (language === 'sh' ? 'Shell' : language.toUpperCase())}
       copyText={children}
       className={styles.sourceUsageBox}
+      language={language}
+      code={children}
     >
       <pre className={styles.usageCode}>{children}</pre>
     </SourceBox>
-  );
-}
-
-function FeatureSource({ filename, program }: { filename: string; program: string }) {
-  return (
-    <SourceEmbed
-      title={filename}
-      source={sourceBody(program)}
-      className={styles.featureSourceEmbed}
-    />
   );
 }
 
@@ -231,7 +222,7 @@ export default function Home({
           variables, and the workweek is the address space.
         </p>
         <ul className={styles.featureList}>
-          <SourceBox as="li" title="Days are bytes" className={styles.featurePanel}>
+          <SourceBox as="li" title="Days are bytes" className={styles.featurePanel} language="text" allowCopy={false}>
             <p className={styles.featureBody}>
               Each day has seven working-hour slots. A day’s value is the
               seven-bit presence mask of its events.
@@ -245,7 +236,7 @@ export default function Home({
               ]}
             />
           </SourceBox>
-          <SourceBox as="li" title="Labels are addresses" className={styles.featurePanel}>
+          <SourceBox as="li" title="Labels are addresses" className={styles.featurePanel} language="text" allowCopy={false}>
             <p className={styles.featureBody}>
               Name a day and jump to it. Schedule-qualified labels point across
               calendars without raw dates.
@@ -257,7 +248,7 @@ export default function Home({
               after={[{ label: 'Loop', pattern: '----A---', cursor: 4 }]}
             />
           </SourceBox>
-          <SourceBox as="li" title="Events are instructions" className={styles.featurePanel}>
+          <SourceBox as="li" title="Events are instructions" className={styles.featurePanel} language="text" allowCopy={false}>
             <p className={styles.featureBody}>
               The CPU executes each event in time order, treating its title as
               the instruction to run.
@@ -298,7 +289,7 @@ export default function Home({
                 the program image.
               </p>
             </div>
-            <FeatureSource filename="assembler.9t5" program={assemblerProgram} />
+            <UsageCode language="9to5" title="assembler.9t5">{sourceBody(assemblerProgram)}</UsageCode>
           </>
         )}
       </SiteSection>
@@ -311,7 +302,7 @@ export default function Home({
       >
         {(heading) => (
           <>
-            <FeatureSource filename="records.9t5" program={typesProgram} />
+            <UsageCode language="9to5" title="records.9t5">{sourceBody(typesProgram)}</UsageCode>
             <div className={styles.typesCopy}>
               {heading}
               <p>
@@ -355,7 +346,7 @@ export default function Home({
                 spans and labels, followed by the opcode program and metadata.
               </p>
             </div>
-            <FeatureSource filename="blink.9t5" program={embeddedProgram} />
+            <UsageCode language="9to5" title="blink.9t5">{sourceBody(embeddedProgram)}</UsageCode>
           </>
         )}
       </SiteSection>
@@ -370,10 +361,9 @@ export default function Home({
         {releaseDescription && (
           <div
             className={styles.releaseDescription}
-            dangerouslySetInnerHTML={{
-              __html: renderMarkdown('release', releaseDescription).html,
-            }}
-          />
+          >
+            <MarkdownContent markdown={releaseDescription} slug="release" />
+          </div>
         )}
         <div className={styles.downloadVariants}>
           <DownloadSection
@@ -410,25 +400,25 @@ export default function Home({
           </a>
         </p>
         <ul className={`${styles.featureList} ${styles.featureListFour}`}>
-          <SourceBox as="li" title="Run schedules" className={styles.featurePanel}>
+          <SourceBox as="li" title="Run schedules" className={styles.featurePanel} language="text" allowCopy={false}>
             <p className={styles.featureBody}>
               Execute text programs, PNG calendars, or <code>.9t5c</code> packages
               from the terminal: step through the workweek and print the tape.
             </p>
           </SourceBox>
-          <SourceBox as="li" title="Open in the TUI" className={styles.featurePanel}>
+          <SourceBox as="li" title="Open in the TUI" className={styles.featurePanel} language="text" allowCopy={false}>
             <p className={styles.featureBody}>
               Browse the calendar interactively: inspect days, labels, and the
               printer while you step the program.
             </p>
           </SourceBox>
-          <SourceBox as="li" title="Pack and share" className={styles.featurePanel}>
+          <SourceBox as="li" title="Pack and share" className={styles.featurePanel} language="text" allowCopy={false}>
             <p className={styles.featureBody}>
               Bundle a program and its schedules into a <code>.9t5c</code> package
               or a PNG calendar others can run with one command.
             </p>
           </SourceBox>
-          <SourceBox as="li" title="Open source" className={styles.featurePanel}>
+          <SourceBox as="li" title="Open source" className={styles.featurePanel} language="text" allowCopy={false}>
             <p className={styles.featureBody}>
               Language, CLI, and docs are free to read, run, and fork. See the code
               on{' '}
@@ -443,11 +433,11 @@ export default function Home({
         <p className={styles.sectionLead}>
           You can run the Hello world example straight from its URL:
         </p>
-        <UsageCode>{`9to5 run ${websiteBase}/examples/${HERO_EXAMPLE_SLUG}.9t5`}</UsageCode>
+        <UsageCode language="sh">{`9to5 run ${websiteBase}/examples/${HERO_EXAMPLE_SLUG}.9t5`}</UsageCode>
         <p className={styles.sectionLead}>
           Or download it and run the file locally:
         </p>
-        <UsageCode>{`curl -fsSL -O ${websiteBase}/examples/${HERO_EXAMPLE_SLUG}.9t5
+        <UsageCode language="sh">{`curl -fsSL -O ${websiteBase}/examples/${HERO_EXAMPLE_SLUG}.9t5
 9to5 run hello.9t5`}</UsageCode>
         <p className={styles.sectionLead}>
           That runs the program instantly in pure CLI mode until it halts. You
@@ -455,17 +445,17 @@ export default function Home({
           execution. This is where the calendar concept becomes the most
           interesting:
         </p>
-        <UsageCode>{`9to5 open hello.9t5`}</UsageCode>
+        <UsageCode language="sh">{`9to5 open hello.9t5`}</UsageCode>
         <p className={styles.sectionLead}>
           A program can be packed as a PNG representation of the calendar and
           run:
         </p>
-        <UsageCode>{`9to5 pack hello.9t5 --png
+        <UsageCode language="sh">{`9to5 pack hello.9t5 --png
 9to5 run hello.png`}</UsageCode>
         <p className={styles.sectionLead}>
           Embed a schedule hosted at your own URL. Its server must allow cross-origin requests:
         </p>
-        <UsageCode>{`<iframe
+        <UsageCode language="html">{`<iframe
   src="${websiteBase}/embed/player/?src=https%3A%2F%2Fexample.com%2Fmy-schedule.9t5"
   title="My 9to5 schedule"
   width="100%"

@@ -2,7 +2,7 @@
 
 use super::*;
 use crate::*;
-use nineto5_core::I14;
+use nineto5_core::i14;
 
 fn ins(title: &str) -> Instruction {
     parse_instruction(title.as_bytes())
@@ -22,7 +22,7 @@ fn uint(v: u32) -> ValueExpr {
 }
 
 fn sint(v: i32) -> ValueExpr {
-    ValueExpr::SignedInt(I14::try_from(v as i16).unwrap())
+    ValueExpr::SignedInt(i14::try_from(v as i16).unwrap())
 }
 
 // ── parse_time ──────────────────────────────────────────────────────────
@@ -131,15 +131,20 @@ fn address_pointer_path() {
         })
     );
     assert!(parse_address(b"#Reminder".as_slice()).is_none());
-    assert!(parse_address(b"Reminder->".as_slice()).is_none());
+    assert_eq!(
+        parse_address(b"Reminder->".as_slice()),
+        parse_address(b"*Reminder".as_slice())
+    );
     assert!(parse_address(b"#monday".as_slice()).is_none());
 }
 
 #[test]
-fn address_supports_nested_record_path_type_overrides() {
-    let address = parse_address(b"(Data.x as View).y as u14".as_slice()).unwrap();
+fn address_type_override_is_a_single_terminal_record_path_segment() {
+    let address = parse_address(b"(Data.x).y as u14".as_slice()).unwrap();
     assert!(matches!(address, AddressExpr::RecordPath { steps, .. }
-        if matches!(&steps[..], [RecordPathStep::Field(a), RecordPathStep::AsType(b), RecordPathStep::Field(c), RecordPathStep::AsType(d)] if a == "x" && b == "View" && c == "y" && d == "u14")));
+        if matches!(&steps[..], [RecordPathStep::Field(a), RecordPathStep::Field(b), RecordPathStep::AsType(c)] if a == "x" && b == "y" && c == "u14")));
+    assert!(parse_address(b"(Data.x as View).y".as_slice()).is_none());
+    assert!(parse_address(b"(Data.x as View).y as u14".as_slice()).is_none());
     assert!(parse_address(b"Data.x as invalid".as_slice()).is_none());
 }
 
@@ -168,7 +173,12 @@ fn instr_halt() {
             cond: Some(BranchCondition::Relation(Relation::Ge)),
         }
     );
-    assert!(fail("halt if == 0"));
+    assert!(matches!(
+        ins("halt if == 0"),
+        Instruction::Halt {
+            cond: Some(BranchCondition::Expression { .. })
+        }
+    ));
     assert_eq!(
         ins("halt if true"),
         Instruction::Halt {
@@ -263,7 +273,14 @@ fn instr_value_label_reference() {
     );
     assert!(fail("book &"));
     assert!(fail("book &monday"));
-    assert!(fail("book #Marker"));
+    assert_eq!(
+        ins("book #Marker"),
+        Instruction::BookValue {
+            value: ValueExpr::AddressLength {
+                addr: parse_address(b"Marker".as_slice()).unwrap(),
+            },
+        }
+    );
     assert!(fail("book &Marker +1"));
     assert!(fail("book &(Marker +1)"));
 }
@@ -365,8 +382,8 @@ fn instr_handoff_if_cond() {
         } => {}
         other => panic!("expected consult if !=, got {other:?}"),
     }
-    assert!(fail("handoff Monday if == 0"));
-    assert!(fail("consult Friday if != 0"));
+    assert!(!fail("handoff Monday if == 0"));
+    assert!(!fail("consult Friday if != 0"));
     assert!(matches!(
         ins("handoff Monday if true"),
         Instruction::Handoff {
@@ -444,9 +461,16 @@ fn instr_return() {
 }
 
 #[test]
-fn instr_rejected_unknown() {
-    assert!(fail("busy"));
-    assert!(fail("someday"));
+fn unknown_instruction_names_are_host_syscalls() {
+    for name in ["busy", "someday"] {
+        assert_eq!(
+            ins(name),
+            Instruction::Dispatch {
+                syscall: Some(name.into()),
+                at: None
+            }
+        );
+    }
     assert!(fail(""));
 }
 
@@ -585,7 +609,7 @@ fn instr_dispatch() {
         }
     ));
     assert!(matches!(
-        ins("dispatch Table[1].Id"),
+        ins("dispatch Table[1].id"),
         Instruction::Dispatch {
             syscall: None,
             at: Some(crate::AddressExpr::RecordPath { .. }),
@@ -673,7 +697,7 @@ fn instr_swap_rejects_time_lists() {
 
 #[test]
 fn instr_shift_accepts_value_and_address_forms() {
-    assert!(fail("shift by (Idx)"));
+    assert!(!fail("shift by (Idx)"));
     assert!(!fail("shift by Idx"));
     assert!(!fail("shift by now"));
 }
@@ -738,18 +762,15 @@ fn header_value_from_str_accepts_times_mask() {
 
 #[test]
 fn header_value_accepts_width_suffixes() {
-    assert_eq!("65".parse::<HeaderValue>().unwrap(), HeaderValue::Byte(65));
+    assert_eq!("65".parse::<HeaderValue>().unwrap(), HeaderValue::U14(65));
     assert_eq!(
         "65u7".parse::<HeaderValue>().unwrap(),
         HeaderValue::Byte(65)
     );
+    assert_eq!("+65".parse::<HeaderValue>().unwrap(), HeaderValue::I14(65));
     assert_eq!(
-        "+65".parse::<HeaderValue>().unwrap(),
-        HeaderValue::SignedByte(65)
-    );
-    assert_eq!(
-        "65i7".parse::<HeaderValue>().unwrap(),
-        HeaderValue::SignedByte(65)
+        "63i7".parse::<HeaderValue>().unwrap(),
+        HeaderValue::SignedByte(63)
     );
     assert_eq!(
         "-5i7".parse::<HeaderValue>().unwrap(),
@@ -816,7 +837,7 @@ fn relative_instruction_addresses_and_hour_targets_are_rejected() {
     assert!(parse_address(b"Friday at 9am".as_slice()).is_none());
     assert!(fail("handoff Friday at 9am"));
     assert!(fail("handoff Friday +1h"));
-    assert!(fail("handoff Friday if =="));
-    assert!(fail("consult Friday if =="));
-    assert!(!fail("handoff Friday +1 if =="));
+    assert!(!fail("handoff Friday if =="));
+    assert!(!fail("consult Friday if =="));
+    assert!(fail("handoff Friday +1 if =="));
 }

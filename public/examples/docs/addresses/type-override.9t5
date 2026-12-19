@@ -1,13 +1,9 @@
 name: TypeOverride
-blurb: Interpret the same calendar cells through different types
+blurb: Interpret the same calendar cells through a different type
 ---
 record Storage:
   u7 low
   u7 high
-record Parts:
-  u7 low
-  u7 high
-
 Mon 30 Nov 2026 Main:
   # Write 300 across the two seven-bit cells.
   on Data.low as u14
@@ -15,7 +11,7 @@ Mon 30 Nov 2026 Main:
   shelve Data.low as u14
   println
   # The high cell contains 2: 300 = 44 + 2 * 128.
-  shelve (Data.low as Parts).high
+  shelve Data.high
   println
   halt
 

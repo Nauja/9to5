@@ -2,6 +2,43 @@ use std::collections::VecDeque;
 use std::fmt::{self, Write as FmtWrite};
 use std::sync::{Arc, Mutex};
 
+use nineto5_host::syscall::{
+    BcdCustomTypeRegistry, BuiltinSyscallHandler, BuiltinSyscallHandlerBuilder, NullGpioService,
+    StdReadService, StdTimeService, WritePrintService, WritePrintServiceBuilder,
+};
+use nineto5_lang::SourceMap;
+
+pub(crate) type CliSyscallHandler<R, W> = BuiltinSyscallHandler<
+    WritePrintService<W, BcdCustomTypeRegistry>,
+    StdReadService<R>,
+    NullGpioService,
+    StdTimeService,
+>;
+
+pub(crate) fn build_cli_syscall_handler<R, W>(
+    reader: R,
+    writer: W,
+    source_map: Option<SourceMap>,
+) -> CliSyscallHandler<R, W>
+where
+    R: std::io::Read,
+    W: FmtWrite,
+{
+    let print_service = WritePrintServiceBuilder::default()
+        .writer(writer)
+        .custom_type_registry(BcdCustomTypeRegistry)
+        .source_map(source_map)
+        .build()
+        .expect("CLI print service has a writer and type registry");
+    BuiltinSyscallHandlerBuilder::default()
+        .print_service(print_service)
+        .read_service(StdReadService::new(reader))
+        .gpio_service(NullGpioService)
+        .time_service(StdTimeService)
+        .build()
+        .expect("CLI syscall handler has all required services")
+}
+
 /// Buffered input shared by the runner and optional TUI.
 #[derive(Default)]
 pub(crate) struct BriefQueue {

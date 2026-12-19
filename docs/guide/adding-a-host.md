@@ -13,20 +13,25 @@ and [host integrations](display.md) are working examples.
 
 ## 1. Add the runtime dependency
 
-Add `nineto5-lang` to the host crate. Enable only the features the host needs.
-The runtime is `no_std` capable; `alloc` enables owned calendar and machine
-types, and `std` enables standard-library services. The `embedded` feature
-exposes the embedded-hal GPIO and SPI adapters, SD-card support, and the
-embedded-io reader.
+Add `nineto5-lang` for the machine and `nineto5-host` for the shared builtin
+syscall services and dispatcher. The host crate has `std`, `source-map`,
+`embedded`, and SCK integration features; Pico and WebAssembly use the shared
+host runtime with their own service adapters.
 
 ```toml
 [dependencies]
 nineto5-lang = { path = "../lang", default-features = false, features = ["alloc"] }
+nineto5-host = { path = "../host", default-features = false, features = ["embedded"] }
 ```
 
-If the host compiles 9to5 source or loads SCK packages, it will also need the
-appropriate compiler or package crate. Keep that choice separate from the
-runtime integration when the host only needs to execute precompiled calendars.
+If the host compiles 9to5 source, enable `nineto5-host`'s `sck` feature. It
+provides the shared SCK configuration and builtin syscall mapping. The host
+also exposes SCK's optional `parser`, `png`, `net`, `packer`, and `bf` features;
+`net` and `packer` include parsing, while `bf` includes packing. Add a direct
+`nineto5-sck` dependency when calling the SCK APIs yourself. A host that only
+executes precompiled calendars can leave all SCK features disabled.
+The language crate does not define syscall names, IDs, or service traits; it
+only reports a numeric dispatch request to the host.
 
 ## 2. Choose memory and load a calendar
 
@@ -36,7 +41,7 @@ compatible `Memory` implementation. Load or compile the image before starting
 execution, and retain package metadata such as the source map if the host will
 show source locations in diagnostics.
 
-```rust,ignore
+```rust
 let mut machine = Machine::from_bytecode_calendar(package, MachineOptions);
 machine.start();
 ```
@@ -45,50 +50,67 @@ The CLI and Pico examples show different loading strategies: the CLI loads a
 package for a desktop process, while Pico can load from an SD card or embed a
 calendar in firmware.
 
+For embedded SPI storage, enable `nineto5-host`'s `embedded` feature and use
+`nineto5_host::spi::{SpiMemory, SpiZeroMemory, SdMemory}`. These backends
+implement the language crate's `Memory` trait; SPI and SD-card support is a
+host concern, so `nineto5-lang` has no SPI module or embedded SPI feature.
+
 ## 3. Implement host services
 
-`SyscallHandlerBuilder` needs an I/O service, a GPIO service, and a time
-service. Implement the traits that match the host's capabilities:
+`BuiltinSyscallHandlerBuilder` needs print, read, GPIO, and time services.
+Implement the service traits from `nineto5_host::syscall` that match the host's
+capabilities:
 
-- `IoService` provides typed value output, input, unread, flush, and optional
-  trace/error reporting. Return `IoReadError::NoInput` when input may arrive
-  later; the machine can wait and resume. Use `Eof` for a permanent end of
-  input.
+- `PrintService` formats typed values and handles trace output; `ReadService`
+  provides input and unread. Return `IoReadError::NoInput` when input may
+  arrive later; the machine can wait and resume. Use `Eof` for permanent end
+  of input.
 - `GpioService` reads and writes numbered pins. `NullGpioService` reads low
   and ignores writes. `HalGpioService` is a generic adapter when the host uses
   `embedded-hal` pins; the host still chooses its concrete pin type and array.
-- `TimeService` supplies sleep, wall-clock time, and monotonic milliseconds as
-  needed. `DefaultTimeService` selects the standard service with `std` and the
-  null service without it. Embedded hosts commonly provide their own clock.
+- `TimeService` supplies sleep, local wall-clock seconds since midnight, and
+  monotonic milliseconds as needed. `DefaultTimeService` selects the standard
+  service with `std` and the null service without it. Embedded hosts commonly
+  provide their own clock value through `local_seconds_since_midnight`.
 
-Construct the language handler with the builder. The builder takes owned
-services, so they do not need to implement `Clone`:
+Construct the shared builtin handler with the builder. The builder takes
+owned services, so they do not need to implement `Clone`:
 
-```rust,ignore
-let language = SyscallHandlerBuilder::default()
-    .io_service(io_service)
+```rust
+let builtins = BuiltinSyscallHandlerBuilder::default()
+    .print_service(print_service)
+    .read_service(read_service)
     .gpio_service(gpio_service)
     .time_service(time_service)
     .build()?;
 ```
 
-If the host does not support a service, use `NullIoService`,
-`NullGpioService`, or `NullTimeService` as appropriate. These keep the service
-interface explicit while providing the documented no-device behavior.
+If the host does not support a service, use `NullPrintService`,
+`NullReadService`, `NullGpioService`, or `NullTimeService` as appropriate.
+These keep the service interface explicit while providing the documented
+no-device behavior.
 
 ## 4. Add host-specific syscalls when needed
 
-Most hosts can use the language `SyscallHandler` directly. If the host needs
-additional syscall IDs, wrap it in a host handler. Check the host's IDs first,
-then delegate unknown IDs to the language handler so built-ins continue to
-work:
+The language crate defines the small `SyscallHandler` dispatch contract. The
+`nineto5-host` crate owns the standard `Syscall` ID enum, builtin handler, and
+service traits. The `nineto5-host` `sck` feature provides the matching
+source mapping and type configuration. SCK itself has no builtin syscall list:
+source names, numeric IDs, and stack contracts come from the host. When
+compiling with SCK, pass the same mapping whose IDs your runtime handler
+implements. Start with `nineto5_host::compiler::builtin_syscall_mapping()` and
+extend or change it as needed. A host that adds IDs can wrap the shared
+handler; check host IDs first, then delegate unknown IDs so the builtins
+continue to work:
 
-```rust,ignore
-struct HostSyscalls<I, G, T> {
-    language: SyscallHandler<I, G, T>,
+```rust
+struct HostSyscalls<P, R, G, T> {
+    builtins: BuiltinSyscallHandler<P, R, G, T>,
 }
 
-impl<I: IoService, G: GpioService, T: TimeService> HostSyscalls<I, G, T> {
+impl<P: PrintService, R: ReadService, G: GpioService, T: TimeService>
+    HostSyscalls<P, R, G, T>
+{
     fn dispatch<M: Memory>(
         &self,
         id: U14,
@@ -97,7 +119,7 @@ impl<I: IoService, G: GpioService, T: TimeService> HostSyscalls<I, G, T> {
         if let Some(result) = self.dispatch_extra(id, machine)? {
             return Ok(Some(result));
         }
-        self.language.dispatch(id, machine)
+        self.builtins.dispatch(id, machine)
     }
 
     fn dispatch_extra<M: Memory>(
@@ -110,9 +132,11 @@ impl<I: IoService, G: GpioService, T: TimeService> HostSyscalls<I, G, T> {
 }
 ```
 
-For each custom syscall, document its numeric ID and the typed values it
-expects on or leaves on the machine data stack. Choose IDs that do not collide
-with the language's built-ins or other host extensions.
+For each custom syscall, define its source name, numeric ID, stack contract,
+and runtime behavior together. `SyscallMapping::insert_typed` declares
+consumed input and output types; `insert_effect` also supports peeked inputs
+and unconstrained values. Give each ID one consistent contract, and avoid
+collisions with IDs handled by the selected runtime dispatcher.
 
 ## 5. Run, dispatch, and resume
 
@@ -121,7 +145,7 @@ host handler and pass its result back to the machine with the same ID. Also
 handle task-root returns, input waits, halts, pauses, and errors according to
 the host's UI or device model:
 
-```rust,ignore
+```rust
 loop {
     machine.run();
     match machine.status {
@@ -164,7 +188,7 @@ complete:
 - Calendar loading matches the selected memory size and preserves writable
   memory behavior.
 - Every `DispatchRequired(id)` is handled and completed exactly once.
-- Unknown custom IDs fall back to the language handler; truly unknown IDs
+- Unknown custom IDs fall back to the builtin handler; truly unknown IDs
   surface as runtime errors.
 - Input waits resume only when input is available, and asynchronous syscalls
   do not resume before their result is ready.

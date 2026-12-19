@@ -321,6 +321,7 @@ fn cursor_date_label(day: i64) -> String {
 }
 
 /// Split `s` into lines of at most `width` Unicode scalars (terminal cells ≈ chars).
+#[cfg(test)]
 fn wrap_chars(s: &str, width: usize) -> Vec<String> {
     let width = width.max(1);
     let chars: Vec<char> = s.chars().collect();

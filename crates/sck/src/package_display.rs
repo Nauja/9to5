@@ -1,22 +1,19 @@
 //! Display-oriented helpers for compiled packages.
 
-use nineto5_core::{CalendarDay, U14, U7, U7_MAX};
-use nineto5_lang::{Label, Memory, Package};
+use nineto5_core::{u14, u7, U7_MAX};
+use nineto5_lang::{Memory, Package};
 
 /// Convenience operations used by SCK metadata views and diagnostics.
 pub trait PackageDisplay {
-    fn get_byte(&self, day: i32) -> U7;
-    fn get_day(&self, day: i32) -> Option<U14>;
-    fn schedule(&self) -> &nineto5_lang::Schedule;
+    fn get_byte(&self, day: i32) -> u7;
+    fn get_day(&self, day: i32) -> Option<u14>;
     fn schedule_named(&self, name: &str) -> Option<&nineto5_lang::Schedule>;
-    fn label_index(&self, qualified_name: &str) -> Option<CalendarDay>;
-    fn label_named(&self, qualified_name: &str) -> Option<Label>;
     fn label_placements(&self) -> Vec<(u32, String, i32)>;
     fn label_location(&self, name: &str) -> Option<(u32, i32)>;
 }
 
 impl PackageDisplay for Package {
-    fn get_byte(&self, day: i32) -> U7 {
+    fn get_byte(&self, day: i32) -> u7 {
         if day < 0 {
             return 0;
         }
@@ -30,19 +27,12 @@ impl PackageDisplay for Package {
         }
         self.rom
             .get(day)
-            .map(|word| (word & U14::from(U7_MAX)) as U7)
+            .map(|word| (word & u14::from(U7_MAX)) as u7)
             .unwrap_or(0)
     }
 
-    fn get_day(&self, _day: i32) -> Option<U14> {
+    fn get_day(&self, _day: i32) -> Option<u14> {
         None
-    }
-
-    fn schedule(&self) -> &nineto5_lang::Schedule {
-        self.source_map
-            .schedules
-            .get(self.source_map.entry as usize)
-            .expect("entry schedule is not loaded")
     }
 
     fn schedule_named(&self, name: &str) -> Option<&nineto5_lang::Schedule> {
@@ -50,18 +40,6 @@ impl PackageDisplay for Package {
             .schedules
             .iter()
             .find(|schedule| schedule.header.name.as_deref() == Some(name))
-    }
-
-    fn label_index(&self, qualified_name: &str) -> Option<CalendarDay> {
-        self.source_map
-            .labels
-            .iter()
-            .find_map(|(index, label)| (label.name == qualified_name).then_some(*index))
-    }
-
-    fn label_named(&self, qualified_name: &str) -> Option<Label> {
-        self.label_index(qualified_name)
-            .and_then(|index| self.get_label(index).ok())
     }
 
     fn label_placements(&self) -> Vec<(u32, String, i32)> {

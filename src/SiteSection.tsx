@@ -2,7 +2,6 @@ import type { ReactNode } from 'react';
 import styles from '../styles/Home.module.css';
 
 export function SiteSection({
-  as = 'section',
   id,
   className,
   title,
@@ -11,7 +10,6 @@ export function SiteSection({
   ariaLabelledBy,
   children,
 }: {
-  as?: 'section' | 'article';
   id?: string;
   className?: string;
   title: string;
@@ -23,10 +21,8 @@ export function SiteSection({
   const heading = <h2 id={titleId} className={styles.siteSectionTitle}>{title}</h2>;
   const renderContent = typeof children === 'function';
   const content = renderContent ? children(heading) : children;
-  const Element = as;
-
   return (
-    <Element
+    <article
       id={id}
       className={[styles.siteSection, className].filter(Boolean).join(' ')}
       aria-label={ariaLabel}
@@ -34,6 +30,6 @@ export function SiteSection({
     >
       {!renderContent && heading}
       {content}
-    </Element>
+    </article>
   );
 }

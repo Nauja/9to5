@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import type { GetStaticPaths, GetStaticProps } from 'next';
 import { DocumentationPage } from '../../src/docs/DocumentationPage';
-import { renderMarkdown, type MarkdownDocument } from '../../src/docs/markdown';
+import { markdownMetadata, type MarkdownDocument } from '../../src/docs/markdown';
 
 type PageProps = {
   documents: MarkdownDocument[];
@@ -14,11 +14,9 @@ const examplesRoot = path.join(process.cwd(), 'public', 'examples');
 
 function renderDocument(slug: string, file: string): MarkdownDocument {
   const sourceExamples: NonNullable<MarkdownDocument['sourceExamples']> = [];
-  const playerEmbeds: NonNullable<MarkdownDocument['playerEmbeds']> = [];
-  const sourceExampleIndices = new Map<string, number>();
-  const sourceExampleIndex = (filename: string) => {
-    const existing = sourceExampleIndices.get(filename);
-    if (existing !== undefined) return existing;
+  const sourceExamplePaths = new Set<string>();
+  const readSourceExample = (filename: string) => {
+    if (sourceExamplePaths.has(filename)) return;
     const docsFilename = filename.startsWith('docs/') ? filename.slice('docs/'.length) : filename;
     const docsPath = path.join(docsRoot, docsFilename);
     const sourcePath = filename.startsWith('guide/')
@@ -27,45 +25,19 @@ function renderDocument(slug: string, file: string): MarkdownDocument {
         ? docsPath
         : path.join(examplesRoot, filename);
     const source = fs.readFileSync(sourcePath, 'utf8').trimEnd();
-    const index = sourceExamples.push({ filename: path.basename(filename), source }) - 1;
-    sourceExampleIndices.set(filename, index);
-    return index;
+    sourceExamples.push({ path: filename, filename: path.basename(filename), source });
+    sourceExamplePaths.add(filename);
   };
-  const markdown = fs
-    .readFileSync(file, 'utf8')
-    .replace(/<!-- working-hour-calendar -->/g, '\n\nDOC_WORKING_HOUR_CALENDAR\n\n')
-    .replace(
-      /<!-- example: ((?:[\w-]+\/)*[\w-]+\.9t5) -->/g,
-      (_marker, filename: string) => {
-        const index = sourceExampleIndex(filename);
-        return `\n\nDOC_SOURCE_EXAMPLE_${index}\n\n`;
-      },
-    )
-    .replace(
-      /<!-- source: ((?:[\w-]+\/)*[\w-]+\.9t5) -->/g,
-      (_marker, filename: string) => {
-        const index = sourceExampleIndex(filename);
-        return `\n\nDOC_SOURCE_EMBED_${index}\n\n`;
-      },
-    )
-    .replace(
-      /<!-- player-embed: (\/embed\/player\/\?[\w%&=./-]+) -->/g,
-      (_marker, embedPath: string) => {
-        const index = playerEmbeds.push({ path: embedPath, title: '9to5 player embed' }) - 1;
-        return `\n\nDOC_PLAYER_EMBED_${index}\n\n`;
-      },
-    );
-  const document = renderMarkdown(slug, markdown);
+  const markdown = fs.readFileSync(file, 'utf8');
+  for (const match of markdown.matchAll(/::source-example\{src="((?:[\w-]+\/)*[\w-]+\.9t5)"\}/g)) {
+    readSourceExample(match[1]);
+  }
+  const metadata = markdownMetadata(slug, markdown);
   return {
-    ...document,
-    html: document.html
-      .replace(/<p>DOC_SOURCE_EXAMPLE_(\d+)<\/p>/g, '<div data-source-example="$1"></div>')
-      .replace(/<p>DOC_SOURCE_EMBED_(\d+)<\/p>/g, '<div data-source-embed="$1"></div>')
-      .replace(/<p>DOC_PLAYER_EMBED_(\d+)<\/p>/g, '<div data-player-embed="$1"></div>')
-      .replace(/<p>DOC_CODE_SNIPPET_(\d+)<\/p>/g, '<div data-code-snippet="$1"></div>')
-      .replace(/<p>DOC_WORKING_HOUR_CALENDAR<\/p>/g, '<div data-working-hour-calendar></div>'),
+    slug,
+    ...metadata,
+    markdown,
     sourceExamples,
-    playerEmbeds,
   };
 }
 

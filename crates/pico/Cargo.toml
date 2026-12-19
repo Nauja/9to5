@@ -1,12 +1,15 @@
 [package]
 name = "nineto5-pico"
-version = "0.2.1"
+version = "0.3.0"
 edition.workspace = true
 license.workspace = true
 documentation = "https://docs.rs/nineto5-pico"
 homepage.workspace = true
 repository.workspace = true
 description = "9to5 runtime and hardware services for RP2040"
+readme = "README.md"
+keywords = ["9to5", "rp2040", "pico", "embedded"]
+categories = ["embedded", "hardware-support"]
 build = "build.rs"
 
 [[bin]]
@@ -30,17 +33,19 @@ firmware = [
 # Embed a compiled calendar package in flash and initialize matching SRAM
 # storage from it instead of mounting an SD card at startup.
 embedded-calendar = ["firmware"]
-# Read UTC time from a DS3231-compatible RTC over I2C0 on GP4/GP5 by default.
+# Read configured wall-clock time from a DS3231-compatible RTC over I2C0 by default.
 rtc-clock = ["firmware"]
 # Use the GP20/GP21 I2C terminal on the Pimoroni Pico Explorer Base.
 pimoroni = ["firmware"]
 
 [dependencies]
-embedded-hal = { version = "1.0", default-features = false, optional = true }
+embedded-hal = { workspace = true, optional = true }
 embedded-hal-bus = { version = "0.3", default-features = false, optional = true }
-embedded-sdmmc = { version = "0.8.1", default-features = false, optional = true }
+embedded-sdmmc = { workspace = true, optional = true }
 nineto5-core.workspace = true
-nineto5-lang = { workspace = true, features = ["embedded"] }
+nineto5-lang.workspace = true
+nineto5-cli = { workspace = true, features = ["embedded"] }
+nineto5-host = { workspace = true, default-features = false, features = ["embedded"] }
 cortex-m = { version = "0.7.7", optional = true }
 cortex-m-rt = { version = "0.7.5", optional = true }
 embedded-alloc = { version = "0.7", optional = true }
@@ -50,4 +55,5 @@ rp2040-hal = { version = "0.12", default-features = false, features = ["critical
 
 [build-dependencies]
 nineto5-sck = { workspace = true, features = ["packer"] }
+nineto5-host = { workspace = true, default-features = false, features = ["sck"] }
 

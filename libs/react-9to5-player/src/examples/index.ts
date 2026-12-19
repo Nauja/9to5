@@ -5,7 +5,6 @@ import type { CalendarState } from '../calendar';
 import {
   dayFromYMD,
   dayOf,
-  hostToUnixDay,
   weekdayOf,
 } from '../calendar';
 import { projectCalendar, shiftEntryCalendar } from '../calendar/projectCalendar';
@@ -76,7 +75,11 @@ function parseToday(value: unknown): number | undefined {
   if (!match) throw new ParseScheduleError(`invalid today: header: ${String(value)}`);
   const month = MONTHS.indexOf(match[2].toLowerCase());
   if (month < 0) throw new ParseScheduleError(`invalid today: header: ${String(value)}`);
-  return dayFromYMD(Number(match[3]), month, Number(match[1]));
+  const day = dayFromYMD(Number(match[3]), month, Number(match[1]));
+  if (day < 0) {
+    throw new ParseScheduleError('today must be on or after 1970-01-01');
+  }
+  return day;
 }
 
 function labelsToEntries(
@@ -118,7 +121,7 @@ function dayBytesFromCalendar(calendar: CalendarPackage): [number, number][] {
     const sourceDay = calendar.source_map.days[compiledDayKey]?.slots
       .find((slot) => slot.instruction !== 0)?.source.source_day ??
       calendar.source_map.compiled_to_source_day[compiledDayKey] ?? compiledDay;
-    if (byte !== 0) out.push([hostToUnixDay(sourceDay), byte]);
+    if (byte !== 0) out.push([sourceDay, byte]);
   }
   return out;
 }

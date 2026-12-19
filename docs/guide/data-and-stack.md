@@ -31,7 +31,7 @@ with a comparison against 0. On return, the original comparison is restored:
 since `Value` is 3, the program prints `L`. Without saving the compare register
 in the return frame, it would compare against 0 and print `H` instead.
 
-<!-- example: docs/data-and-stack/compare-register.9t5 -->
+::source-example{src="docs/data-and-stack/compare-register.9t5"}
 
 ## Normal stack
 
@@ -42,17 +42,20 @@ type-table index, followed by the value's payload bytes. `unshelve` reads the
 type index, uses the type table to determine the payload span, and converts the
 value to the destination type.
 
+That prefix exists only on the normal stack. Values stored at RAM labels begin
+at their payload byte; the label-type table supplies their type.
+
 `shelve` pushes a value together with its type index. Numeric values can
 therefore be shelved with one integer type and unshelved into another without
 manually packing or unpacking their cells. Operations that depend on width or
 signedness use the destination label's type; untyped addresses use the default
 `u7` integer behavior.
 
-After a value is consumed, the machine clears its type-index byte before
-advancing `SP`.
+After a value is consumed, the machine advances `SP` past its type-index byte
+and payload.
 
 Integer operation width and signedness come from the data pointer's
-`CalendarValueType`, defaulting to `u7`. `peek` reads one input character and
+`CalendarTypeDescriptor`, defaulting to `u7`. `peek` reads one input character and
 pushes it as a `char` while returning it to the input stream for the next read.
 A reference value (`&address`) resolves the complete label/record path and
 produces its RAM byte address as `u14` for a value label. Code labels remain

@@ -4,6 +4,9 @@
 pub const U7_MAX: u8 = 0x7f;
 
 /// A 7-bit value stored in a native 8-bit integer.
-pub type U7 = u8;
-/// A 7-bit character value stored in one calendar cell.
-pub type Char = U7;
+#[allow(non_camel_case_types)]
+pub type u7 = u8;
+
+/// A seven-bit ASCII character stored in one calendar cell.
+#[allow(non_camel_case_types)]
+pub type asciichar = u7;

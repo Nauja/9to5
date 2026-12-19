@@ -14,9 +14,47 @@ use super::address::address_parser;
 use super::util::{keyword, keyword_ws, parse_rewind, rich_to_parse_error, ws, ws_opt, PErr};
 use super::value::value_parser;
 
-/// Expected argument forms for an instruction keyword (for semantic parse errors).
-/// Returns `None` for unknown words.
-pub(crate) fn instruction_expected_args(keyword: &str) -> Option<&'static str> {
+/// Top-level instruction words and modifiers offered by editor completions.
+///
+/// Keep this list alongside the parser's instruction grammar so language
+/// clients do not need to maintain a separate keyword catalog.
+pub const INSTRUCTION_COMPLETION_KEYWORDS: &[&str] = &[
+    "on",
+    "book",
+    "overbook",
+    "underbook",
+    "recur",
+    "settle",
+    "inc",
+    "dec",
+    "compare",
+    "dispatch",
+    "free",
+    "merge",
+    "shift",
+    "halt",
+    "return",
+    "handoff",
+    "consult",
+    "swap",
+    "shelve",
+    "unshelve",
+    "discard",
+    "not",
+    "flip",
+    "only-or",
+    "only-and",
+    "roll",
+    "by",
+    "if",
+    "as",
+    "record",
+];
+
+/// Expected argument forms for an instruction keyword.
+///
+/// Returns `None` for words that are not standalone instructions or modifiers.
+pub fn instruction_expected_args(keyword: &str) -> Option<&'static str> {
     Some(match keyword {
         "on" => "an address or signed day offset",
         "book" => "nothing, not or flip with an optional value/address, a value, or an address",
@@ -26,7 +64,7 @@ pub(crate) fn instruction_expected_args(keyword: &str) -> Option<&'static str> {
         "inc" => "an address",
         "dec" => "an address",
         "compare" => "a value or address",
-        "dispatch" => "nothing, or a syscall name",
+        "dispatch" => "a syscall name or an address",
         "merge" => "an optional only-or/only-and modifier and a value or address",
         "shift" => "nothing, roll, or by <value|address>",
         "halt" | "return" => "nothing, or if <relation> [value|address], true, or false",
@@ -164,10 +202,12 @@ where
         unshelve_parser(),
         // Unknown lowercase words are syscall names. Keep this fallback last
         // so it cannot capture built-in instructions such as `shelve` first.
-        super::value::syscall_parser().map(|syscall| Instruction::Dispatch {
-            syscall: Some(syscall),
-            at: None,
-        }),
+        super::value::syscall_parser()
+            .filter(|name| instruction_expected_args(name).is_none())
+            .map(|syscall| Instruction::Dispatch {
+                syscall: Some(syscall),
+                at: None,
+            }),
     ))
 }
 

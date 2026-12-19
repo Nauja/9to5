@@ -20,7 +20,10 @@ mod tests;
 pub use address::parse_address;
 pub use body::{is_record_field_type_name, parse_schedule_body};
 pub use error::{OwnedRich, ParseError, ParseResult};
-pub use instructions::{parse_combine_mode, parse_instruction};
+pub use instructions::{
+    instruction_expected_args, parse_combine_mode, parse_instruction,
+    INSTRUCTION_COMPLETION_KEYWORDS,
+};
 pub use schedule::{parse_schedule, parse_schedule_header};
 pub use time::parse_time;
 pub use util::is_label_name;

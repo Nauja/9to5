@@ -702,42 +702,6 @@ body {
   border-right: none;
 }
 
-/* Library-owned days (the locked pre-1970 region) read as fixed, system-supplied memory. */
-.dh-label.dh-library {
-  background: var(--navy);
-}
-
-.wg-dayhead.library-owned {
-  background: repeating-linear-gradient(
-    -45deg,
-    color-mix(in srgb, var(--navy) 8%, transparent),
-    color-mix(in srgb, var(--navy) 8%, transparent) 6px,
-    transparent 6px,
-    transparent 12px
-  );
-  cursor: not-allowed;
-}
-
-.wg-cell.library-owned {
-  background: color-mix(in srgb, var(--navy) 6%, transparent);
-  cursor: not-allowed;
-}
-
-.wg-cell.library-owned:hover {
-  background: color-mix(in srgb, var(--navy) 6%, transparent);
-}
-
-.wg-cell.library-owned .evt {
-  cursor: not-allowed;
-  opacity: 0.85;
-}
-
-.month-cell.library-owned,
-.yg-cell.library-owned {
-  background: color-mix(in srgb, var(--navy) 8%, transparent);
-  cursor: not-allowed;
-}
-
 /* Libraries modal */
 .lib-intro {
   font-size: 12px;

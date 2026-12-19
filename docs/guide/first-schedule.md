@@ -15,7 +15,7 @@ can run it as `9to5`.
 
 Create a file named `hello.9t5` and put this source in it:
 
-<!-- example: hello.9t5 -->
+::source-example{src="hello.9t5"}
 
 This schedule needs no YAML front matter or explicit entry point: execution
 starts at its first instruction. `Message` stores the string in a typed

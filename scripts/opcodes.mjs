@@ -437,7 +437,7 @@ const ARITHMETIC_SYSCALLS = [
 ];
 
 /** Built-ins shared with the language server (ID → grammar name → effect). */
-const DISPATCH_SYSCALLS = JSON.parse(readFileSync(join(root, "crates/cli/src/builtin_syscalls.json"), "utf8"));
+const DISPATCH_SYSCALLS = JSON.parse(readFileSync(join(root, "crates/host/src/syscall/builtin_syscalls.json"), "utf8"));
 
 const SYSCALL_STACK_SCHEMAS = {
   div: ["dividend (integer), divisor (integer)", "quotient (u14), remainder (u14; top)"],
@@ -504,7 +504,7 @@ const SYSCALL_STACK_SCHEMAS = {
   gpioget: ["pin (u7)", "state (bool; low = false; high = true)"],
   gpioset: ["pin (u7), state (bool)", "—"],
   gpiorelease: ["pin (u7)", "—"],
-  time: ["—", "second (BCD u7), minute (BCD u7), hour (BCD u7)"],
+  time: ["—", "Bcd record [second / minute / hour; each field BCD u7]"],
   millis: ["—", "low 14 bits (u14), high 14 bits (u14)"],
   iadd: ["X, Y (integer values)", "i14"],
   uadd: ["X, Y (integer values)", "u14"],
@@ -632,7 +632,7 @@ function renderSyscallTable() {
           ? `<span class="stack-cell stack-empty">—</span>`
           : items.split(", ").map((item) => `<span class="stack-cell"><code>${escapeHtml(item)}</code></span>`).join("");
         const icon = `<span class="syscall-icon${names.length > 1 ? " syscall-icon-pair" : ""}" aria-hidden="true">${names.map((iconName) => `<img src="${escapeHtml(syscallIconPath(iconName))}" alt="">`).join("")}</span>`;
-        const timeBits = name === "time" ? `<p class="description">Each component occupies one 7-bit value: bits 6–4 hold the BCD tens digit and bits 3–0 hold the BCD ones digit.</p><pre class="time-bits"><code>                high / tens  low / ones
+        const timeBits = name === "time" ? `<p class="description">The built-in Bcd record (host tag 12) has u7 fields in second, minute, hour layout order. Each field uses bits 6–4 for the BCD tens digit and bits 3–0 for the ones digit.</p><pre class="time-bits"><code>                high / tens  low / ones
 bit position:      6 5 4  |  3 2 1 0
 hour (HH):         H H H  |  H H H H
 minute (MM):       M M M  |  M M M M

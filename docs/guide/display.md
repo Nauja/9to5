@@ -20,11 +20,16 @@ request pending while waiting for a device or other asynchronous operation.
 Task-root returns use the same host boundary through
 `MachineStatus::TaskRootReturnRequired`.
 
-Built-in syscalls use `IoService` for typed printing, input, flushing, and
-stack traces. A host that adds syscall IDs can wrap the language
-`SyscallHandler`: try the host's IDs first, then delegate unrecognized IDs to
-the language handler. The host can provide `GpioService` for the GPIO
-instructions and `TimeService` for clock and delay behavior. For a custom
+Built-in syscall behavior, the `Syscall` ID enum, and service traits live in
+the `nineto5-host` crate; Pico and WebAssembly reuse that implementation with
+platform-specific service adapters. `nineto5-lang` only defines the dispatch
+contract. SCK accepts syscall names, IDs, and stack contracts from its host.
+The host crate provides a mapping for its shared builtins through
+`nineto5_host::compiler::builtin_syscall_mapping()`. A host that adds syscall IDs can wrap
+`BuiltinSyscallHandler`: try the host's IDs first, then delegate unrecognized
+IDs to the builtin handler. The compile-time mapping and runtime dispatcher
+must agree on IDs and stack behavior. The host can provide `GpioService` for
+the GPIO instructions and `TimeService` for clock and delay behavior. For a custom
 display or other device API, the host defines the syscall numbers and stack
 argument layout, then implements those operations in its handler. The graphics
 buffer, presentation timing, and input polling belong to that host.
@@ -62,7 +67,8 @@ embedded build selects a fixed runtime calendar profile from the package,
 copies its ROM image and dedicated RAM into SRAM at startup, and executes
 there. The `4k`, `8k`, `16k`, and `32k` profiles
 give the profile name as total storage. Base profiles allocate 80% to ROM,
-and `ram` profiles split it evenly. See
+and larger `ram` profiles split it evenly. The `128` profile is rebalanced to
+fit its required type table. See
 [Run on the Pico](run-on-the-pico.md) for build, flash, and serial-monitor
 instructions.
 
