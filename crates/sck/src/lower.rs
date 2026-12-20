@@ -625,7 +625,23 @@ pub fn lower_instruction_with_record_fields_and_extra_and_syscalls_and_reference
             };
             match source {
                 MergeSource::Value(v) => {
-                    value_or_addr(&v, label, syscall, field, reference_type, small, imm, ext)
+                    match &v {
+                        ValueExpr::Int(value) if *value <= u14::from(U7_MAX) => {
+                            // Merge converts the operand to the destination type, so a small
+                            // unsigned value can use the inline seven-bit immediate form.
+                            BytecodeSlot::new(small(*value as asciichar))
+                        }
+                        _ => value_or_addr(
+                            &v,
+                            label,
+                            syscall,
+                            field,
+                            reference_type,
+                            small,
+                            imm,
+                            ext,
+                        ),
+                    }
                 }
                 MergeSource::Address(a) => address(&a, label, syscall, field, imm, ext),
             }

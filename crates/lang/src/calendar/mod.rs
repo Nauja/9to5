@@ -269,6 +269,10 @@ impl<R: Memory, M: Memory> Memory for CalendarRomRam<R, M> {
         self.ram.read_ram_byte(address)
     }
 
+    fn read_ram_word(&self, address: u14) -> Result<u14, MemoryError> {
+        self.ram.read_ram_word(address)
+    }
+
     fn start_address(&self) -> u14 {
         self.rom.start_address()
     }
@@ -295,6 +299,19 @@ impl<R: Memory, M: Memory> Memory for CalendarRomRam<R, M> {
 
     fn clear_ram_range(&mut self, start: u14, count: usize) -> Result<(), MemoryError> {
         self.ram.clear_ram_range(start, count)
+    }
+
+    fn clear_ram_bits(&mut self, start: u14, masks: &[u7]) -> Result<(), MemoryError> {
+        self.ram.clear_ram_bits(start, masks)
+    }
+
+    fn copy_ram_range(
+        &mut self,
+        source: u14,
+        destination: u14,
+        count: usize,
+    ) -> Result<(), MemoryError> {
+        self.ram.copy_ram_range(source, destination, count)
     }
 
     fn get_type(&self, index: CalendarTypeIndex) -> Result<&CalendarTypeDescriptor, MemoryError> {

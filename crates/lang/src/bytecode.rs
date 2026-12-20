@@ -551,8 +551,14 @@ impl Bytecode {
 
     /// Rebuild an opcode from its direct u14 ID and optional separate argument.
     pub fn from_opcode_words(id: u14, argument: Option<u14>) -> Option<Self> {
-        let tag = u8::try_from(id).ok()?;
         let has_argument = Self::opcode_has_argument(id);
+        Self::from_opcode_parts(id, argument, has_argument)
+    }
+
+    /// Validate and construct an opcode after the caller has determined
+    /// whether this opcode carries an argument.
+    fn from_opcode_parts(id: u14, argument: Option<u14>, has_argument: bool) -> Option<Self> {
+        let tag = u8::try_from(id).ok()?;
         let value = match (has_argument, argument) {
             (true, Some(value)) if value <= u8::MAX.into() => value as u8,
             (false, None) => 0,
@@ -597,14 +603,15 @@ impl Bytecode {
         }
         let id = word & u14::from(U7_MAX);
         let argument = (word >> 7) & u14::from(U7_MAX);
-        let argument = if Self::opcode_has_argument(id) {
+        let has_argument = Self::opcode_has_argument(id);
+        let argument = if has_argument {
             Some(u14::from(argument))
         } else if argument == 0 {
             None
         } else {
             return None;
         };
-        Self::from_opcode_words(id, argument)
+        Self::from_opcode_parts(id, argument, has_argument)
     }
 
     pub fn extended_kind(self) -> Option<ExtendedArgKind> {

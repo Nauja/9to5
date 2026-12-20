@@ -34,6 +34,9 @@ where
             output.write_str(" is too large for the available stack in unshelve as")
         }
         Syscall { id } => write!(output, "syscall {id} failed"),
+        InvalidSyscallArgument { syscall_id, value } => {
+            write!(output, "syscall {syscall_id} received invalid argument value {value}")
+        }
         UnknownSyscall { id } => write!(output, "unknown syscall {id}"),
         ExpectedTypeOnStack {
             syscall_id,

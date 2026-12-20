@@ -33,15 +33,37 @@ struct Resolved {
 struct RuntimeInstruction {
     bytecode: Bytecode,
     operand: Option<u14>,
+    immediate_kind: Option<ImmediateArgKind>,
+    extended_kind: Option<ExtendedArgKind>,
+    small_label_index: Option<u7>,
+    branch_info: Option<(BranchCondition, bool)>,
+    has_branch_expression: bool,
 }
 
 impl RuntimeInstruction {
+    fn new(bytecode: Bytecode) -> Self {
+        Self {
+            bytecode,
+            operand: None,
+            immediate_kind: bytecode.immediate_kind(),
+            extended_kind: bytecode.extended_kind(),
+            small_label_index: bytecode.small_label_index(),
+            branch_info: bytecode.branch_info(),
+            has_branch_expression: bytecode.has_branch_expression(),
+        }
+    }
+
+    fn has_operand(self) -> bool {
+        self.extended_kind.is_some()
+            || self.immediate_kind.is_some() && self.small_label_index.is_none()
+    }
+
     fn label_base(self) -> Option<LabelBase> {
-        if let Some(index) = self.bytecode.small_label_index() {
+        if let Some(index) = self.small_label_index {
             return Some(LabelBase::new(u14::from(index)));
         }
-        (self.bytecode.immediate_kind() == Some(ImmediateArgKind::Label)
-            || self.bytecode.extended_kind() == Some(ExtendedArgKind::RecordField))
+        (self.immediate_kind == Some(ImmediateArgKind::Label)
+            || self.extended_kind == Some(ExtendedArgKind::RecordField))
         .then(|| self.operand.map(LabelBase::from_fields))?
     }
 
@@ -59,7 +81,7 @@ impl RuntimeInstruction {
             return Some(Numeric::Char(crate::types::Char { value }));
         }
         let raw = self.operand?;
-        match self.bytecode.immediate_kind()? {
+        match self.immediate_kind? {
             ImmediateArgKind::U14 => Some(Numeric::U14(crate::types::U14 { value: raw })),
             ImmediateArgKind::Type => None,
             ImmediateArgKind::I14 => Some(Numeric::I14(crate::types::I14 {
@@ -114,6 +136,8 @@ pub enum MachineError {
     UnshelveAsTypeTooLargeForStack { type_index: u14 },
     #[error("syscall {id} failed")]
     Syscall { id: u14 },
+    #[error("syscall {syscall_id} received invalid argument value {value}")]
+    InvalidSyscallArgument { syscall_id: u14, value: u14 },
     #[error("unknown syscall {id}")]
     UnknownSyscall { id: u14 },
     #[error("syscall {syscall_id} expected {expected_type:?} on the stack, got {actual_type:?}")]
@@ -397,6 +421,9 @@ impl<M: Memory> Machine<M> {
         }
         let flow = result
             .map_err(|error| match error {
+                mismatch @ MachineError::StackOverflow => mismatch,
+                mismatch @ MachineError::StackUnderflow => mismatch,
+                mismatch @ MachineError::InvalidSyscallArgument { .. } => mismatch,
                 mismatch @ MachineError::ExpectedTypeOnStack { .. } => mismatch,
                 mismatch @ MachineError::TypeMismatch { .. } => mismatch,
                 mismatch @ MachineError::ExpectedTypeCategory { .. } => mismatch,
@@ -940,6 +967,10 @@ impl<M: Memory> Memory for Machine<M> {
         self.memory.read_rom_word(index)
     }
 
+    fn read_ram_word(&self, address: u14) -> Result<u14, crate::MemoryError> {
+        self.memory.read_ram_word(address)
+    }
+
     fn read_ram_byte(&self, address: u14) -> Result<u7, crate::MemoryError> {
         self.memory.read_ram_byte(address)
     }
@@ -954,6 +985,23 @@ impl<M: Memory> Memory for Machine<M> {
 
     fn write_ram_bytes(&mut self, start: u14, values: &[u7]) -> Result<(), crate::MemoryError> {
         self.memory.write_ram_bytes(start, values)
+    }
+
+    fn clear_ram_range(&mut self, start: u14, count: usize) -> Result<(), crate::MemoryError> {
+        self.memory.clear_ram_range(start, count)
+    }
+
+    fn clear_ram_bits(&mut self, start: u14, masks: &[u7]) -> Result<(), crate::MemoryError> {
+        self.memory.clear_ram_bits(start, masks)
+    }
+
+    fn copy_ram_range(
+        &mut self,
+        source: u14,
+        destination: u14,
+        count: usize,
+    ) -> Result<(), crate::MemoryError> {
+        self.memory.copy_ram_range(source, destination, count)
     }
 }
 
@@ -1464,7 +1512,7 @@ impl<M: Memory> Machine<M> {
         let base = slot.label_base().expect("record opcode has base operand");
         let source = self.record_path_target(base.get(), cursor)?;
 
-        if opcode.has_branch_expression() {
+        if slot.has_branch_expression {
             let expression = read_branch_expression(self, cursor)
                 .ok_or(MachineError::InvalidInstructionEncoding)?;
             let branch_record_target = if expression.has_record_field() {
@@ -1485,7 +1533,7 @@ impl<M: Memory> Machine<M> {
             return Ok(());
         }
         self.set_next_instruction_pointer(*cursor)?;
-        if let Some((condition, consult)) = opcode.branch_info() {
+        if let Some((condition, consult)) = slot.branch_info {
             let branch = if condition == BranchCondition::Always {
                 BranchCond::Always
             } else {
@@ -1628,13 +1676,13 @@ impl<M: Memory> Machine<M> {
     ) -> Result<(), MachineError> {
         use Bytecode as B;
         let mut opcode = slot.bytecode;
-        let kind = opcode.extended_kind();
+        let kind = slot.extended_kind;
         let operand = slot.operand;
         if kind == Some(ExtendedArgKind::RecordField) {
             return self.execute_record_field(slot, here, cursor);
         }
 
-        if opcode.has_branch_expression() {
+        if slot.has_branch_expression {
             let expression = read_branch_expression(self, cursor)
                 .ok_or(MachineError::InvalidInstructionEncoding)?;
             let branch_record_target = if expression.has_record_field() {
@@ -1670,7 +1718,7 @@ impl<M: Memory> Machine<M> {
                 return Ok(());
             }
         }
-        if let Some((condition, consult)) = opcode.branch_info() {
+        if let Some((condition, consult)) = slot.branch_info {
             let target = self.resolve_target(slot.label_base().expect("branch has label"))?;
             let branch = if condition == BranchCondition::Always {
                 BranchCond::Always
@@ -1681,7 +1729,7 @@ impl<M: Memory> Machine<M> {
             return Ok(());
         }
 
-        if opcode.immediate_kind() == Some(ImmediateArgKind::Label) {
+        if slot.immediate_kind == Some(ImmediateArgKind::Label) {
             let base = slot.label_base().expect("label opcode has operand");
             match opcode {
                 B::OnImmediate(ImmediateArgKind::Label) | B::OnLabel(_) => {
@@ -1848,7 +1896,7 @@ impl<M: Memory> Machine<M> {
             }
             _ => {
                 let value = slot.immediate_value();
-                let is_type_immediate = opcode.immediate_kind() == Some(ImmediateArgKind::Type);
+                let is_type_immediate = slot.immediate_kind == Some(ImmediateArgKind::Type);
                 let raw = value
                     .map(|value| u14::from(Primitive::from(value)))
                     .or_else(|| if is_type_immediate { operand } else { None })
@@ -2032,7 +2080,8 @@ fn step_machine<M: Memory>(machine: &mut Machine<M>) {
         machine.status = MachineStatus::Error(MachineError::InstructionMemoryEnded);
         return;
     };
-    let operand = if bytecode.has_operand() {
+    let mut slot = RuntimeInstruction::new(bytecode);
+    let operand = if slot.has_operand() {
         let Some(operand) = read_program_word(machine, &mut cursor) else {
             machine.status = MachineStatus::Error(MachineError::InstructionMemoryEnded);
             return;
@@ -2041,7 +2090,7 @@ fn step_machine<M: Memory>(machine: &mut Machine<M>) {
     } else {
         None
     };
-    let slot = RuntimeInstruction { bytecode, operand };
+    slot.operand = operand;
     machine.steps = machine.steps.saturating_add(1);
     if let Err(error) = machine.set_next_instruction_pointer(cursor) {
         machine.status = MachineStatus::Error(error);

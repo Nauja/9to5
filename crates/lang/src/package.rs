@@ -902,6 +902,12 @@ impl Memory for Package {
             .ok_or_else(|| MemoryError::out_of_range(usize::from(address)))
     }
 
+    fn read_ram_word(&self, address: u14) -> Result<u14, MemoryError> {
+        let mut bytes = [0; 2];
+        self.read_ram_bytes(address, &mut bytes)?;
+        Ok(u16::from(bytes[0]) | (u16::from(bytes[1]) << 7))
+    }
+
     fn write_ram_byte(&mut self, address: u14, value: u7) -> Result<(), MemoryError> {
         *self
             .ram
@@ -956,6 +962,41 @@ impl Memory for Package {
             .get_mut(start..end)
             .ok_or_else(|| MemoryError::out_of_range(start))?
             .fill(0);
+        Ok(())
+    }
+
+    fn copy_ram_range(
+        &mut self,
+        source: u14,
+        destination: u14,
+        count: usize,
+    ) -> Result<(), MemoryError> {
+        if count == 0 {
+            return Ok(());
+        }
+        let source_start = usize::from(source);
+        let destination_start = usize::from(destination);
+        let max_end = usize::from(U14_MAX) + 1;
+        let source_end = source_start
+            .checked_add(count)
+            .filter(|&end| end <= self.ram.len() && end <= max_end)
+            .ok_or_else(|| {
+                MemoryError::out_of_range(source_start.max(self.ram.len().min(max_end)))
+            })?;
+        let destination_end = destination_start
+            .checked_add(count)
+            .filter(|&end| end <= self.ram.len() && end <= max_end)
+            .ok_or_else(|| {
+                MemoryError::out_of_range(destination_start.max(self.ram.len().min(max_end)))
+            })?;
+        self.ram
+            .get(source_start..source_end)
+            .ok_or_else(|| MemoryError::out_of_range(source_start))?;
+        self.ram
+            .get(destination_start..destination_end)
+            .ok_or_else(|| MemoryError::out_of_range(destination_start))?;
+        self.ram
+            .copy_within(source_start..source_end, destination_start);
         Ok(())
     }
 }
