@@ -1126,7 +1126,7 @@ fn verifier_effect(
         | B::UnshelveAsExtended(_)
         | B::UnshelveAsData => {
             let kind = match slot.bytecode {
-                B::UnshelveAsData => data_pointer_kind,
+                B::UnshelveAsData => data_pointer_kind.clone(),
                 B::UnshelveAsImmediate(ImmediateArgKind::Type) => slot
                     .operand
                     .and_then(|index| verifier_type_at(type_indices, index)),
@@ -1161,6 +1161,9 @@ fn verifier_effect(
         _ => {}
     }
     for argument in &slot.syscall_args {
+        if matches!(argument.bytecode, B::UnshelveData(false)) {
+            continue;
+        }
         effect.initial_pushes.extend(
             verifier_effect(
                 argument,

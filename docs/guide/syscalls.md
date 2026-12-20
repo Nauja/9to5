@@ -95,5 +95,22 @@ To register and implement host-specific calls when embedding SCK, see
   accept integer or `f14` operands unless stated otherwise; `ftou` and `ftoi`
   require `f14`, and `flerp` takes three `f14` values in A, B, t order.
 
+## Reusing values already on the stack
+
+Use the `unshelve` keyword in a syscall's parenthesized argument list when an
+argument is already on the data stack. Each `unshelve` counts as one syscall
+argument, but does not add another value to the stack. Put all `unshelve`
+arguments before any explicit values; explicit arguments after them are
+shelved in order.
+
+```9to5
+mysyscall(unshelve, unshelve, unshelve, 3)
+```
+
+This call reports four arguments to the host: the first three values are
+already on the stack, and `3` is shelved by the call. A form such as
+`mysyscall(1, 2, unshelve, 3)` is invalid because explicit values cannot come
+before an `unshelve` argument.
+
 See [Data widths and the stack](data-and-stack.md#syscall-stack-convention) for
 the shared argument and return-value convention.

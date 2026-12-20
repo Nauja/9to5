@@ -1711,6 +1711,11 @@ impl<M: Memory> Machine<M> {
         let call_site = self.instruction_pointer;
         for _ in 0..count {
             let argument = read_runtime_instruction(self, cursor)?;
+            if matches!(argument.bytecode, B::UnshelveData(false)) {
+                self.set_next_instruction_pointer(*cursor)?;
+                self.instruction_pointer = call_site;
+                continue;
+            }
             if !matches!(
                 argument.bytecode,
                 B::ShelveChar(_)

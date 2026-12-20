@@ -71,6 +71,7 @@ pub enum MergeSource {
 pub enum SyscallArgument {
     Value(ValueExpr),
     Address(AddressExpr),
+    Unshelve,
 }
 
 /// Operand for shifting calendar events: either an immediate value or an address to read.

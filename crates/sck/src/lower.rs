@@ -626,6 +626,11 @@ pub fn lower_instruction_with_record_fields_and_extra_and_syscalls_and_reference
                 args.len() <= U7_MAX as usize,
                 "syscall call has more than 127 inline arguments"
             );
+            assert!(
+                args.iter().take_while(|a| matches!(a, SyscallArgument::Unshelve)).count()
+                    == args.iter().filter(|a| matches!(a, SyscallArgument::Unshelve)).count(),
+                "syscall unshelve arguments must precede explicit arguments"
+            );
             let count = args.len() as u7;
             let mut slot = if id <= U7_MAX as u14 {
                 BytecodeSlot::new(B::DispatchSyscall(0)).with_operand(id)
@@ -641,6 +646,10 @@ pub fn lower_instruction_with_record_fields_and_extra_and_syscalls_and_reference
                 let instruction = match argument {
                     SyscallArgument::Value(value) => Instruction::ShelveValue { value },
                     SyscallArgument::Address(at) => Instruction::ShelveAddress { at },
+                    SyscallArgument::Unshelve => {
+                        slot.syscall_args.push(BytecodeSlot::new(B::UnshelveData(false)));
+                        continue;
+                    }
                 };
                 slot.syscall_args.push(
                     lower_instruction_with_record_fields_and_extra_and_syscalls_and_reference_types(

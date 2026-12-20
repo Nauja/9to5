@@ -796,6 +796,12 @@ impl Compiler {
                 nineto5_ast::SyscallArgument::Address(at) => {
                     nineto5_ast::Instruction::ShelveAddress { at }
                 }
+                nineto5_ast::SyscallArgument::Unshelve => {
+                    lowered_call_args.push(BytecodeSlot::new(
+                        nineto5_lang::Bytecode::UnshelveData(false),
+                    ));
+                    continue;
+                }
             };
             lowered_call_args.push(self.lower_instruction_entry(owner, instruction)?);
         }
