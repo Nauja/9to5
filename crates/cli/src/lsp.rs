@@ -56,6 +56,7 @@ struct RecordFieldInfo {
 struct TypeCatalog {
     records: BTreeMap<String, Vec<RecordFieldInfo>>,
     labels: BTreeMap<String, String>,
+    schedule_labels: BTreeSet<String>,
     label_comments: BTreeMap<String, String>,
     value_label_dates: BTreeMap<usize, String>,
     schedule_label_dates: BTreeMap<usize, String>,
@@ -264,7 +265,7 @@ pub fn run() -> anyhow::Result<()> {
                 let (uri, doc, line, character) = request_document(&params, &documents);
                 let result = doc.and_then(|doc| {
                     dependency_target(&documents, &uri, &doc.text, line, character)
-                        .map(|target| target.hover(line))
+                        .map(|target| target.hover(line, &documents))
                         .or_else(|| hover(&uri, doc, &documents, line, character))
                 });
                 respond(&mut output, id, result.unwrap_or(Value::Null))?;
@@ -889,7 +890,11 @@ fn symbols(text: &str) -> Vec<Symbol> {
     let mut symbols = Vec::new();
     let mut in_record = false;
     let mut record_name = None;
-    for (line_no, line) in text.lines().enumerate() {
+    // YAML keys and block scalar contents are metadata, not language symbols.
+    // Keep supporting body-only snippets used by editor helpers and tests.
+    let body_start = text.lines().position(|line| line.trim() == "---")
+        .map_or(0, |separator| separator + 1);
+    for (line_no, line) in text.lines().enumerate().skip(body_start) {
         let trimmed = line.trim();
         if trimmed.is_empty() || trimmed.starts_with('#') {
             continue;
@@ -1002,6 +1007,7 @@ struct DependencyTarget {
     origin_start: usize,
     origin_end: usize,
     library: String,
+    source: String,
 }
 
 impl DependencyTarget {
@@ -1016,22 +1022,25 @@ impl DependencyTarget {
         })
     }
 
-    fn hover(&self, line: usize) -> Value {
-        let symbol = &self.symbol;
-        let name = if symbol.kind == 2 {
-            self.library.clone()
+    fn hover(&self, line: usize, documents: &BTreeMap<String, Document>) -> Value {
+        let document = documents
+            .get(self.uri.as_str())
+            .cloned()
+            .unwrap_or_else(|| Document::new(self.source.clone(), 0));
+        let value = if self.symbol.kind == 2 {
+            schedule_hover(&document.text, &self.library)
         } else {
-            format!("{}.{}", self.library, symbol.name)
+            let mut environment = type_environment(self.uri.as_str(), &document, documents);
+            environment.local.schedule_name = Some(self.library.clone());
+            label_hover(
+                self.uri.as_str(),
+                &document,
+                documents,
+                &self.symbol,
+                false,
+                &environment,
+            )
         };
-        let value = format!(
-            "**{name}** — {}\n\nDefined in `{}` on line {}.",
-            symbol.detail,
-            self.uri
-                .path_segments()
-                .and_then(Iterator::last)
-                .unwrap_or_default(),
-            symbol.line + 1
-        );
         json!({
             "contents":{"kind":"markdown","value":value},
             "range":{
@@ -1221,6 +1230,7 @@ fn dependency_target(
                 origin_start: start,
                 origin_end: end,
                 library: name,
+                source,
             });
         }
         pending.extend(header.schedules.into_iter().flatten().rev());
@@ -1283,8 +1293,13 @@ fn parsed_type_catalog(text: &str) -> Option<TypeCatalog> {
         schedule_name: Some(schedule.header.name.clone()),
         ..TypeCatalog::default()
     };
+    let all_symbols = symbols(text);
+    catalog.schedule_labels = all_symbols
+        .iter()
+        .filter(|symbol| symbol.kind == 13 && symbol.detail == "schedule label")
+        .map(|symbol| symbol.name.clone())
+        .collect();
     if let Ok(days) = nineto5_sck::source_days(&schedule.body) {
-        let all_symbols = symbols(text);
         let mut schedule_symbols = all_symbols
             .iter()
             .filter(|symbol| symbol.kind == 13 && symbol.detail == "schedule label");
@@ -1990,7 +2005,7 @@ fn completions(
                 .iter()
                 .map(|(name, definition)| syscall_completion(name, definition)),
         );
-        candidates.extend(label_completion_items(&document.symbols, &environment));
+        candidates.extend(label_completion_items(&document.symbols, &environment, partial));
     } else if words.first().is_some_and(|word| {
         matches!(
             *word,
@@ -2012,14 +2027,32 @@ fn completions(
                 | "unshelve"
         )
     }) {
-        candidates.extend(label_completion_items(&document.symbols, &environment));
+        candidates.extend(label_completion_items(&document.symbols, &environment, partial));
     }
+    let member_partial = partial.split_once('.').map_or(partial, |(_, member)| member);
     candidates
         .into_iter()
         .filter(|item| {
             item.get("label")
                 .and_then(Value::as_str)
-                .is_some_and(|label| label.starts_with(partial))
+                .is_some_and(|label| label.starts_with(member_partial))
+        })
+        .map(|mut item| {
+            if partial.contains('.') {
+                let cursor_column = prefix.encode_utf16().count();
+                let start = cursor_column - member_partial.encode_utf16().count();
+                let suffix_length: usize = source_line[cursor..].chars()
+                    .take_while(|ch| ch.is_ascii_alphanumeric() || *ch == '_')
+                    .map(char::len_utf16).sum();
+                item["textEdit"] = json!({
+                    "range": {
+                        "start": {"line":line, "character":start},
+                        "end": {"line":line, "character":cursor_column + suffix_length}
+                    },
+                    "newText":item["label"]
+                });
+            }
+            item
         })
         .collect()
 }
@@ -2057,11 +2090,15 @@ fn inside_record_declaration(text: &str, target_line: usize) -> bool {
     false
 }
 
-fn label_completion_items(symbols: &[Symbol], environment: &TypeEnvironment) -> Vec<Value> {
+fn label_completion_items(
+    symbols: &[Symbol],
+    environment: &TypeEnvironment,
+    partial: &str,
+) -> Vec<Value> {
     let mut items: Vec<_> = symbols
         .iter()
         .cloned()
-        .filter(|symbol| symbol.kind == 13)
+        .filter(|symbol| symbol.kind == 13 && !partial.contains('.'))
         .map(|symbol| {
             let documentation = if let Some(kind) = symbol.detail.strip_prefix("data label: ") {
                 format!(
@@ -2079,16 +2116,49 @@ fn label_completion_items(symbols: &[Symbol], environment: &TypeEnvironment) -> 
             })
         })
         .collect();
+    if !partial.contains('.') {
+        items.extend(environment.libraries.keys().map(|library| {
+            json!({
+                "label":library,
+                "kind":9,
+                "detail":"dependency schedule",
+                "documentation":{"kind":"markdown","value":format!("`{library}` is a dependency schedule. Type `{library}.` to complete its public labels.")}
+            })
+        }));
+    }
     let mut qualified_labels = BTreeSet::new();
-    for (library, catalog) in &environment.libraries {
-        for (label, kind) in &catalog.labels {
+    for (library, catalog) in environment.libraries.iter().filter(|(library, _)| {
+        partial
+            .split_once('.')
+            .is_some_and(|(qualifier, _)| qualifier == library.as_str())
+    }) {
+        for (label, kind) in catalog
+            .labels
+            .iter()
+            .filter(|(label, _)| !label.starts_with('_'))
+        {
             let qualified = format!("{library}.{label}");
             if qualified_labels.insert(qualified.clone()) {
                 items.push(json!({
-                    "label":qualified,
+                    "label":label,
                     "kind":6,
                     "detail":format!("dependency label: {kind}"),
                     "documentation":{"kind":"markdown","value":format!("`{qualified}` is declared as `{kind}` in `{library}`.")}
+                }));
+            }
+        }
+        for label in catalog
+            .schedule_labels
+            .iter()
+            .filter(|label| !label.starts_with('_'))
+        {
+            let qualified = format!("{library}.{label}");
+            if qualified_labels.insert(qualified.clone()) {
+                items.push(json!({
+                    "label":label,
+                    "kind":6,
+                    "detail":"dependency schedule label",
+                    "documentation":{"kind":"markdown","value":format!("`{qualified}` is a schedule label in `{library}`.")}
                 }));
             }
         }
@@ -2321,7 +2391,13 @@ fn hover(
             && symbol.line == line
             && symbol.start == start
     });
-    let contents = if let Some(symbol) = field_definition {
+    let schedule_name = environment.local.schedule_name.as_deref().filter(|name| {
+        let symbol = dependency_name_symbol(text, name);
+        symbol.line == line && symbol.start == start && symbol.end == end
+    });
+    let contents = if let Some(name) = schedule_name {
+        schedule_hover(text, name)
+    } else if let Some(symbol) = field_definition {
         let record_name = symbol.container.as_deref()?;
         let field = environment
             .local
@@ -2362,42 +2438,8 @@ fn hover(
         .as_ref()
         .filter(|symbol| symbol.kind == 13 && !is_record_type_position(text, line, start))
     {
-        if let Some(kind) = symbol.detail.strip_prefix("data label: ") {
-            let at_definition = symbol.line == line && symbol.start == start;
-            let compiled_info = field_type_size(kind, &environment.records)
-                .is_none()
-            .then(|| {
-                compiled_label_type_info(
-                    uri,
-                    document,
-                    documents,
-                    environment.local.schedule_name.as_deref().unwrap_or("Schedule"),
-                    &symbol.name,
-                    kind,
-                )
-            })
-            .flatten();
-            value_label_hover(
-                uri,
-                document,
-                documents,
-                &symbol.name,
-                kind,
-                environment.local.schedule_name.as_deref().unwrap_or("Schedule"),
-                environment.local.value_label_dates.get(&symbol.line).map(String::as_str),
-                environment.local.label_comments.get(&symbol.name).map(String::as_str),
-                at_definition,
-                &environment.records,
-                compiled_info,
-            )
-        } else {
-            schedule_label_hover(
-                text,
-                symbol,
-                environment.local.schedule_name.as_deref().unwrap_or("Schedule"),
-                environment.local.schedule_label_dates.get(&symbol.line).map(String::as_str),
-            )
-        }
+        let at_definition = symbol.line == line && symbol.start == start;
+        label_hover(uri, document, documents, symbol, at_definition, &environment)
     } else if let Some(fields) = environment.records.get(&word) {
         if let Some(local_fields) = environment.local.records.get(&word) {
             if is_record_definition_at(text, line, &word) {
@@ -2649,6 +2691,75 @@ fn compiled_instruction_time(
                         })
                 })
         })
+}
+
+fn schedule_hover(text: &str, schedule: &str) -> String {
+    let mut value = format!("```9to5\n{schedule}\n```");
+    if let Some(blurb) = parse_schedule_header(text.as_bytes())
+        .ok()
+        .map(|header| header.blurb)
+    {
+        if !blurb.trim().is_empty() {
+            value.push_str("\n\n---\n\n");
+            value.push_str(&blurb);
+        }
+    }
+    value
+}
+
+fn label_hover(
+    uri: &str,
+    document: &Document,
+    documents: &BTreeMap<String, Document>,
+    symbol: &Symbol,
+    at_definition: bool,
+    environment: &TypeEnvironment,
+) -> String {
+    let schedule = environment
+        .local
+        .schedule_name
+        .as_deref()
+        .unwrap_or("Schedule");
+    if let Some(kind) = symbol.detail.strip_prefix("data label: ") {
+        let compiled_info = field_type_size(kind, &environment.records)
+            .is_none()
+            .then(|| {
+                compiled_label_type_info(uri, document, documents, schedule, &symbol.name, kind)
+            })
+            .flatten();
+        value_label_hover(
+            uri,
+            document,
+            documents,
+            &symbol.name,
+            kind,
+            schedule,
+            environment
+                .local
+                .value_label_dates
+                .get(&symbol.line)
+                .map(String::as_str),
+            environment
+                .local
+                .label_comments
+                .get(&symbol.name)
+                .map(String::as_str),
+            at_definition,
+            &environment.records,
+            compiled_info,
+        )
+    } else {
+        schedule_label_hover(
+            &document.text,
+            symbol,
+            schedule,
+            environment
+                .local
+                .schedule_label_dates
+                .get(&symbol.line)
+                .map(String::as_str),
+        )
+    }
 }
 
 fn schedule_label_hover(
@@ -3298,6 +3409,20 @@ mod tests {
     }
 
     #[test]
+    fn yaml_header_keys_and_block_scalars_are_not_labels() {
+        let source = "name: PicoTime\nschedules:\n  - TM1637\nblurb: |\n  Fake:\n  u14 Phantom\n---\nMon 30 Nov 2026\nRefresh:\n  halt\nu14 Counter\n";
+        let document = Document::new(source.to_owned(), 1);
+        let names: Vec<_> = document.symbols.iter().map(|symbol| symbol.name.as_str()).collect();
+        assert_eq!(names, vec!["Refresh", "Counter"]);
+        let documents = BTreeMap::new();
+        assert!(hover("file:///pico-time.9t5", &document, &documents, 1, 2).is_none());
+        assert!(definition("file:///pico-time.9t5", &document, &documents, 1, 2).is_none());
+        assert_eq!(document.symbols[0].line, 8);
+        let local = hover("file:///pico-time.9t5", &document, &documents, 8, 2).unwrap();
+        assert!(local["contents"]["value"].as_str().unwrap().contains("label Refresh"));
+    }
+
+    #[test]
     fn resolves_schedule_names_in_yaml_lists() {
         let entry = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../../public/examples/unsaved schedule.9t5");
@@ -3330,11 +3455,215 @@ mod tests {
             let file = std::fs::read_to_string(target.uri.to_file_path().unwrap()).unwrap();
             let line = file.lines().nth(target.symbol.line).unwrap();
             assert_eq!(&line[target.symbol.start..target.symbol.end], expected);
-            assert!(target.hover(3)["contents"]["value"]
+            assert!(target.hover(3, &documents)["contents"]["value"]
                 .as_str()
                 .unwrap()
                 .contains(expected));
         }
+    }
+
+    #[test]
+    fn dependency_completions_include_public_code_labels_and_hide_private_labels() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../..")
+            .canonicalize()
+            .unwrap();
+        let uri = url::Url::from_file_path(root.join("schedules/completion-caller.9t5")).unwrap();
+        let documents = BTreeMap::new();
+        for (instruction, expected) in [
+            ("consult ", Some("Main")),
+            ("shelve ", Some("Clock")),
+            ("shelve Cl", Some("Clock")),
+            ("shelve TM", Some("TM1637")),
+            ("consult TM1637.Di", Some("DisplayTime")),
+            ("shelve TM1637.", Some("Display")),
+            ("shelve TM1637._", None),
+        ] {
+            let source = format!(
+                "name: Caller\nschedules: [TM1637]\n---\nMon 30 Nov 2026 Main:\n  {instruction}\nu7 Clock\n"
+            );
+            let document = Document::new(source, 1);
+            let items = completions(
+                uri.as_str(),
+                &document,
+                &documents,
+                4,
+                instruction.len() + 2,
+            );
+            let names: Vec<_> = items
+                .iter()
+                .map(|item| item["label"].as_str().unwrap())
+                .collect();
+            if let Some(expected) = expected {
+                assert!(names.contains(&expected), "{names:?}");
+            } else {
+                assert!(names.is_empty(), "{names:?}");
+            }
+            if !instruction.contains('.') {
+                assert!(!names.iter().any(|name| name.contains('.')), "{names:?}");
+                if instruction.ends_with(' ') {
+                    assert!(names.contains(&"TM1637"), "{names:?}");
+                }
+            }
+            assert!(
+                !names.iter().any(|name| name.starts_with('_')),
+                "{names:?}"
+            );
+        }
+        let driver = Document::new(
+            std::fs::read_to_string(root.join("schedules/TM1637.9t5")).unwrap(),
+            1,
+        );
+        let environment = type_environment("file:///TM1637.9t5", &driver, &documents);
+        let items = label_completion_items(&driver.symbols, &environment, "");
+        assert!(items.iter().any(|item| item["label"] == "_Hour"));
+        assert!(items.iter().any(|item| item["label"] == "_StartCondition"));
+    }
+
+    #[test]
+    fn qualified_completions_are_limited_to_the_selected_dependency() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../..")
+            .canonicalize()
+            .unwrap();
+        let uri = url::Url::from_file_path(root.join("completion-caller.9t5")).unwrap();
+        for (partial, expected) in [
+            ("", "TM1637"),
+            ("TM", "TM1637"),
+            ("He", "Hello"),
+            ("TM1637.", "DisplayTime"),
+            ("Hello.", "Print"),
+        ] {
+            let source = format!("name: Caller\nschedules: [schedules/TM1637, public/examples/hello]\n---\nMon 30 Nov 2026 Main:\n  shelve {partial}\n");
+            let document = Document::new(source, 1);
+            let items = completions(
+                uri.as_str(),
+                &document,
+                &BTreeMap::new(),
+                4,
+                9 + partial.len(),
+            );
+            assert!(
+                items.iter().any(|item| item["label"] == expected),
+                "{items:?}"
+            );
+            assert!(
+                items
+                    .iter()
+                    .all(|item| item["label"].as_str().unwrap().starts_with(partial.split_once('.').map_or(partial, |(_, member)| member))),
+                "{items:?}"
+            );
+            assert!(items.iter().all(|item| !item["label"].as_str().unwrap().contains('.')), "{items:?}");
+            if let Some((library, _)) = partial.split_once('.') {
+                assert!(!items.iter().any(|item| item["label"] == library), "{items:?}");
+            }
+            if partial.is_empty() {
+                assert!(items.iter().any(|item| item["label"] == "Hello"), "{items:?}");
+                assert_eq!(items.len(), 3, "{items:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn accepting_qualified_completion_replaces_only_the_label_name() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..").canonicalize().unwrap();
+        let uri = url::Url::from_file_path(root.join("schedules/completion-caller.9t5")).unwrap();
+        for (source_line, typed) in [
+            ("  shelve TM1637.", "TM1637."),
+            ("  shelve TM1637.Di", "TM1637.Di"),
+            ("  shelve TM1637.Digits # keep comment", "TM1637.Di"),
+        ] {
+            let source = format!("name: Caller\nschedules: [TM1637]\n---\nMon 30 Nov 2026 Main:\n{source_line}\n");
+            let document = Document::new(source, 1);
+            let items = completions(uri.as_str(), &document, &BTreeMap::new(), 4, 9 + typed.len());
+            let item = items.iter().find(|item| item["label"] == "Digits").expect("Digits completion");
+            let edit = &item["textEdit"];
+            assert_eq!(edit["newText"], "Digits");
+            assert_eq!(edit["range"]["start"]["line"], 4);
+            assert_eq!(edit["range"]["start"]["character"], 16);
+            assert_eq!(edit["range"]["end"]["line"], 4);
+            let start = byte_offset_at_utf16_column(source_line, edit["range"]["start"]["character"].as_u64().unwrap() as usize);
+            let end = byte_offset_at_utf16_column(source_line, edit["range"]["end"]["character"].as_u64().unwrap() as usize);
+            let mut accepted = source_line.to_owned();
+            accepted.replace_range(start..end, edit["newText"].as_str().unwrap());
+            let expected = if source_line.contains('#') { "  shelve TM1637.Digits # keep comment" } else { "  shelve TM1637.Digits" };
+            assert_eq!(accepted, expected);
+        }
+    }
+
+    #[test]
+    fn pico_time_dependency_hovers_match_local_schedule_and_label_hovers() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../..")
+            .canonicalize()
+            .unwrap();
+        let source = std::fs::read_to_string(root.join("public/examples/pico-time.9t5")).unwrap();
+        // Resolve the real driver as a sibling without changing NINETO5_HOME.
+        let uri = url::Url::from_file_path(root.join("schedules/pico-time-hover.9t5")).unwrap();
+        let documents = BTreeMap::new();
+        let yaml_line = source
+            .lines()
+            .position(|line| line.trim() == "- TM1637")
+            .unwrap();
+        let call_line = source
+            .lines()
+            .position(|line| line.contains("consult TM1637.DisplayTime"))
+            .unwrap();
+        for (line, word) in [
+            (yaml_line, "TM1637"),
+            (call_line, "TM1637"),
+            (call_line, "DisplayTime"),
+        ] {
+            let start = source.lines().nth(line).unwrap().find(word).unwrap();
+            let target = dependency_target(&documents, uri.as_str(), &source, line, start).unwrap();
+            let dependency = Document::new(target.source.clone(), 1);
+            let imported = target.hover(line, &documents);
+            let local = hover(
+                target.uri.as_str(),
+                &dependency,
+                &documents,
+                target.symbol.line,
+                target.symbol.start,
+            )
+            .unwrap();
+            assert_eq!(imported["contents"], local["contents"]);
+            let text = imported["contents"]["value"].as_str().unwrap();
+            assert!(text.starts_with("```9to5\nTM1637\n"), "{text}");
+            assert!(!text.contains("Defined in"), "{text}");
+            if word == "DisplayTime" {
+                assert!(
+                    text.contains("Mon 30 Nov 2026\nlabel DisplayTime"),
+                    "{text}"
+                );
+            } else {
+                assert!(text.contains("Send hour and minute values"), "{text}");
+            }
+            assert_eq!(imported["range"]["start"]["line"], line);
+            assert_eq!(imported["range"]["start"]["character"], start);
+            assert_eq!(imported["range"]["end"]["character"], start + word.len());
+        }
+    }
+
+    #[test]
+    fn dependency_value_hover_uses_unsaved_source_and_local_reference_style() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../..")
+            .canonicalize()
+            .unwrap();
+        let uri = url::Url::from_file_path(root.join("public/examples/hover-caller.9t5")).unwrap();
+        let dependency_uri =
+            url::Url::from_file_path(root.join("public/examples/hello.9t5")).unwrap();
+        let source = "name: Caller\nschedules: [hello]\n---\nMon 30 Nov 2026 Main:\n  shelve Hello.Count\n  halt\n";
+        let dependency = Document::new("name: Hello\nblurb: Unsaved dependency\n---\nMon 30 Nov 2026 Main:\n  shelve Count\n  halt\n# Unsaved constant comment.\nconst u14 Count = 42\n".to_owned(), 2);
+        let documents = BTreeMap::from([(dependency_uri.to_string(), dependency.clone())]);
+        let target = dependency_target(&documents, uri.as_str(), source, 4, 16).unwrap();
+        let imported = target.hover(4, &documents);
+        let local = hover(dependency_uri.as_str(), &dependency, &documents, 4, 10).unwrap();
+        assert_eq!(imported["contents"], local["contents"]);
+        let text = imported["contents"]["value"].as_str().unwrap();
+        assert!(text.contains("const u14 Count"), "{text}");
+        assert!(text.contains("no calendar storage"), "{text}");
+        assert!(text.contains("Unsaved constant comment."), "{text}");
     }
 
     #[test]
