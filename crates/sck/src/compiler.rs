@@ -822,6 +822,8 @@ pub struct Compiler {
     pub(crate) host_global_labels: HashSet<String>,
     #[builder(default)]
     pub(crate) attached_host_labels: HashSet<String>,
+    #[builder(default)]
+    pub(crate) host_label_owners: HashMap<String, String>,
     /// Bare names exported by schedules registered through
     /// [`Compiler::add_global_schedule_source`].
     #[builder(default)]

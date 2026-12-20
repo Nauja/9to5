@@ -1177,8 +1177,10 @@ pub fn compile_packer_with_setup(
 impl Compiler {
     /// Register a host-defined record type for schedules compiled by this
     /// session. Host tags 12..=16383 are stable ABI identities; tag 11 remains
-    /// reserved for source-defined generic records. Field types may refer to
-    /// previously registered host records using their returned record ID.
+    /// reserved for source-defined generic records. A bare name registers a
+    /// global record type; `ScheduleName.RecordName` registers it for one
+    /// schedule. Field types may refer to previously registered host records
+    /// using their returned record ID.
     pub fn register_record(
         &mut self,
         name: impl Into<String>,
@@ -1186,15 +1188,34 @@ impl Compiler {
         fields: Vec<(String, HostFieldType)>,
     ) -> Result<u16> {
         let name = name.into();
-        ensure!(!name.is_empty(), "host record name cannot be empty");
+        let (schedule_scope, local_name) = match name.split_once('.') {
+            Some((schedule, record)) => {
+                validate_schedule_name(schedule)?;
+                ensure!(!self.has_schedule(schedule), "register host record {name} before loading its schedule");
+                ensure!(nineto5_ast::parser::is_label_name(record), "invalid host record name {name:?}");
+                (Some(schedule.to_owned()), record.to_owned())
+            }
+            None => {
+                ensure!(!name.is_empty(), "host record name cannot be empty");
+                (None, name.clone())
+            }
+        };
+        let name = local_name;
         ensure!(
             (12..=nineto5_lang::U14_MAX).contains(&tag),
             "host record tags must be in the range 12..=16383"
         );
+        let record_key = schedule_scope.as_ref().map_or_else(|| name.clone(), |schedule| format!("{schedule}.{name}"));
         ensure!(
-            !self.record_names.contains_key(&name),
-            "duplicate record type {name:?}"
+            !self.record_names.contains_key(&record_key),
+            "duplicate record type {record_key:?}"
         );
+        if schedule_scope.is_some() {
+            ensure!(
+                !self.record_names.contains_key(&name),
+                "schedule-local host record {name:?} conflicts with an existing record name"
+            );
+        }
         ensure!(
             !self
                 .record_types
@@ -1252,11 +1273,12 @@ impl Compiler {
             });
         self.record_types[type_id as usize] = LinkedRecordType {
             name: name.clone(),
-            schedule: String::new(),
+            schedule: schedule_scope.clone().unwrap_or_default(),
             fields: linked_fields,
             span: offset,
             host_tag: Some(tag),
         };
+        self.record_names.insert(record_key.clone(), type_id);
         self.record_names.insert(name, type_id);
         self.map_registered_host_record(type_id, tag, offset)?;
         Ok(type_id)

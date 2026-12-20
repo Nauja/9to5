@@ -83,24 +83,24 @@ Hosts can also declare labels before compiling their owning schedules:
 ```rust
 use nineto5_sck::{HeaderValue, LabelModifier};
 
-compiler.register_label("MySchedule.Input", HeaderValue::U14(1234), &[])?;
+compiler.register_label("Input", HeaderValue::U14(1234), &[])?;
 compiler.register_label(
-    "MySchedule.Message",
+    "Message",
     HeaderValue::String("hello".to_owned()),
-    &[LabelModifier::Const, LabelModifier::Global],
+    &[LabelModifier::Const],
 )?;
 compiler.add_schedule_source(
     "name: MySchedule\n---\nMon 30 Nov 2026 Main:\n  shelve Input\n  shelve Message[1]\n  halt\n",
 )?;
 ```
 
-`register_label` takes the fully qualified name, a `HeaderValue` initializer,
-and a slice of modifiers. The initializer determines the type: `U14` is `u14`,
+`register_label` takes a bare global name or a qualified `ScheduleName.LabelName`,
+a `HeaderValue` initializer, and a slice of modifiers. A bare name is exported
+globally; a qualified name belongs to its named schedule. The initializer determines the type: `U14` is `u14`,
 `Char` is `char`, strings are NUL-terminated character arrays, and record
 initializers carry their record type name. Arrays must contain elements of the
-same type; empty arrays cannot infer a type. Use `Global` to export the
-bare name across schedules, `Const` to evaluate references at compile time, or
-both. An empty modifier slice declares an ordinary runtime value. Types and
+same type; empty arrays cannot infer a type. Use `Const` to evaluate references at compile time. An empty modifier slice
+declares an ordinary runtime value. Types and
 initializers follow the source declaration rules, including arrays and record
 initializers. Records may be registered by the host or declared in the owning
 schedule's future source.

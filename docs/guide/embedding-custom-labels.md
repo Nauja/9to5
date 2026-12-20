@@ -7,9 +7,10 @@ that label without declaring it in source.
 
 ## Register labels before loading source
 
-`register_label` takes three arguments: the complete `ScheduleName.LabelName`,
-a `HeaderValue` initializer, and a slice of `LabelModifier` values. The initializer
-determines the type, so there is no separate type or index argument.
+`register_label` takes a bare label name for a global label or a qualified
+`ScheduleName.LabelName` for a schedule-local label, a `HeaderValue` initializer,
+and a slice of `LabelModifier` values. The initializer determines the type, so
+there is no separate type or index argument.
 
 This example supplies two runtime values and a compile-time string to a future
 schedule named `MySchedule`:
@@ -32,7 +33,7 @@ compiler.set_label_indexes(HashMap::from([
     ("MySchedule.Output".to_owned(), 2),
 ]))?;
 
-compiler.register_label("MySchedule.Input", HeaderValue::U14(1234), &[])?;
+compiler.register_label("Input", HeaderValue::U14(1234), &[])?;
 compiler.register_label("MySchedule.Output", HeaderValue::U14(0), &[])?;
 compiler.register_label(
     "MySchedule.Message",
@@ -97,7 +98,7 @@ two-cell value.
 
 For records, the name can refer to a host-registered record or a record that will
 be declared in the owning schedule's source. For example, after registering a
-`Point` record with `u7 x` and `u7 y` fields:
+global `Point` record with `u7 x` and `u7 y` fields:
 
 ```rust
 use nineto5_sck::HeaderRecordField;
@@ -121,6 +122,11 @@ compiler.register_label(
 )?;
 ```
 
+`register_record("Point", ...)` registers a global record type. Use
+`register_record("MySchedule.Point", ...)` to register the type for one
+schedule, matching a record declaration in that schedule. As with labels, omit
+the schedule name to make a host-registered record global.
+
 This registration also belongs before `add_schedule_source`. Record initializers
 use the same field conversion and default rules as source declarations.
 
@@ -128,16 +134,13 @@ use the same field conversion and default rules as source declarations.
 
 | Modifiers | Behavior |
 | --- | --- |
-| `&[]` | Runtime value owned by its schedule |
+| `&[]` | Runtime value |
 | `&[LabelModifier::Const]` | Compile-time value with no RAM storage or runtime index |
-| `&[LabelModifier::Global]` | Runtime value whose bare name is exported to other schedules |
-| `&[LabelModifier::Const, LabelModifier::Global]` | Exported compile-time value |
 
-Registration always uses the fully qualified name, including for globals. A
-label registered as `MySchedule.Input` can be used as `Input` inside
-`MySchedule`, or as `MySchedule.Input` from another schedule, subject to normal
-label visibility rules. `Global` additionally makes `Input` available by its
-bare name in other schedules. It exports that individual label.
+A bare registration name such as `Input` declares a global label, available by
+that name across the compiled schedule graph. A qualified name such as
+`MySchedule.Output` declares a label private to that schedule. Runtime labels
+owned by another schedule can also be referenced with `ScheduleName.LabelName`.
 
 Const references are replaced with their values before instruction lowering:
 

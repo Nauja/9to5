@@ -215,7 +215,7 @@ let mut compiler = Compiler::builder()
     .builtin_types(builtin_types)
     .build()?;
 let position_id = compiler.register_record(
-    "Position",
+    "MySchedule.Position",
     13,
     vec![
         ("x".into(), CalendarTypeDescriptor::U7.into()),
@@ -223,6 +223,10 @@ let position_id = compiler.register_record(
     ],
 )?;
 ```
+
+A bare record name such as `Position` registers a global type. Qualify the name
+as `MySchedule.Position` to register it for one schedule. The qualified form
+can be registered before that schedule is loaded, just like a host label.
 
 The SCK discovers the registered record descriptor when it is used. It does
 not register a source-level name or field layout from a descriptor alone, so call

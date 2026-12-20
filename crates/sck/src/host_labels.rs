@@ -7,14 +7,13 @@ use nineto5_ast::{DayRef, SourceScheduleEntry};
 pub enum LabelModifier {
     /// Substitute the value at compile time and allocate no runtime storage.
     Const,
-    /// Export the bare label name to other schedules.
-    Global,
 }
 
 impl Compiler {
     /// Declare a value label before loading its owning schedule.
     ///
-    /// `name` is fully qualified (`MySchedule.MyLabel`). The type is inferred
+    /// A bare `name` declares a global label; `ScheduleName.LabelName` declares
+    /// a label private to that schedule. The type is inferred
     /// from `value`: U14 declares u14, String declares a character array, and
     /// Record carries its type name. Array elements must have the same type.
     /// Runtime indexes are assigned automatically or through `set_label_indexes`.
@@ -26,16 +25,19 @@ impl Compiler {
         modifiers: &[LabelModifier],
     ) -> Result<()> {
         let name = name.into();
-        let (schedule, label) = name
-            .split_once('.')
-            .context("host label name must be ScheduleName.LabelName")?;
-        validate_schedule_name(schedule)?;
+        let (schedule, label) = match name.split_once('.') {
+            Some((schedule, label)) => {
+                validate_schedule_name(schedule)?;
+                (Some(schedule), label)
+            }
+            None => (None, name.as_str()),
+        };
         ensure!(
             nineto5_ast::parser::is_label_name(label),
             "invalid host label name {name:?}"
         );
         ensure!(
-            !self.has_schedule(schedule),
+            schedule.is_none_or(|schedule| !self.has_schedule(schedule)),
             "register host label {name} before loading its schedule"
         );
         ensure!(
@@ -46,18 +48,6 @@ impl Compiler {
             "duplicate host label {name}"
         );
         let kind = inferred_host_label_type(&value)?;
-        let is_global = modifiers.contains(&LabelModifier::Global);
-        if is_global {
-            ensure!(
-                !self.host_global_labels.iter().any(|registered| registered
-                    .split_once('.')
-                    .unwrap()
-                    .1
-                    == label)
-                    && !self.global_labels.contains_key(label),
-                "duplicate global label {label}"
-            );
-        }
         let entry = SourceScheduleEntry {
             leading_comment: None,
             day: DayRef::Next,
@@ -68,7 +58,7 @@ impl Compiler {
             value: Some(value),
             trailing_comment: None,
         };
-        if is_global {
+        if schedule.is_none() {
             self.host_global_labels.insert(name.clone());
         }
         self.host_labels.push((name, entry));
@@ -79,14 +69,17 @@ impl Compiler {
         self.global_schedules.contains(schedule)
             || self
                 .host_global_labels
-                .contains(&format!("{schedule}.{name}"))
+                .contains(name)
     }
 
     pub(crate) fn attach_host_labels(&mut self, schedule: &mut SourceSchedule) -> Result<()> {
         let owner = &schedule.header.name;
         for (qualified, entry) in &self.host_labels {
-            let (schedule_name, label) = qualified.split_once('.').unwrap();
-            if schedule_name != owner {
+            let (schedule_name, label) = qualified.split_once('.')
+                .map_or((None, qualified.as_str()), |(schedule, label)| (Some(schedule), label));
+            if schedule_name.is_some_and(|schedule| schedule != owner)
+                || (schedule_name.is_none() && self.attached_host_labels.contains(qualified))
+            {
                 continue;
             }
             ensure!(
@@ -99,14 +92,13 @@ impl Compiler {
             );
             schedule.body.entries.push(entry.clone());
             self.attached_host_labels.insert(qualified.clone());
+            self.host_label_owners.insert(qualified.clone(), owner.clone());
         }
         for entry in &schedule.body.entries {
             if let Some(label) = &entry.label {
                 ensure!(
-                    !self.host_global_labels.iter().any(|qualified| {
-                        let (global_owner, global_label) = qualified.split_once('.').unwrap();
-                        global_label == label && global_owner != owner
-                    }),
+                    !self.host_global_labels.contains(label)
+                        || self.attached_host_labels.contains(label),
                     "cannot define label {owner}.{label}: {label} is already globally defined"
                 );
             }
@@ -274,16 +266,16 @@ mod tests {
         );
         compiler
             .register_label(
-                "Helpers.HostValue",
+                "HostValue",
                 HeaderValue::U14(42),
-                &[LabelModifier::Global],
+                &[],
             )
             .unwrap();
         compiler
             .register_label(
-                "Helpers.Text",
+                "Text",
                 HeaderValue::String("hi".to_owned()),
-                &[LabelModifier::Const, LabelModifier::Global],
+                &[LabelModifier::Const],
             )
             .unwrap();
         let package = compiler.compile().unwrap();
@@ -309,6 +301,21 @@ mod tests {
             .unwrap();
         let package = compiler.try_into_package().unwrap();
         assert!(package.label_named("Future.Value").is_some());
+    }
+
+    #[test]
+    fn schedule_qualified_record_registration_is_available_to_that_schedule() {
+        let source = "name: Main\n---\nMon 30 Nov 2026 Start:\n  on Output\n  book PositionValue.x\n  halt\nu7 Output\n";
+        let mut compiler = compiler(source, BTreeMap::new());
+        compiler.register_record("Main.Position", 12, vec![("x".to_owned(), HostFieldType::Value(T::U7))]).unwrap();
+        compiler.register_label("Main.PositionValue", HeaderValue::Record {
+            name: "Position".to_owned(),
+            fields: vec![HeaderRecordField { name: Some("x".to_owned()), value: HeaderValue::U7(7) }],
+        }, &[]).unwrap();
+        let package = compiler.compile().unwrap();
+        let output = package.label_named("Main.Output").unwrap().day;
+        let machine = run(package);
+        assert_eq!(machine.read_ram_byte(output).unwrap(), 7);
     }
 
     #[test]
@@ -346,9 +353,9 @@ mod tests {
         let mut compiler = compiler("", BTreeMap::new());
         compiler
             .register_label(
-                "Future.Message",
+                "Message",
                 HeaderValue::String("hi".to_owned()),
-                &[LabelModifier::Const, LabelModifier::Global],
+                &[LabelModifier::Const],
             )
             .unwrap();
         compiler
@@ -420,12 +427,11 @@ mod tests {
     fn rejects_conflicts_and_uncompiled_owners() {
         let source = "name: Main\n---\nMon 30 Nov 2026 Start:\n  halt\nu14 Value\n";
         let mut c = compiler(source, BTreeMap::new());
-        assert!(c.register_label("Value", HeaderValue::U14(1), &[]).is_err());
-        c.register_label("Main.Value", HeaderValue::U14(1), &[])
-            .unwrap();
-        assert!(c
-            .register_label("Main.Value", HeaderValue::U14(2), &[])
-            .is_err());
+        c.register_label("Value", HeaderValue::U14(1), &[]).unwrap();
+        assert!(format!("{:#}", c.compile().unwrap_err()).contains("declared by host and source"));
+        let mut c = compiler(source, BTreeMap::new());
+        c.register_label("Main.Value", HeaderValue::U14(1), &[]).unwrap();
+        assert!(c.register_label("Main.Value", HeaderValue::U14(2), &[]).is_err());
         assert!(format!("{:#}", c.compile().unwrap_err()).contains("declared by host and source"));
         let mut c = compiler(source, BTreeMap::new());
         c.register_label("Missing.Value", HeaderValue::U14(1), &[])

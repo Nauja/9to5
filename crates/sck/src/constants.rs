@@ -26,8 +26,12 @@ impl Compiler {
         // Host consts remain available across incremental schedule additions.
         for (qualified, entry) in &self.host_labels {
             if entry.is_const && self.attached_host_labels.contains(qualified) {
-                let owner = qualified.split_once('.').unwrap().0.to_owned();
-                declarations.entry(qualified.clone()).or_insert_with(|| (owner, entry.clone()));
+                let label = qualified.split_once('.').map_or(qualified.as_str(), |(_, label)| label);
+                let owner = self.host_label_owners.get(qualified).cloned()
+                    .or_else(|| qualified.split_once('.').map(|(owner, _)| owner.to_owned()));
+                if let Some(owner) = owner {
+                    declarations.entry(format!("{owner}.{label}")).or_insert_with(|| (owner, entry.clone()));
+                }
             }
         }
         let mut values = HashMap::new();
