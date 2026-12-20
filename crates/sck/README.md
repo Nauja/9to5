@@ -51,6 +51,67 @@ runtime host must dispatch those same IDs with matching behavior. Use
 inputs and other complete stack effects. Input lists follow stack-pop order
 (top first); output lists follow shelf order.
 
+Hosts can reserve stable runtime label indexes with
+`Compiler::builder().label_indexes(mapping)` or
+`compiler.set_label_indexes(mapping)?` in the `compile_packer_with_setup`
+callback. Configure the mapping before registering schedules or allocating
+labels. Keys use the exact fully qualified source name:
+
+```rust
+use std::collections::HashMap;
+
+compiler.set_label_indexes(HashMap::from([
+    ("Main.Input".to_owned(), 0),
+    ("Main.Output".to_owned(), 2),
+]))?;
+```
+
+SCK assigns unmapped labels the lowest free indexes, skipping the host's
+reservations. In this example another label, such as `Main.Start`, fills index
+1. Every mapped label must exist, indexes must be unique and fit the selected
+calendar, and the final runtime label table must contain no gaps. Invalid
+mappings fail compilation. Const labels have no runtime storage and cannot be
+assigned an index. Host assignments apply across the entire schedule graph;
+`Main.Input` and `Helpers.Input` are distinct labels.
+
+The host can resolve its known index through the runtime memory API's
+`get_label(index)` to obtain the value's RAM address, then modify the value
+using its declared type. The index is stable even when source maps are omitted.
+
+Hosts can also declare labels before compiling their owning schedules:
+
+```rust
+use nineto5_sck::{HeaderValue, LabelModifier};
+
+compiler.register_label("MySchedule.Input", HeaderValue::U14(1234), &[])?;
+compiler.register_label(
+    "MySchedule.Message",
+    HeaderValue::String("hello".to_owned()),
+    &[LabelModifier::Const, LabelModifier::Global],
+)?;
+compiler.add_schedule_source(
+    "name: MySchedule\n---\nMon 30 Nov 2026 Main:\n  shelve Input\n  shelve Message[1]\n  halt\n",
+)?;
+```
+
+`register_label` takes the fully qualified name, a `HeaderValue` initializer,
+and a slice of modifiers. The initializer determines the type: `U14` is `u14`,
+`Char` is `char`, strings are NUL-terminated character arrays, and record
+initializers carry their record type name. Arrays must contain elements of the
+same type; empty arrays cannot infer a type. Use `Global` to export the
+bare name across schedules, `Const` to evaluate references at compile time, or
+both. An empty modifier slice declares an ordinary runtime value. Types and
+initializers follow the source declaration rules, including arrays and record
+initializers. Records may be registered by the host or declared in the owning
+schedule's future source.
+
+Register a label before loading its owning schedule through either
+`add_schedule_source` or `compile`. SCK attaches the declaration when that
+schedule is loaded. Runtime labels receive an automatic index or the index
+reserved with `set_label_indexes`; const labels receive no index. The host and
+source cannot declare the same qualified label, global names must be unique,
+and finalization rejects labels whose owning schedules were never compiled.
+
 The `9to5-sck` executable is provided by `nineto5-cli` and starts with the
 CLI's standard syscall mapping. Add a custom name and ID with repeated options:
 

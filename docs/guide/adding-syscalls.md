@@ -1,5 +1,15 @@
 # Add custom syscalls
 
+An embedding host can expose its own operations to schedules through custom
+syscalls. Register each call's source name, numeric ID, and stack contract with
+SCK before compiling, then implement the matching ID in the runtime host's
+syscall handler. SCK uses the contract to verify stack usage; the handler
+consumes the arguments, performs the operation, and pushes any results. The
+compiler and runtime must agree on the IDs and stack contracts whenever they
+exchange compiled calendars.
+
+## Register a syscall with SCK
+
 When embedding SCK, start with the shared mapping (enable the host crate's
 `sck` feature), then add compiler metadata for host-specific calls. For the
 shared syscall names and their stack behavior, see [Syscalls and text I/O](syscalls.md).
@@ -48,6 +58,6 @@ CLI invocation; custom runtime behavior still requires a host handler.
 
 Stack contracts can refer to host-defined record types with
 `CalendarTypeDescriptor::HostRecord(tag, span)`. The host registers the same
-tag, source name, and field layout with `Compiler::register_host_record_type`;
+tag, source name, and field layout with `Compiler::register_record`;
 SCK resolves the tag to that registered shape for verification. This avoids
 depending on SCK's compiler-local record ID in a syscall contract.

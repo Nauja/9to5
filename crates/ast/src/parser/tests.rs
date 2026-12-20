@@ -756,7 +756,7 @@ fn header_value_from_str_accepts_triple_and_single_quoted_strings() {
 fn header_value_from_str_accepts_times_mask() {
     assert_eq!(
         "9am, 11am".parse::<HeaderValue>().unwrap(),
-        HeaderValue::Byte(0b0000_0101)
+        HeaderValue::U7(0b0000_0101)
     );
 }
 
@@ -765,16 +765,16 @@ fn header_value_accepts_width_suffixes() {
     assert_eq!("65".parse::<HeaderValue>().unwrap(), HeaderValue::U14(65));
     assert_eq!(
         "65u7".parse::<HeaderValue>().unwrap(),
-        HeaderValue::Byte(65)
+        HeaderValue::U7(65)
     );
     assert_eq!("+65".parse::<HeaderValue>().unwrap(), HeaderValue::I14(65));
     assert_eq!(
         "63i7".parse::<HeaderValue>().unwrap(),
-        HeaderValue::SignedByte(63)
+        HeaderValue::I7(63)
     );
     assert_eq!(
         "-5i7".parse::<HeaderValue>().unwrap(),
-        HeaderValue::SignedByte(-5)
+        HeaderValue::I7(-5)
     );
     assert_eq!(
         "1000u14".parse::<HeaderValue>().unwrap(),

@@ -650,9 +650,9 @@ pub enum HeaderValue {
     String(String),
     Char(u7),
     /// `u7` / unsuffixed unsigned digits.
-    Byte(u7),
+    U7(u7),
     /// `i7` / explicitly signed digits without a suffix.
-    SignedByte(i8),
+    I7(i8),
     U14(u14),
     I14(i16),
     /// Decimal float — IEEE-754 half precision stored in two seven-bit cells.
@@ -712,6 +712,9 @@ pub struct SourceScheduleEntry {
     /// Explicit label type, placed before its name in the source header.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub declared_kind: Option<String>,
+    /// True for a compile-time value declaration written `const type name`.
+    #[serde(default)]
+    pub is_const: bool,
     #[serde(default)]
     pub slots: Vec<SourceScheduleSlot>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

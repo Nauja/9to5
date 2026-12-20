@@ -32,7 +32,7 @@ pub fn configure_compiler(compiler: &mut Compiler) -> Result<(), CompilerConfigu
     }
     for record in crate::types::BUILTIN_RECORDS {
         compiler
-            .register_host_record_type(
+            .register_record(
                 record.name,
                 record.tag,
                 record

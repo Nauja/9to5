@@ -35,7 +35,7 @@ use nineto5_lang::CalendarTypeDescriptor as T;
 use nineto5_sck::{Compiler, HostFieldType, SyscallMapping};
 
 let mut compiler = Compiler::builder().build()?;
-compiler.register_host_record_type(
+compiler.register_record(
     "Position",
     13,
     vec![
@@ -214,7 +214,7 @@ let mut compiler = Compiler::builder()
     .packer(Box::new(packer))
     .builtin_types(builtin_types)
     .build()?;
-let position_id = compiler.register_host_record_type(
+let position_id = compiler.register_record(
     "Position",
     13,
     vec![
@@ -226,7 +226,7 @@ let position_id = compiler.register_host_record_type(
 
 The SCK discovers the registered record descriptor when it is used. It does
 not register a source-level name or field layout from a descriptor alone, so call
-`register_host_record_type` as well when schedules need to declare or construct
+`register_record` as well when schedules need to declare or construct
 the record. A bare `Compiler::builder()` does not assign or reserve primitive
 indices; each host must provide all nine primitive descriptors in
 `builtin_types`. Primitive indices can be above 8, with skipped indices kept

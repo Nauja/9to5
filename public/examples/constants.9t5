@@ -1,0 +1,36 @@
+name: Constants
+blurb: Fold const values, array indexes, and record fields at compile time
+---
+record Settings:
+  u14 answer
+  char punctuation
+
+# Expected output: five lines containing 1234, e, e, 42, and !.
+Mon 30 Nov 2026 Main:
+  shelve Constant
+  println
+  # Message and Index are both const, so this becomes shelve 'e'.
+  shelve Message[Index]
+  println
+  # A literal index is also resolved at compile time.
+  shelve Message[1]
+  println
+
+Fields:
+  # Record fields are replaced with their initialized values.
+  shelve Configuration.answer
+  println
+  shelve Configuration.punctuation
+  println
+  halt
+
+# These declarations allocate no calendar storage or runtime labels.
+const u14 Constant = 1234
+const char[] Message = "hello"
+const u14 Index = 1
+const Settings Configuration = Settings(answer=42, punctuation='!')
+
+# Rejected examples (uncomment an instruction in a block above to try):
+# shelve Message              # Arrays cannot be shelved directly.
+# shelve Message[RuntimeIndex] # A const array requires a compile-time index.
+# u14 RuntimeIndex = 1        # This ordinary value label would use storage.

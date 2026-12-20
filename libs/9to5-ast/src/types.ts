@@ -67,8 +67,8 @@ export type HeaderValue =
   | { Bool: boolean }
   | { String: string }
   | { Char: number }
-  | { Byte: number }
-  | { SignedByte: number }
+  | { U7: number }
+  | { I7: number }
   | { U14: number }
   | { I14: number }
   | { F14: number }

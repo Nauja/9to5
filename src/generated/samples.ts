@@ -26,6 +26,11 @@ const samples: SampleMeta[] = [
     "blurb": "Interpret Brainfuck from stdin with a full calendar tape"
   },
   {
+    "slug": "constants",
+    "name": "Constants",
+    "blurb": "Fold const values, array indexes, and record fields at compile time"
+  },
+  {
     "slug": "count-to-five",
     "name": "CountToFive",
     "blurb": "Loop until a value reaches five"

@@ -203,6 +203,7 @@ enum HeaderSuffix {
     Day {
         label: Option<String>,
         declared_kind: Option<String>,
+        is_const: bool,
         value: Option<HeaderValue>,
     },
 }
@@ -259,33 +260,38 @@ fn peel_label_name(text: &str) -> PeeledLabelName {
 
 /// Parse the optional declaration prefix before a day-header label. The
 /// accepted forms are `Label` and `U7 Label`.
-fn parse_header_declaration(text: &str) -> Result<(Option<String>, Option<String>), &'static str> {
+fn parse_header_declaration(
+    text: &str,
+) -> Result<(Option<String>, Option<String>, bool), &'static str> {
     let trimmed = text.trim();
     if trimmed.is_empty() {
-        return Ok((None, None));
+        return Ok((None, None, false));
     }
     let mut words = trimmed.split_ascii_whitespace();
     let Some(first) = words.next() else {
         return Err("expected label name after modifier");
     };
-    let second = words.next();
+    let is_const = first == "const";
+    let first_type = if is_const { words.next() } else { Some(first) };
+    let label = words.next();
     if words.next().is_some() {
         return Err("expected a type followed by one label name");
     }
-    let (declared_kind, label) = match second {
+    let (declared_kind, label) = match label {
         Some(label) => {
-            if !is_record_field_type_name(first) {
+            if !first_type.is_some_and(is_record_field_type_name) {
                 return Err("expected a valid type before the label name");
             }
-            (Some(first.to_string()), label)
+            (first_type.map(str::to_string), label)
         }
-        None => (None, first),
+        None if !is_const => (None, first),
+        None => return Err("expected a type and label name after `const`"),
     };
     let peeled = peel_label_name(label);
     if peeled.had_authored_span || !is_label_name(&peeled.name) {
         return Err("invalid label name");
     }
-    Ok((Some(peeled.name), declared_kind))
+    Ok((Some(peeled.name), declared_kind, is_const))
 }
 
 /// Match the type-name portion of `record-field-type`. Keeping this check in
@@ -382,9 +388,10 @@ where
         };
         let raw = String::from_utf8_lossy(&header_text);
         let trimmed = raw.trim();
-        let (label, declared_kind) = parse_header_declaration(trimmed).map_err(|message| {
-            Rich::custom(SimpleSpan::from(header_start..header_start + 1), message)
-        })?;
+        let (label, declared_kind, is_const) =
+            parse_header_declaration(trimmed).map_err(|message| {
+                Rich::custom(SimpleSpan::from(header_start..header_start + 1), message)
+            })?;
         let value = if delimiter == b'=' {
             if declared_kind.is_none() {
                 return Err(Rich::custom(
@@ -394,6 +401,12 @@ where
             }
             Some(parse_rewind(inp, value_after_eq(header_start, false))?)
         } else {
+            if is_const {
+                return Err(Rich::custom(
+                    SimpleSpan::from(header_start..header_start.saturating_add(1)),
+                    "a const value label requires an initializer",
+                ));
+            }
             if delimiter == b'\n' && declared_kind.is_none() {
                 return Err(Rich::custom(
                     SimpleSpan::from(header_start..header_start.saturating_add(1)),
@@ -402,9 +415,16 @@ where
             }
             None
         };
+        if is_const && value.is_none() {
+            return Err(Rich::custom(
+                SimpleSpan::from(header_start..header_start + 1),
+                "a const value label requires an initializer",
+            ));
+        }
         Ok(HeaderSuffix::Day {
             label,
             declared_kind,
+            is_const,
             value,
         })
     })
@@ -434,8 +454,8 @@ where
             }
         };
         let declaration = String::from_utf8_lossy(&declaration);
-        let (label, declared_kind) =
-            parse_header_declaration(declaration.trim()).map_err(|message| {
+        let (label, declared_kind, is_const) = parse_header_declaration(declaration.trim())
+            .map_err(|message| {
                 Rich::custom(SimpleSpan::from(header_start..header_start + 1), message)
             })?;
         if label.is_none() {
@@ -461,9 +481,16 @@ where
             }
             None
         };
+        if is_const && value.is_none() {
+            return Err(Rich::custom(
+                SimpleSpan::from(header_start..header_start + 1),
+                "a const value label requires an initializer",
+            ));
+        }
         Ok(HeaderSuffix::Day {
             label,
             declared_kind,
+            is_const,
             value,
         })
     })
@@ -602,6 +629,7 @@ fn entry_from_parts(
     let HeaderSuffix::Day {
         label,
         declared_kind,
+        is_const,
         value,
     } = suffix;
     SourceScheduleEntry {
@@ -609,6 +637,7 @@ fn entry_from_parts(
         day,
         label,
         declared_kind,
+        is_const,
         slots,
         value,
         trailing_comment,
@@ -1364,7 +1393,7 @@ mod tests {
         assert_eq!(body.entries[0].value, Some(HeaderValue::Bool(true)));
 
         let body = parse_schedule_body("Mon 13 Apr 1970 u7 Value = 9am, 11am".as_bytes()).unwrap();
-        assert_eq!(body.entries[0].value, Some(HeaderValue::Byte(0b0000_0101)));
+        assert_eq!(body.entries[0].value, Some(HeaderValue::U7(0b0000_0101)));
     }
 
     #[test]

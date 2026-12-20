@@ -873,9 +873,8 @@ fn is_date_component(source_line: &str, start: usize, end: usize) -> bool {
     if token.is_empty() || !token.bytes().all(|byte| byte.is_ascii_digit()) {
         return false;
     }
-    let is_weekday = |token: &str| {
-        matches!(token, "Mon" | "Tue" | "Wed" | "Thu" | "Fri" | "Sat" | "Sun")
-    };
+    let is_weekday =
+        |token: &str| matches!(token, "Mon" | "Tue" | "Wed" | "Thu" | "Fri" | "Sat" | "Sun");
     let is_month = |token: &str| {
         matches!(
             token,
@@ -959,7 +958,7 @@ fn symbols(text: &str) -> Vec<Symbol> {
             if let (Some(name), Some(kind)) = (words.next(), words.next()) {
                 if is_label_name(name)
                     && is_record_field_type_name(kind)
-                    && words.next().is_none_or(|year| year.parse::<i32>().is_ok())
+                    && words.next().is_none_or(|prefix| prefix == "const" || prefix.parse::<i32>().is_ok())
                 {
                     let detail = format!("data label: {kind}");
                     add_symbol(&mut symbols, declaration, line_no, name, 13, &detail, None);
@@ -2344,15 +2343,25 @@ fn hover(
         uri, document, documents, text, line, start, &word, &environment,
     ) {
         contents
-    } else if let Some(contents) = field_hover(uri, document, documents, text, line, start, &word, &environment) {
+    } else if let Some(contents) = field_hover(
+        uri,
+        document,
+        documents,
+        text,
+        line,
+        start,
+        &word,
+        &environment,
+    ) {
         contents
     } else if let Some(contents) = line_at(text, line)
         .and_then(|source_line| primitive_literal_hover(source_line, character))
     {
         contents
-    } else if let Some(symbol) = symbol.as_ref().filter(|symbol| {
-        symbol.kind == 13 && !is_record_type_position(text, line, start)
-    }) {
+    } else if let Some(symbol) = symbol
+        .as_ref()
+        .filter(|symbol| symbol.kind == 13 && !is_record_type_position(text, line, start))
+    {
         if let Some(kind) = symbol.detail.strip_prefix("data label: ") {
             let at_definition = symbol.line == line && symbol.start == start;
             let compiled_info = field_type_size(kind, &environment.records)
@@ -2431,13 +2440,8 @@ fn hover(
                         .schedule_name
                         .as_deref()
                         .unwrap_or("Schedule");
-                    let source_time = compiled_instruction_time(
-                        uri,
-                        document,
-                        documents,
-                        schedule,
-                        line,
-                    );
+                    let source_time =
+                        compiled_instruction_time(uri, document, documents, schedule, line);
                     instruction_keyword_hover(&word, description, source_time.as_deref())
                 })
             })
@@ -2448,13 +2452,8 @@ fn hover(
                         .schedule_name
                         .as_deref()
                         .unwrap_or("Schedule");
-                    let source_time = compiled_instruction_time(
-                        uri,
-                        document,
-                        documents,
-                        schedule,
-                        line,
-                    );
+                    let source_time =
+                        compiled_instruction_time(uri, document, documents, schedule, line);
                     prepend_instruction_time(&help, &word, source_time.as_deref())
                 })
             })?
@@ -2475,11 +2474,7 @@ fn instruction_keyword_hover(
     format!("```9to5\n{source_time}\n```\n\n---\n\n{description}")
 }
 
-fn prepend_instruction_time(
-    hover: &str,
-    keyword: &str,
-    source_time: Option<&str>,
-) -> String {
+fn prepend_instruction_time(hover: &str, keyword: &str, source_time: Option<&str>) -> String {
     let Some(source_time) = source_time else {
         return hover.to_owned();
     };
@@ -2526,12 +2521,21 @@ fn value_label_hover(
     records: &BTreeMap<String, Vec<RecordFieldInfo>>,
     compiled_info: Option<(String, usize)>,
 ) -> String {
-    let date = source_date.map(|date| format!("{date}\n")).unwrap_or_default();
+    let is_const = document.symbols.iter().find(|symbol| symbol.name == label && symbol.kind == 13)
+        .and_then(|symbol| line_at(&document.text, symbol.line))
+        .is_some_and(|line| line.split_once('=').map_or(line, |(declaration, _)| declaration)
+            .split_ascii_whitespace().any(|word| word == "const"));
+    let date = if is_const { String::new() } else {
+        source_date.map(|date| format!("{date}\n")).unwrap_or_default()
+    };
+    let modifier = if is_const { "const " } else { "" };
     let display_kind = compiled_info
         .as_ref()
         .map_or(kind, |(resolved_kind, _)| resolved_kind.as_str());
-    let mut value = format!("```9to5\n{schedule}\n{date}{display_kind} {label}\n```");
-    if at_definition {
+    let mut value = format!("```9to5\n{schedule}\n{date}{modifier}{display_kind} {label}\n```");
+    if is_const {
+        value.push_str("\n\n---\n\nCompile-time constant; no calendar storage.");
+    } else if at_definition {
         let size = field_type_size(kind, records)
             .or_else(|| compiled_info.as_ref().map(|(_, size)| *size))
             .map(|size| format!("{size} {}", if size == 1 { "byte" } else { "bytes" }))
@@ -3272,6 +3276,28 @@ mod tests {
     use super::*;
 
     #[test]
+    fn const_labels_have_hover_at_declarations_and_references() {
+        let source = "name: Constants\n---\nrecord Settings:\n  u14 answer\nMon 30 Nov 2026 Main:\n  shelve Constant\n  shelve Message[1]\n  shelve Configuration.answer\n  halt\nconst u14 Constant = 1234\nconst char[] Message = \"hello\"\nconst Settings Configuration = Settings(answer=42)\n";
+        let document = Document::new(source.to_owned(), 1);
+        let documents = BTreeMap::new();
+        let uri = "file:///tmp/constants-hover.9t5";
+        for (line, name, kind) in [
+            (5, "Constant", "u14"), (6, "Message", "char[]"),
+            (7, "Configuration", "Settings"), (9, "Constant", "u14"),
+            (10, "Message", "char[]"), (11, "Configuration", "Settings"),
+        ] {
+            let column = source.lines().nth(line).unwrap().find(name).unwrap();
+            let result = hover(uri, &document, &documents, line, column).expect("const hover");
+            let text = result["contents"]["value"].as_str().unwrap();
+            assert!(text.contains(&format!("const {kind} {name}")), "{text}");
+            assert!(text.contains("no calendar storage"), "{text}");
+            assert!(!text.contains("Size:"), "{text}");
+        }
+        let result = hover(uri, &document, &documents, 7, 24).expect("const record field hover");
+        assert!(result["contents"]["value"].as_str().unwrap().contains("answer"));
+    }
+
+    #[test]
     fn resolves_schedule_names_in_yaml_lists() {
         let entry = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../../public/examples/unsaved schedule.9t5");
@@ -3308,6 +3334,22 @@ mod tests {
                 .as_str()
                 .unwrap()
                 .contains(expected));
+        }
+    }
+
+    #[test]
+    fn const_index_errors_point_to_the_instruction() {
+        let source = "name: Constants\n---\nMon 30 Nov 2026 Main:\n  shelve Message[Index]\n  shelve Message[99]\n  halt\nconst char[] Message = \"hello\"\nu14 Index = 1\n";
+        let doc = Document::new(source.to_owned(), 1);
+        let diagnostics = diagnostics_for("file:///tmp/constants-diagnostic.9t5", &doc, &BTreeMap::new());
+        assert_eq!(diagnostics.len(), 2, "{diagnostics:?}");
+        for (diagnostic, line, message) in [
+            (&diagnostics[0], 3, "const array index must be constant"),
+            (&diagnostics[1], 4, "const array index out of bounds"),
+        ] {
+            assert_eq!(diagnostic["range"]["start"]["line"], line);
+            assert_eq!(diagnostic["range"]["start"]["character"], 2);
+            assert_eq!(diagnostic["message"], message);
         }
     }
 

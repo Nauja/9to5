@@ -1,0 +1,4 @@
+max_steps: 1000
+stdout: "1234\ne\ne\n42\n!\n"
+stderr: ""
+exit_code: 0

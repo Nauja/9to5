@@ -430,8 +430,8 @@ fn header_int_finish<'a>(
     }
 
     Ok(match kind {
-        HeaderIntSuffix::U7 => HeaderValue::Byte(value as u8),
-        HeaderIntSuffix::I7 => HeaderValue::SignedByte(value as i8),
+        HeaderIntSuffix::U7 => HeaderValue::U7(value as u8),
+        HeaderIntSuffix::I7 => HeaderValue::I7(value as i8),
         HeaderIntSuffix::U14 => HeaderValue::U14(value as u16),
         HeaderIntSuffix::I14 => HeaderValue::I14(value as i16),
     })
@@ -447,7 +447,7 @@ fn header_value_byte_parser_with_suffix<'src, I>(
 where
     I: ValueInput<'src, Token = u8, Span = SimpleSpan>,
 {
-    let times_mask = times_mask_parser().map(HeaderValue::Byte);
+    let times_mask = times_mask_parser().map(HeaderValue::U7);
     let char_lit = char_lit_parser().map(HeaderValue::Char);
     // Allow up to 14-bit digit bodies; range is enforced per suffix.
     let body = digit_body_parser(4, 14);
@@ -550,8 +550,8 @@ where
 
         let array_value =
             header_value_byte_parser_with_suffix(allow_suffix).try_map(|value, span| match value {
-                HeaderValue::Byte(_)
-                | HeaderValue::SignedByte(_)
+                HeaderValue::U7(_)
+                | HeaderValue::I7(_)
                 | HeaderValue::U14(_)
                 | HeaderValue::I14(_) => Ok(value),
                 _ => Err(Rich::custom(span, "array element must be an integer")),
@@ -691,6 +691,8 @@ where
             array_repeat,
             header_value_byte_parser_with_suffix(allow_suffix),
             value_parser().map(HeaderValue::Expression),
+            super::address::address_parser()
+                .map(|addr| HeaderValue::Expression(ValueExpr::AddrValue { addr })),
             bare_type_value,
         ))
     })
@@ -698,8 +700,8 @@ where
 
 fn array_element_kind(value: &HeaderValue) -> u8 {
     match value {
-        HeaderValue::Byte(_) => 0,
-        HeaderValue::SignedByte(_) => 1,
+        HeaderValue::U7(_) => 0,
+        HeaderValue::I7(_) => 1,
         HeaderValue::U14(_) => 2,
         HeaderValue::I14(_) => 3,
         _ => 255,

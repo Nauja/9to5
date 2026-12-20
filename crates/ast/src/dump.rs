@@ -245,6 +245,9 @@ fn dump_entry_header(output: &mut String, entry: &SourceScheduleEntry) -> Result
 
 fn dump_declaration(entry: &SourceScheduleEntry) -> String {
     let mut declaration = String::new();
+    if entry.is_const {
+        declaration.push_str("const ");
+    }
     if let Some(kind) = &entry.declared_kind {
         declaration.push_str(kind);
         declaration.push(' ');
@@ -589,8 +592,8 @@ fn dump_header_value(value: &HeaderValue, indent: usize) -> Result<String, DumpE
         HeaderValue::Bool(value) => value.to_string(),
         HeaderValue::String(value) => string_literal(value)?,
         HeaderValue::Char(value) => dump_character(*value),
-        HeaderValue::Byte(value) => value.to_string(),
-        HeaderValue::SignedByte(value) => signed_literal(i64::from(*value)),
+        HeaderValue::U7(value) => value.to_string(),
+        HeaderValue::I7(value) => signed_literal(i64::from(*value)),
         HeaderValue::U14(value) => value.to_string(),
         HeaderValue::I14(value) => signed_literal(i64::from(*value)),
         HeaderValue::F14(value) => float_literal(*value)?,

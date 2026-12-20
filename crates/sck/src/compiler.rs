@@ -807,6 +807,21 @@ pub struct Compiler {
     /// Compile-time qualified label → dense index (not serialized into the image).
     #[builder(default)]
     pub labels: HashMap<String, u14>,
+    /// Host-assigned indexes keyed by fully qualified source names, such as
+    /// `Main.Counter`. Unmapped labels fill the lowest unreserved indexes.
+    /// Every mapped label must exist and the final table must be contiguous.
+    /// Configure through the builder or [`Self::set_label_indexes`] before
+    /// registering any labels. Const labels cannot be assigned runtime indexes.
+    #[builder(default, setter)]
+    label_indexes: HashMap<String, u14>,
+    #[builder(default)]
+    reserved_label_indexes: HashSet<u14>,
+    #[builder(default)]
+    pub(crate) host_labels: Vec<(String, nineto5_ast::SourceScheduleEntry)>,
+    #[builder(default)]
+    pub(crate) host_global_labels: HashSet<String>,
+    #[builder(default)]
+    pub(crate) attached_host_labels: HashSet<String>,
     /// Bare names exported by schedules registered through
     /// [`Compiler::add_global_schedule_source`].
     #[builder(default)]
@@ -1244,6 +1259,8 @@ impl CompilerBuilder {
         let use_fixed_profile = self.calendar_type.is_some();
         let use_custom_builtin_types = self.builtin_types.is_some();
         let mut compiler = self.build_uninitialized().map_err(anyhow::Error::from)?;
+        let label_indexes = std::mem::take(&mut compiler.label_indexes);
+        compiler.set_label_indexes(label_indexes)?;
         if use_fixed_profile {
             compiler.profile_selection = Some(Some(compiler.calendar_type));
         }
@@ -1261,6 +1278,63 @@ impl Compiler {
     /// Create a builder for a compiler configured with host and output options.
     pub fn builder() -> CompilerBuilder {
         CompilerBuilder::default()
+    }
+
+    /// Reserve runtime label indexes for the host before registering labels.
+    ///
+    /// Names use the exact `ScheduleName.LabelName` spelling. Duplicate indexes,
+    /// malformed names, and indexes outside the calendar capacity are rejected.
+    /// Compilation also rejects mappings to absent or const labels and gaps in
+    /// the completed table. Calling this replaces the previous mapping.
+    pub fn set_label_indexes(&mut self, indexes: HashMap<String, u14>) -> anyhow::Result<()> {
+        anyhow::ensure!(
+            self.next_label_index == 0 && self.labels.is_empty() && self.label_targets.is_empty(),
+            "host label indexes must be configured before allocating labels"
+        );
+        let mut reserved = HashSet::new();
+        for (name, &index) in &indexes {
+            anyhow::ensure!(
+                name.split_once('.')
+                    .is_some_and(|(schedule, label)| !schedule.is_empty()
+                        && !label.is_empty()
+                        && !label.contains('.')),
+                "host label name {name:?} must be fully qualified as ScheduleName.LabelName"
+            );
+            anyhow::ensure!(
+                usize::from(index) < self.calendar_type.label_capacity(),
+                "host label {name} index {index} exceeds calendar label capacity {}",
+                self.calendar_type.label_capacity()
+            );
+            anyhow::ensure!(reserved.insert(index), "duplicate host label index {index}");
+        }
+        self.label_indexes = indexes;
+        self.reserved_label_indexes = reserved;
+        Ok(())
+    }
+
+    pub(crate) fn label_index_for_name(&mut self, name: &str) -> Option<u14> {
+        self.label_indexes
+            .get(name)
+            .copied()
+            .or_else(|| self.allocate_label_index())
+    }
+
+    pub(crate) fn validate_host_label_indexes(&self) -> anyhow::Result<()> {
+        for (name, index) in &self.label_indexes {
+            anyhow::ensure!(self.labels.get(name) == Some(index),
+                "host-mapped label {name} was never registered (const labels have no runtime index)");
+        }
+        if let Some(index) = self.label_targets.iter().position(Option::is_none) {
+            if self
+                .labels
+                .values()
+                .any(|&assigned| usize::from(assigned) == index)
+            {
+                anyhow::bail!("label index {index} was referenced but never defined");
+            }
+            anyhow::bail!("label index {index} is unassigned; host label indexes must produce a contiguous table without gaps");
+        }
+        Ok(())
     }
 
     /// Replace the compiler's stack verifier implementation.
@@ -1437,9 +1511,8 @@ impl Compiler {
         self.fail_on_compile_diagnostics()?;
         let profile_selection = self.profile_selection;
         self.finalize_value_regions()?;
-        if let Some(index) = self.label_targets.iter().position(Option::is_none) {
-            anyhow::bail!("label index {index} was referenced but never defined");
-        }
+        self.validate_host_labels()?;
+        self.validate_host_label_indexes()?;
         let used_host_records = self.intern_calendar_types()?;
         let mut compiled_labels = Vec::with_capacity(self.label_targets.len());
         let label_targets = self.label_targets.clone();
@@ -2361,8 +2434,15 @@ impl Compiler {
         self.schedule_names.contains_key(key)
     }
 
-    /// Allocate the next label index.
+    /// Allocate the lowest free label index, skipping host reservations.
     pub fn allocate_label_index(&mut self) -> Option<u14> {
+        while self.next_label_index < self.calendar_type.label_capacity()
+            && self
+                .reserved_label_indexes
+                .contains(&(self.next_label_index as u14))
+        {
+            self.next_label_index += 1;
+        }
         if self.next_label_index >= self.calendar_type.label_capacity() {
             return None;
         }

@@ -61,7 +61,7 @@ export function registerNineToFiveLanguage(prism: typeof Prism = Prism): void {
       pattern: /(^[ \t]*(?:bool|char|label|type|u7|i7|u14|i14|f14|[A-Z][A-Za-z0-9_]*)(?:\[\d+\])?[ \t]+)[a-z][A-Za-z0-9_]*/m,
       lookbehind: true,
     },
-    type: /\b(?:bool|char|label|type|u7|i7|u14|i14|f14)\b/,
+    type: /\b(?:const|bool|char|label|type|u7|i7|u14|i14|f14)\b/,
     boolean: /\b(?:true|false)\b/,
     field: /(?:\.|->)[a-z][A-Za-z0-9_]*/,
     // Month/day names also occur in calendar values; color them as built-ins.

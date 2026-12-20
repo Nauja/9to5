@@ -42,6 +42,7 @@ function documentGroups(documents: MarkdownDocument[]) {
     'guide/display',
     'guide/adding-a-host',
     'guide/embedding-custom-types',
+    'guide/embedding-custom-labels',
     'guide/adding-syscalls',
   ]);
   const groups = new Map<string, MarkdownDocument[]>();
@@ -75,6 +76,7 @@ function documentGroups(documents: MarkdownDocument[]) {
     'guide/display',
     'guide/adding-a-host',
     'guide/embedding-custom-types',
+    'guide/embedding-custom-labels',
     'guide/adding-syscalls',
   ];
   return [...groups].map(([section, entries]) => ({
