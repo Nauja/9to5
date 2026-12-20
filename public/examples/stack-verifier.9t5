@@ -5,7 +5,6 @@ blurb: "Demonstrate SCK stack verifier"
 # This example doesn't compile but demonstrates how the SCK checks and
 # reports that the stack is incorrect
 Mon 30 Nov 2026:
-  09:00 shelve 'a'
-  10:00 println
+  09:00 println('a')
   # Invalid because the stack is empty
-  11:00 print
+  11:00 print()

@@ -54,11 +54,18 @@ impl RuntimeInstruction {
     }
 
     fn has_operand(self) -> bool {
-        self.extended_kind.is_some()
+        self.bytecode.has_operand()
+            || self.extended_kind.is_some()
             || self.immediate_kind.is_some() && self.small_label_index.is_none()
     }
 
     fn label_base(self) -> Option<LabelBase> {
+        if matches!(
+            self.bytecode,
+            Bytecode::DispatchLabel(_) | Bytecode::DispatchExtended(_)
+        ) {
+            return self.operand.map(LabelBase::from_fields);
+        }
         if let Some(index) = self.small_label_index {
             return Some(LabelBase::new(u14::from(index)));
         }
@@ -393,10 +400,17 @@ impl<M: Memory> Machine<M> {
             None
         };
         match bytecode {
-            Bytecode::DispatchSyscall(id) => Some(u14::from(id)),
-            Bytecode::DispatchImmediate(ImmediateArgKind::U14) => operand,
+            Bytecode::DispatchSyscall(_) | Bytecode::DispatchImmediate(_) => operand,
             _ => None,
         }
+    }
+
+    /// Pop the argument count placed on top of the stack by a compiled
+    /// syscall instruction. The returned count is seven-bit and counts only
+    /// inline arguments supplied in source; pre-shelved stack values are not
+    /// included.
+    pub fn pop_syscall_argument_count(&mut self) -> Result<u7, MachineError> {
+        self.pop_primitive::<crate::types::U7>()
     }
 
     /// Apply the host handler's result for the syscall currently pending.
@@ -904,6 +918,22 @@ impl<M: Memory> Machine<M> {
         self.commit_pc(target_pc);
         Ok(())
     }
+}
+
+fn read_runtime_instruction<M: Memory>(
+    memory: &M,
+    cursor: &mut usize,
+) -> Result<RuntimeInstruction, MachineError> {
+    let opcode_word =
+        read_program_word(memory, cursor).ok_or(MachineError::InstructionMemoryEnded)?;
+    let bytecode =
+        Bytecode::from_opcode_word(opcode_word).ok_or(MachineError::InvalidInstructionEncoding)?;
+    let mut slot = RuntimeInstruction::new(bytecode);
+    if slot.has_operand() {
+        slot.operand =
+            Some(read_program_word(memory, cursor).ok_or(MachineError::InstructionMemoryEnded)?);
+    }
+    Ok(slot)
 }
 
 fn read_program_word<M: Memory>(memory: &M, cursor: &mut usize) -> Option<u14> {
@@ -1650,8 +1680,12 @@ impl<M: Memory> Machine<M> {
             B::UnshelveAsExtended(ExtendedArgKind::RecordField) => {
                 self.unshelve_as_type_value(&source)?;
             }
-            B::DispatchExtended(ExtendedArgKind::RecordField) => {
+            B::DispatchExtended(_) => {
                 let id = self.read_dispatch_id(&source)?;
+                self.execute_syscall_arguments(
+                    opcode.opcode_argument().unwrap_or_default() as u7,
+                    cursor,
+                )?;
                 self.dispatch_syscall(id)?;
                 return Ok(());
             }
@@ -1665,6 +1699,33 @@ impl<M: Memory> Machine<M> {
 
     fn dispatch_syscall(&mut self, id: u14) -> Result<(), MachineError> {
         self.status = MachineStatus::DispatchRequired(id);
+        Ok(())
+    }
+
+    fn execute_syscall_arguments(
+        &mut self,
+        count: u7,
+        cursor: &mut usize,
+    ) -> Result<(), MachineError> {
+        use Bytecode as B;
+        let call_site = self.instruction_pointer;
+        for _ in 0..count {
+            let argument = read_runtime_instruction(self, cursor)?;
+            if !matches!(
+                argument.bytecode,
+                B::ShelveChar(_)
+                    | B::ShelveImmediate(_)
+                    | B::ShelveLabel(_)
+                    | B::ShelveExtended(ExtendedArgKind::RecordField)
+            ) {
+                return Err(MachineError::InvalidInstructionEncoding);
+            }
+            self.set_next_instruction_pointer(*cursor)?;
+            self.execute_inner(argument, call_site, cursor)?;
+            self.instruction_pointer = call_site;
+        }
+        self.push_primitive::<crate::types::U7>(count)?;
+        self.set_next_instruction_pointer(*cursor)?;
         Ok(())
     }
 
@@ -1741,11 +1802,6 @@ impl<M: Memory> Machine<M> {
                 }
                 B::DecImmediate(ImmediateArgKind::Label) | B::DecLabel(_) => {
                     self.dec_from_addr(base)?
-                }
-                B::DispatchImmediate(ImmediateArgKind::Label) | B::DispatchLabel(_) => {
-                    let target = self.resolve_target(base)?;
-                    let id = self.read_dispatch_id(&target)?;
-                    return self.dispatch_syscall(id);
                 }
                 B::ShelveImmediate(ImmediateArgKind::Label) | B::ShelveLabel(_) => {
                     self.shelve_from_addr(base)?
@@ -1890,9 +1946,19 @@ impl<M: Memory> Machine<M> {
                 self.pop_bytes_into(self.data_pointer, kind, Some(kind))?;
                 self.commit();
             }
-            B::DispatchSyscall(id) => return self.dispatch_syscall(id as u14),
-            B::DispatchImmediate(ImmediateArgKind::U14) => {
-                return self.dispatch_syscall(operand.expect("extended syscall id"));
+            B::DispatchSyscall(count) | B::DispatchImmediate(count) => {
+                let id = operand.ok_or(MachineError::InvalidInstructionEncoding)?;
+                self.execute_syscall_arguments(count, cursor)?;
+                return self.dispatch_syscall(id);
+            }
+            B::DispatchLabel(count) => {
+                let base = slot
+                    .label_base()
+                    .ok_or(MachineError::InvalidInstructionEncoding)?;
+                let target = self.resolve_target(base)?;
+                let id = self.read_dispatch_id(&target)?;
+                self.execute_syscall_arguments(count, cursor)?;
+                return self.dispatch_syscall(id);
             }
             _ => {
                 let value = slot.immediate_value();

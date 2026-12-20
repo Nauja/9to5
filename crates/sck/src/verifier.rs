@@ -79,6 +79,9 @@ impl StackValueType {
 /// in the order they are pushed, from the bottommost result to the topmost.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct StackEffect {
+    /// Values pushed immediately before this instruction's inputs are applied.
+    /// Used for instructions that evaluate inline operands before dispatch.
+    pub initial_pushes: Vec<StackValueType>,
     pub inputs: Vec<StackInput>,
     pub outputs: Vec<StackValueType>,
     /// An unknown syscall can arbitrarily consume and produce stack values.
@@ -379,6 +382,9 @@ fn apply_effect(
     instruction: &StackInstruction,
     state: &mut AbstractStack,
 ) -> Result<(), StackVerificationError> {
+    state
+        .values
+        .extend(instruction.effect.initial_pushes.iter().cloned());
     for input in &instruction.effect.inputs {
         let actual = match input.access {
             StackInputAccess::Consume => state.values.pop(),

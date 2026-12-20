@@ -7,21 +7,16 @@ record Settings:
 
 # Expected output: five lines containing 1234, e, e, 42, and !.
 Mon 30 Nov 2026 Main:
-  shelve Constant
-  println
-  # Message and Index are both const, so this becomes shelve 'e'.
-  shelve Message[Index]
-  println
+  println(Constant)
+  # Message and Index are both const, so this becomes println('e').
+  println(Message[Index])
   # A literal index is also resolved at compile time.
-  shelve Message[1]
-  println
+  println(Message[1])
 
 Fields:
   # Record fields are replaced with their initialized values.
-  shelve Configuration.answer
-  println
-  shelve Configuration.punctuation
-  println
+  println(Configuration.answer)
+  println(Configuration.punctuation)
   halt
 
 # These declarations allocate no calendar storage or runtime labels.

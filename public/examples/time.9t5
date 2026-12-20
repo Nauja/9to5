@@ -4,12 +4,10 @@ blurb: "Print BCD time"
 ---
 Mon 30 Nov 2026
 Loop:
-    time
+    time()
     unshelve Time
-    shelve &Time
-    println
-    shelve 1000
-    sleep
+    println(&Time)
+    sleep(1000)
     handoff Loop
 
 Bcd Time

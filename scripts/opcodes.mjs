@@ -25,7 +25,7 @@ const actionSummaries = {
   "Inc": "Increments the integer at an address without moving the data pointer.",
   "Dec": "Decrements the integer at an address without moving the data pointer.",
   "Compare": "Stores a value for later conditional branches.",
-  "Dispatch": "Invokes a host syscall by name or address-provided ID.",
+  "Dispatch": "Invokes a host syscall with inline arguments or an address-provided ID.",
   "Shift": "Shifts the data pointer integer.",
   "Shift roll": "Rotates the data pointer integer within its type's width.",
   "Shelve": "Pushes data onto the machine stack.",
@@ -55,7 +55,7 @@ const cards = [
   card("Inc", "inc <address>", "IncLabel / IncRecordField", "", [["COUNT", "A------"]], [["COUNT", "-A-----"]], "COUNT changes from 1 to 2; DP stays where it was."),
   card("Dec", "dec <address>", "DecLabel / DecRecordField", "", [["COUNT", "-A-----"]], [["COUNT", "A------"]], "COUNT changes from 2 to 1; DP stays where it was."),
   card("Compare", "compare <value|address>", "Compare(ImmediateValue) / Compare{address}", "Save the operand and its label kind in the machine's compare register. The calendar value is not written; a later branch compares the current data pointer value with this saved value.", [["DP", "A-B----"]], [["DP", "A-B----"]], "Compare stores 0x05 and its value kind. The day byte is unchanged."),
-  card("Dispatch", "dispatch <syscall> | dispatch <address>", "DispatchValue(U14) / DispatchLabel / DispatchRecordField", "A syscall name encodes its immediate u14 ID. Address forms read the ID from a typed label or record field; unknown IDs raise a runtime error.", [["DP", "A------"]], [["DP", "A------"]]),
+  card("Dispatch", "<syscall>([value|address, ...]) | <syscall> | dispatch <address>", "DispatchSyscall(U7 argc) / DispatchImmediate(U7 argc) / DispatchLabel(U7 argc) / DispatchExtended(U7 argc)", "The opcode payload is the inline argument count. A syscall ID follows the opcode, using the form shown. Each argument is encoded as a typed shelve operand; the runtime evaluates and shelves them in source order, then shelves the argument count as U7 on top before host dispatch. Address forms read the ID from a typed label or record field; unknown IDs raise a runtime error.", [["DP", "A------"]], [["DP", "A------"]]),
   card("Shift", "shift [by <value|address>]", "Shift{address forms}", "The operand is truncated to the data-pointer integer width and interpreted as signed two's complement. Positive counts shift toward higher bit positions (ASL); negative counts shift toward lower positions (LSR). Bits shifted out are discarded; omitted `by` means +1.", [["DP", "A-B---C"]], [["DP", "-A-B---"]], "A +1 shift moves set bits toward later hours and drops the 16:00 bit. A negative count moves toward earlier bit positions."),
   card("Shift roll", "shift roll [by <value|address>]", "ShiftRoll{address forms}", "The signed count, truncated to the data-pointer integer width, selects direction. Positive counts rotate toward higher bit positions; negative counts rotate toward lower positions. Omitted `by` means +1.", [["DP", "A-B---C"]], [["DP", "C-A-B--"]], "A +1 shift roll moves each bit one position higher and wraps the highest bit to the lowest."),
   card("Shelve", "shelve | shelve <value> | shelve <address>", "ShelveData / Shelve{typed immediates and addresses}", "Each stack record starts with a one-cell LabelKind tag. Strings and arrays then store their U14 payload length; record aggregates store their U14 type index and ArrayRecord element count before the value bytes.", [["DP", "A-B----"]], [["DP", "A-B----"]], "Shelving a U7 value stores its type tag and payload on the stack.", "The stack top is the LabelKind tag. Strings and arrays follow it with a U14 payload length; records follow it with a U14 type index, and ArrayRecord also has a U14 element count. In a value position, &address yields the resolved day number as U14. Boolean and character literals use U7; syscall literals use U14 IDs."),
@@ -89,7 +89,7 @@ const bytecodeVariants = [...bytecodeEnum.matchAll(/^\s{4}([A-Za-z][A-Za-z0-9_]*
   return {
     name: match[1],
     opcode: match[4] === undefined ? index : Number(match[4]),
-    bytes: match[1].endsWith("Extended") ? "6+" : match[1].endsWith("Immediate") ? 4 : 2,
+    bytes: match[1] === "DispatchExtended" ? "6+" : match[1].startsWith("Dispatch") ? "4+" : match[1].endsWith("Extended") ? "6+" : match[1].endsWith("Immediate") ? 4 : 2,
     boolCount,
     boolBytes: Array(boolCount).fill("00"),
   };
@@ -239,7 +239,7 @@ function assemblerFor(entry, variant, mode) {
     return "book flip <label>";
   }
   if (entry.name === "Dispatch") {
-    if (mode === "immediate") return "dispatch <syscall>";
+    if (mode === "immediate") return "<syscall>([value|address, ...]) | <syscall>";
     if (mode === "label") return "dispatch <label>";
     return "dispatch <record path>";
   }
@@ -756,7 +756,7 @@ main{min-height:100vh;background:linear-gradient(90deg,rgba(139,104,54,.07),tran
 <header class="hero"><div class="kicker">The Bureau / Machine Reference</div><h1>9to5 Instruction Set</h1><div class="hero-meta"><p class="subtitle">Department of Scheduled Computation</p><a class="repo-link" href="https://github.com/Nauja/9to5" aria-label="Nauja/9to5 on GitHub"><span>Nauja/9to5</span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 .9a11.1 11.1 0 0 0-3.51 21.63c.55.1.76-.24.76-.53v-2.08c-3.1.68-3.76-1.32-3.76-1.32-.5-1.3-1.24-1.65-1.24-1.65-1.01-.69.08-.68.08-.68 1.12.08 1.71 1.15 1.71 1.15 1 .1.77 2.53 3.4 1.77.1-.72.39-1.2.7-1.48-2.48-.28-5.09-1.24-5.09-5.51 0-1.22.44-2.21 1.15-2.99-.12-.28-.5-1.42.11-2.96 0 0 .94-.3 3.05 1.14a10.6 10.6 0 0 1 5.55 0c2.12-1.44 3.05-1.14 3.05-1.14.61 1.54.23 2.68.12 2.96.71.78 1.14 1.77 1.14 2.99 0 4.28-2.61 5.22-5.1 5.5.4.35.75 1.02.75 2.06V22c0 .3.2.64.76.53A11.1 11.1 0 0 0 12 .9Z"/></svg></a></div></header>
 ${documentToc}
 <section class="opcode-index" id="opcode-map"><h2>Opcode map</h2>${renderOpcodeMap()}<p class="reference-note">Click an assigned cell to jump to its opcode section. Blank cells are unassigned.</p></section>
-<section class="intro-section" id="tiny-program"><h2>A tiny 9to5 program</h2><p>A 9to5 program has a small header followed by calendar days, with instructions placed in working-hour slots. This example shelves the character array’s address, then calls <code>println</code> to print the zero-terminated string.</p><div class="program-example"><pre><code>${escapeHtml(helloProgramSource)}</code></pre><p>The header identifies the program. Day headers name calendar dates and optional labels such as <code>Print</code>. Each indented line schedules one instruction at that working hour. The <code>Message</code> label stores the text as a character array.</p></div></section>
+<section class="intro-section" id="tiny-program"><h2>A tiny 9to5 program</h2><p>A 9to5 program has a small header followed by calendar days, with instructions placed in working-hour slots. This example passes the character array’s address directly to <code>println</code>, which prints the zero-terminated string.</p><div class="program-example"><pre><code>${escapeHtml(helloProgramSource)}</code></pre><p>The header identifies the program. Day headers name calendar dates and optional labels such as <code>Print</code>. Each indented line schedules one instruction at that working hour. The <code>Message</code> label stores the text as a character array.</p></div></section>
 <section class="intro-section" id="data-types"><h2>Data types</h2><p>Labels declare typed values stored in consecutive calendar days. Scalar widths count seven-bit cells, and wider or composite values occupy the number of days needed for their representation.</p>
 <div class="addressing-table-wrap"><table class="addressing-forms"><thead><tr><th>Type</th><th>Representation</th><th>Storage</th></tr></thead><tbody>
 <tr><td><code>bool</code>, <code>char</code>, <code>u7</code>, <code>i7</code></td><td>Boolean, character, unsigned or signed 7-bit integer</td><td>1 calendar day each</td></tr>
@@ -785,7 +785,7 @@ ${documentToc}
 <section class="intro-section" id="opcodes"><h2>Opcodes</h2></section>
 ${opcodeToc}
 ${opcodeSections}
-<section class="intro-section" id="system-calls"><h2>System calls</h2><p>The runtime provides reserved system, text I/O, diagnostic, GPIO, timing, floating-point, and integer-arithmetic syscalls. A syscall can be written by name as an instruction or passed to <code>dispatch</code>; both forms compile to the same immediate dispatch opcode. GPIO calls require host support.</p>${syscallToc}${renderSyscallTable()}</section>
+<section class="intro-section" id="system-calls"><h2>System calls</h2><p>The runtime provides reserved system, text I/O, diagnostic, GPIO, timing, floating-point, and integer-arithmetic syscalls. A named syscall may be called as <code>println('H')</code>; the runtime shelves inline arguments before host dispatch. Bare syscall names and the <code>dispatch</code> instruction remain available for stack-based and address-based calls. GPIO calls require host support.</p>${syscallToc}${renderSyscallTable()}</section>
 <footer><span>9to5 / Instruction Set</span><time datetime="${generatedDate}">${generatedDate}</time></footer>
 </main></body></html>`;
 

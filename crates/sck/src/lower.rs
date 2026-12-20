@@ -2,7 +2,8 @@
 use crate::bytecode_slot::BytecodeSlot;
 use nineto5_ast::{
     AddressExpr, BranchCondition as AstBranchCondition, CombineMode as AstCombineMode, Instruction,
-    MergeSource, RecordPathStep as AstRecordPathStep, Relation, UnshelveAsOperand, ValueExpr,
+    MergeSource, RecordPathStep as AstRecordPathStep, Relation, SyscallArgument, UnshelveAsOperand,
+    ValueExpr,
 };
 use nineto5_core::{asciichar, encode_i14, encode_i7, u14, u7, U7_MAX};
 use nineto5_lang::bytecode::{
@@ -193,6 +194,22 @@ fn address(
             BytecodeSlot::new(typed_op(I::Label)).with_operand(label(b.lib.as_deref(), &b.name))
         }
         AddressExpr::RecordPath { base: b, steps } => BytecodeSlot::new(extended(K::RecordField))
+            .with_operand(label(b.lib.as_deref(), &b.name))
+            .with_extra_args(path_steps(b, steps, label, syscall, field)),
+    }
+}
+
+fn dispatch_address(
+    a: &AddressExpr,
+    label: &mut impl FnMut(Option<&str>, &str) -> u14,
+    syscall: &mut impl FnMut(&str) -> u14,
+    field: &mut impl FnMut(Option<&str>, &str, &[String], &str) -> u7,
+) -> BytecodeSlot<PendingRecordPathItem> {
+    match a {
+        AddressExpr::Label { base: b, .. } => {
+            BytecodeSlot::new(B::DispatchLabel(0)).with_operand(label(b.lib.as_deref(), &b.name))
+        }
+        AddressExpr::RecordPath { base: b, steps } => BytecodeSlot::new(B::DispatchExtended(0))
             .with_operand(label(b.lib.as_deref(), &b.name))
             .with_extra_args(path_steps(b, steps, label, syscall, field)),
     }
@@ -595,14 +612,53 @@ pub fn lower_instruction_with_record_fields_and_extra_and_syscalls_and_reference
         } => {
             let id = syscall(&n);
             if id <= U7_MAX as u14 {
-                BytecodeSlot::new(B::DispatchSyscall(id as u7))
+                BytecodeSlot::new(B::DispatchSyscall(0)).with_operand(id)
             } else {
-                BytecodeSlot::new(B::DispatchImmediate(I::U14)).with_operand(id)
+                BytecodeSlot::new(B::DispatchImmediate(0)).with_operand(id)
             }
         }
-        Instruction::Dispatch { at: Some(at), .. } => {
-            addr!(at, DispatchImmediate, DispatchExtended)
+        Instruction::DispatchCall {
+            syscall: n,
+            args,
+        } => {
+            let id = syscall(&n);
+            assert!(
+                args.len() <= U7_MAX as usize,
+                "syscall call has more than 127 inline arguments"
+            );
+            let count = args.len() as u7;
+            let mut slot = if id <= U7_MAX as u14 {
+                BytecodeSlot::new(B::DispatchSyscall(0)).with_operand(id)
+            } else {
+                BytecodeSlot::new(B::DispatchImmediate(0)).with_operand(id)
+            };
+            slot.bytecode = match slot.bytecode {
+                B::DispatchSyscall(_) => B::DispatchSyscall(count),
+                B::DispatchImmediate(_) => B::DispatchImmediate(count),
+                _ => unreachable!(),
+            };
+            for argument in args {
+                let instruction = match argument {
+                    SyscallArgument::Value(value) => Instruction::ShelveValue { value },
+                    SyscallArgument::Address(at) => Instruction::ShelveAddress { at },
+                };
+                slot.syscall_args.push(
+                    lower_instruction_with_record_fields_and_extra_and_syscalls_and_reference_types(
+                        instruction,
+                        label,
+                        _offset,
+                        field,
+                        &mut None,
+                        &mut Vec::new(),
+                        &mut Vec::new(),
+                        syscall,
+                        reference_type,
+                    ),
+                );
+            }
+            slot
         }
+        Instruction::Dispatch { at: Some(at), .. } => dispatch_address(&at, label, syscall, field),
         Instruction::Dispatch { .. } => unreachable!(),
         Instruction::Free => {
             BytecodeSlot::new(B::FreeImmediate(I::U14)).with_operand(nineto5_core::U14_MAX)
@@ -752,21 +808,24 @@ mod tests {
     fn time_resolves_from_the_host_syscall_mapping() {
         for source in [b"time".as_slice(), b"dispatch time".as_slice()] {
             let slot = lower_with_host_mapping(source, "time", 41);
-            assert_eq!(slot.bytecode, B::DispatchSyscall(41 as u7));
+            assert_eq!(slot.bytecode, B::DispatchSyscall(0));
+            assert_eq!(slot.operand, Some(41));
         }
     }
     #[test]
     fn millis_resolves_from_the_host_syscall_mapping() {
         for source in [b"millis".as_slice(), b"dispatch millis".as_slice()] {
             let slot = lower_with_host_mapping(source, "millis", 42);
-            assert_eq!(slot.bytecode, B::DispatchSyscall(42 as u7));
+            assert_eq!(slot.bytecode, B::DispatchSyscall(0));
+            assert_eq!(slot.operand, Some(42));
         }
     }
     #[test]
     fn datatype_resolves_from_the_host_syscall_mapping() {
         for source in [b"datatype".as_slice(), b"dispatch datatype".as_slice()] {
             let slot = lower_with_host_mapping(source, "datatype", 43);
-            assert_eq!(slot.bytecode, B::DispatchSyscall(43 as u7));
+            assert_eq!(slot.bytecode, B::DispatchSyscall(0));
+            assert_eq!(slot.operand, Some(43));
         }
     }
     #[test]
@@ -778,7 +837,8 @@ mod tests {
             (b"length".as_slice(), "length", 9),
         ] {
             let slot = lower_with_host_mapping(source, name, id);
-            assert_eq!(slot.bytecode, B::DispatchSyscall(id as u7));
+            assert_eq!(slot.bytecode, B::DispatchSyscall(0));
+            assert_eq!(slot.operand, Some(id));
         }
     }
     #[test]

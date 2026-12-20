@@ -393,16 +393,23 @@ impl WasmMachine {
     #[wasm_bindgen(js_name = pendingSleepMillis)]
     pub fn pending_sleep_millis(&mut self) -> Result<Option<u32>, JsValue> {
         match self.machine.status {
-            MachineStatus::DispatchRequired(id) if id == Syscall::Sleep.id() => self
-                .machine
-                .peek_numeric()
-                .and_then(|value| {
+            MachineStatus::DispatchRequired(id) if id == Syscall::Sleep.id() => {
+                let argument_count = self
+                    .machine
+                    .pop_syscall_argument_count()
+                    .map_err(|error| err_js(machine_error_message(error)))?;
+                let millis = self.machine.peek_numeric().and_then(|value| {
                     value
                         .cast_to_numeric(&CalendarTypeDescriptor::U14)
                         .map(|value| u32::from(u14::from(value)))
-                })
-                .map(Some)
-                .map_err(|error| err_js(machine_error_message(error))),
+                });
+                self.machine
+                    .push_primitive::<nineto5_lang::types::U7>(argument_count)
+                    .map_err(|error| err_js(machine_error_message(error)))?;
+                millis
+                    .map(Some)
+                    .map_err(|error| err_js(machine_error_message(error)))
+            }
             _ => Ok(None),
         }
     }

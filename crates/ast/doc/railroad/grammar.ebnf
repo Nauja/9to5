@@ -168,7 +168,7 @@ letter = uppercase-letter | lowercase-letter ;
 # is displayed as a busy slot.
 
 instruction = halt | return | on | book | overbook | underbook | recur | settle | inc | dec
-            | compare | dispatch | syscall
+            | compare | dispatch | syscall-call | syscall
             | free | merge | shift
             | handoff | consult | swap | shelve | unshelve ;
 
@@ -184,7 +184,9 @@ settle = "settle" address? ;
 inc = "inc" address ;
 dec = "dec" address ;
 compare = "compare" ( value | address ) ;
-dispatch = "dispatch" ( syscall | address ) ;
+dispatch = "dispatch" ( syscall-call | syscall | address ) ;
+syscall-call = syscall-name "(" ( syscall-argument ( "," syscall-argument )* )? ")" ;
+syscall-argument = value | address ;
 free = "free" ( ( value | address ) )? ;
 merge = "merge" ( "only-or" | "only-and" )? ( value | address ) ;
 shift = "shift" ( "roll" )? ( "by" ( value | address ) )? ;

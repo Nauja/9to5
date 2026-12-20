@@ -9,8 +9,7 @@ record Point:
 Mon 30 Nov 2026 Start:
   on Position.x
   book 12
-  shelve &Position
-  println
+  println(&Position)
 
 # Initialize a Point record with x = 2 and y = 6.
 Point Position = Point(x=2, y=6)

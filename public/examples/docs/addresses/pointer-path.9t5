@@ -10,8 +10,7 @@ Mon 30 Nov 2026 Main:
   book &Position
   on PositionPointer->x
   overbook 1
-  shelve &Position
-  println
+  println(&Position)
 
 Point Position = Point(x=2, y=6)
 Point* PositionPointer

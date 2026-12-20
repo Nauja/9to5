@@ -42,7 +42,14 @@ impl<P: PrintService, R: ReadService, G: GpioService, T: TimeService>
         id: u14,
         machine: &mut Machine<M>,
     ) -> Result<Option<SyscallFlow>, MachineError> {
-        match Syscall::try_from(id) {
+        let syscall = Syscall::try_from(id);
+        if syscall.is_err() {
+            return Ok(None);
+        }
+        if matches!(machine.status, MachineStatus::DispatchRequired(pending) if pending == id) {
+            let _argument_count = machine.pop_syscall_argument_count()?;
+        }
+        match syscall {
             Ok(Syscall::Noop) => Ok(Some(SyscallFlow::Advance)),
             Ok(Syscall::Break) => {
                 machine.status = MachineStatus::Paused;

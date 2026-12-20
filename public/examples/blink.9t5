@@ -7,13 +7,10 @@ record State:
   bool on
 
 Mon 30 Nov 2026 Loop:
-  shelve State.led
   on State.on
   book flip
-  shelve
-  gpioset
-  shelve 500
-  sleep
+  gpioset(State.led, State.on)
+  sleep(500)
   handoff Loop
 
 State State

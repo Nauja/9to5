@@ -24,6 +24,9 @@ pub struct BytecodeSlot<P = RecordPathItem> {
     pub extra_args: Vec<P>,
     #[serde(default)]
     pub extra_args_type: Option<u14>,
+    /// Inline shelve instructions evaluated before this syscall is dispatched.
+    #[serde(default)]
+    pub syscall_args: Vec<BytecodeSlot<P>>,
 }
 
 impl<P> BytecodeSlot<P> {
@@ -36,6 +39,7 @@ impl<P> BytecodeSlot<P> {
             branch_record_path_type: None,
             extra_args: Vec::new(),
             extra_args_type: None,
+            syscall_args: Vec::new(),
         }
     }
 
@@ -59,11 +63,22 @@ impl<P> BytecodeSlot<P> {
         self
     }
 
+    pub fn with_syscall_args(mut self, args: impl IntoIterator<Item = BytecodeSlot<P>>) -> Self {
+        self.syscall_args.extend(args);
+        self
+    }
+
     pub fn has_record_path(&self) -> bool {
         self.bytecode.extended_kind() == Some(ExtendedArgKind::RecordField)
     }
 
     pub fn label_base(&self) -> Option<LabelBase> {
+        if matches!(
+            self.bytecode,
+            Bytecode::DispatchLabel(_) | Bytecode::DispatchExtended(_)
+        ) {
+            return self.operand.map(LabelBase::from_fields);
+        }
         if let Some(index) = self.bytecode.small_label_index() {
             return Some(LabelBase::new(u14::from(index)));
         }

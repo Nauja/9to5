@@ -53,7 +53,7 @@ use nineto5_ast::{
     SourceScheduleHeader, ValueExpr,
 };
 #[cfg(feature = "parser")]
-use nineto5_core::{cells_for_width, encode_f14, pack_u32_7, u14, weekday_of, U14_MAX};
+use nineto5_core::{cells_for_width, encode_f14, pack_u32_7, u14, u7, weekday_of, U14_MAX, U7_MAX};
 #[cfg(feature = "parser")]
 use nineto5_lang::{day_to_iso, ScheduleHeaderValue};
 #[cfg(feature = "parser")]
@@ -316,6 +316,7 @@ impl SyscallDefinition {
             return StackEffect::unknown();
         }
         StackEffect {
+            initial_pushes: Vec::new(),
             inputs: self
                 .inputs
                 .iter()
@@ -397,6 +398,7 @@ fn syscall_effect_to_internal(
     records: &[LinkedRecordType],
 ) -> StackEffect {
     StackEffect {
+        initial_pushes: Vec::new(),
         inputs: effect
             .inputs
             .iter()
@@ -775,6 +777,28 @@ impl Compiler {
         owner: &str,
         instruction: nineto5_ast::Instruction,
     ) -> Result<BytecodeSlot<PendingRecordPathItem>> {
+        let (instruction, call_args) = match instruction {
+            nineto5_ast::Instruction::DispatchCall { syscall, args } => (
+                nineto5_ast::Instruction::Dispatch {
+                    syscall: Some(syscall),
+                    at: None,
+                },
+                args,
+            ),
+            instruction => (instruction, Vec::new()),
+        };
+        let mut lowered_call_args = Vec::with_capacity(call_args.len());
+        for argument in call_args {
+            let instruction = match argument {
+                nineto5_ast::SyscallArgument::Value(value) => {
+                    nineto5_ast::Instruction::ShelveValue { value }
+                }
+                nineto5_ast::SyscallArgument::Address(at) => {
+                    nineto5_ast::Instruction::ShelveAddress { at }
+                }
+            };
+            lowered_call_args.push(self.lower_instruction_entry(owner, instruction)?);
+        }
         if let nineto5_ast::Instruction::UnshelveAs {
             operand: nineto5_ast::UnshelveAsOperand::Value(value),
         } = &instruction
@@ -1140,6 +1164,41 @@ impl Compiler {
             slot.extra_args = extra_args.into();
         }
         slot.branch_expression = branch_expression;
+        if matches!(
+            slot.bytecode,
+            nineto5_lang::Bytecode::DispatchSyscall(_)
+                | nineto5_lang::Bytecode::DispatchImmediate(_)
+                | nineto5_lang::Bytecode::DispatchLabel(_)
+                | nineto5_lang::Bytecode::DispatchExtended(_)
+        ) {
+            let count = u7::try_from(lowered_call_args.len())
+                .context("syscall call has more than 127 inline arguments")?;
+            anyhow::ensure!(
+                count <= U7_MAX,
+                "syscall call has more than 127 inline arguments"
+            );
+            slot.bytecode = match slot.bytecode {
+                nineto5_lang::Bytecode::DispatchSyscall(_) => {
+                    nineto5_lang::Bytecode::DispatchSyscall(count)
+                }
+                nineto5_lang::Bytecode::DispatchImmediate(_) => {
+                    nineto5_lang::Bytecode::DispatchImmediate(count)
+                }
+                nineto5_lang::Bytecode::DispatchLabel(_) => {
+                    nineto5_lang::Bytecode::DispatchLabel(count)
+                }
+                nineto5_lang::Bytecode::DispatchExtended(_) => {
+                    nineto5_lang::Bytecode::DispatchExtended(count)
+                }
+                _ => unreachable!(),
+            };
+            slot.syscall_args = lowered_call_args;
+        } else {
+            anyhow::ensure!(
+                lowered_call_args.is_empty(),
+                "inline syscall arguments were attached to a non-dispatch instruction"
+            );
+        }
         Ok(slot)
     }
 }
@@ -4402,7 +4461,7 @@ mod tests {
         // After an explicit 11:00, the next omitted time skips lunch to 13:00.
         assert!(matches!(
             test_slot(&calendar, day, 3),
-            Some(Bytecode::DispatchSyscall(id)) if id == 1
+            Some(Bytecode::DispatchSyscall(0))
         ));
         assert!(test_slot(&calendar, day, 1).is_none());
     }
@@ -4603,7 +4662,7 @@ mod tests {
         ));
         assert!(matches!(
             test_slot(&calendar, calendar.schedule().start_day(), 1),
-            Some(Bytecode::DispatchSyscall(id)) if id == 2
+            Some(Bytecode::DispatchSyscall(0))
         ));
         // Math must not have baked Trig in — Math has no halt.
         let math = calendar.schedule_named("Math").unwrap();

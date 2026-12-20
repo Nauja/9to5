@@ -70,5 +70,13 @@ the caller's next instruction, data pointer, and compare register.
 
 Syscall arguments are shelved in natural call order. For example, to pass `(x, y, radius)`, shelve `x`, then `y`, then `radius`; the syscall pops the last argument first. The first byte of each value carries its type index, so the syscall can read its type and width before consuming the value. Return values are pushed in the same format.
 
+Named syscalls also accept inline arguments, such as `draw_pixel(x, y)` or
+`println('H')`. The runtime shelves inline arguments in that same order, then
+shelves their count as a U7 value on top. A host handler pops the count first
+with `machine.pop_syscall_argument_count()`; the inline values are then on the
+stack in the same order as values shelved by source instructions. The count
+includes only inline arguments, so legacy calls can continue using values
+already on the stack.
+
 The [syscall and text I/O guide](syscalls.md) describes the built-in operations
 and host services.

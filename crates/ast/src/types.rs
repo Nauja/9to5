@@ -66,6 +66,13 @@ pub enum MergeSource {
     Address(AddressExpr),
 }
 
+/// One inline argument to a named syscall invocation.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub enum SyscallArgument {
+    Value(ValueExpr),
+    Address(AddressExpr),
+}
+
 /// Operand for shifting calendar events: either an immediate value or an address to read.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum ShiftOperand {
@@ -379,6 +386,11 @@ pub enum Instruction {
         syscall: Option<String>,
         at: Option<AddressExpr>,
     },
+    /// Invoke a named host syscall after shelving the supplied arguments.
+    DispatchCall {
+        syscall: String,
+        args: Vec<SyscallArgument>,
+    },
 
     // ── free (destination = data pointer) ──
     /// Bare — lowers as `Free(U14_MAX)`; at runtime clears all bits of the
@@ -503,6 +515,7 @@ impl Instruction {
                 "dispatch"
             }
             Instruction::Dispatch { .. } => "dispatch",
+            Instruction::DispatchCall { .. } => "dispatch",
             Instruction::Free | Instruction::FreeValue { .. } | Instruction::FreeAddress { .. } => {
                 "free"
             }

@@ -5,8 +5,7 @@ blurb: Print a zero-terminated string
 Mon 30 Nov 2026 Loop:
   on Message[Index]
   halt if == 0
-  shelve
-  print
+  print(Message[Index])
   inc Index
   handoff Loop
 

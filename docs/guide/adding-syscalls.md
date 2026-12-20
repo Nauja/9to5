@@ -51,6 +51,18 @@ syscalls.insert_typed(
 );
 ```
 
+When a syscall is reached, the runtime puts the inline argument count (`u7`)
+on top of the machine stack. Pop it before reading syscall arguments:
+
+```rust
+let argument_count = machine.pop_syscall_argument_count()?;
+```
+
+This count is zero for bare calls such as `draw_pixel` and equals the number of
+values for calls such as `draw_pixel(x, y)`. Inline arguments are shelved in
+source order; the last argument is on top after the count is popped. Values
+previously shelved by source instructions remain available below them.
+
 `insert_typed` declares consumed inputs and pushed outputs. Use
 `SyscallMapping::insert_effect` for peeked or unconstrained inputs. The CLI's
 `--syscall NAME=ID` option adds names to the shared builtin mapping for that

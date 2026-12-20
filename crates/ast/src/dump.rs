@@ -15,7 +15,7 @@ use nineto5_core::{f14, MONTHS_SHORT_TITLE};
 use crate::{
     AddressExpr, BranchCondition, CombineMode, DayRef, HeaderRecordField, HeaderValue, Instruction,
     LabelExpr, MergeSource, RecordPathStep, Relation, RelativeOffset, ShiftOperand, SourceSchedule,
-    SourceScheduleEntry, SourceScheduleHeader, UnshelveAsOperand, ValueExpr,
+    SourceScheduleEntry, SourceScheduleHeader, SyscallArgument, UnshelveAsOperand, ValueExpr,
 };
 
 /// An AST construct that cannot be represented as valid 9to5 source.
@@ -341,6 +341,20 @@ pub fn dump_instruction(instruction: &Instruction) -> Result<String, DumpError> 
             at: None,
         } => {
             output.push_str(id);
+        }
+        Instruction::DispatchCall { syscall, args } => {
+            output.push_str(syscall);
+            output.push('(');
+            for (index, argument) in args.iter().enumerate() {
+                if index != 0 {
+                    output.push_str(", ");
+                }
+                output.push_str(&match argument {
+                    SyscallArgument::Value(value) => dump_value(value)?,
+                    SyscallArgument::Address(address) => dump_address(address)?,
+                });
+            }
+            output.push(')');
         }
         Instruction::Dispatch {
             syscall: None,

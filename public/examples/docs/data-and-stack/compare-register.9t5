@@ -6,12 +6,11 @@ Mon 30 Nov 2026 Main:
   compare 5
   consult Helper
   handoff High if >
-  shelve 'L'
+  println('L')
   handoff Done
 High:
-  shelve 'H'
+  println('H')
 Done:
-  println
   halt
 
 Helper:

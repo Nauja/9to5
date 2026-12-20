@@ -8,11 +8,9 @@ Mon 30 Nov 2026 Main:
   # Write 300 across the two seven-bit cells.
   on Data.low as u14
   book 300
-  shelve Data.low as u14
-  println
+  println(Data.low as u14)
   # The high cell contains 2: 300 = 44 + 2 * 128.
-  shelve Data.high
-  println
+  println(Data.high)
   halt
 
 Storage Data

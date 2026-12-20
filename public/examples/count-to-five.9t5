@@ -6,8 +6,7 @@ Count:
   on Value
   halt if >= 5
   overbook
-  shelve
-  println
+  println(Value)
   handoff Count
 
 u7 Value

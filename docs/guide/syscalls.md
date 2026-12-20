@@ -9,11 +9,17 @@ different mapping and handler. Keep their IDs and stack behavior aligned.
 `dispatch <name>`
 resolves through the same mapping; `dispatch <address>` reads the syscall ID
 from a typed value. Syscalls exchange typed arguments and results through the
-data stack. Clock and delay behavior for the builtin `sleep`, `time`, and
-`millis` syscalls is provided through `TimeService`.
+data stack. A named syscall can also receive inline arguments, for example
+`println('H')` or `sleep(250)`. The runtime shelves these values in source order
+and places their U7 count on top of the stack while the host dispatches the
+call. A host handler pops that count with
+`machine.pop_syscall_argument_count()` before handling arguments; bare syscall
+instructions still pass a count of zero and can use values already on the
+stack. Clock and delay behavior for the builtin `sleep`, `time`, and `millis`
+syscalls is provided through `TimeService`.
 
-This example combines `print`, `println`, and `flush` to write text through
-the host I/O service:
+This example passes typed values directly to `print` and `println`, then calls
+`flush` without arguments:
 
 ::source-example{src="docs/syscalls/text-output.9t5"}
 

@@ -64,7 +64,7 @@ pub fn instruction_expected_args(keyword: &str) -> Option<&'static str> {
         "inc" => "an address",
         "dec" => "an address",
         "compare" => "a value or address",
-        "dispatch" => "a syscall name or an address",
+        "dispatch" => "a syscall name, a syscall call, or an address",
         "merge" => "an optional only-or/only-and modifier and a value or address",
         "shift" => "nothing, roll, or by <value|address>",
         "halt" | "return" => "nothing, or if <relation> [value|address], true, or false",
@@ -202,13 +202,45 @@ where
         unshelve_parser(),
         // Unknown lowercase words are syscall names. Keep this fallback last
         // so it cannot capture built-in instructions such as `shelve` first.
-        super::value::syscall_parser()
-            .filter(|name| instruction_expected_args(name).is_none())
-            .map(|syscall| Instruction::Dispatch {
+        syscall_instruction_parser(),
+    ))
+}
+
+fn syscall_arguments_parser<'src, I>(
+) -> impl Parser<'src, I, Vec<SyscallArgument>, PErr<'src, I>> + Clone
+where
+    I: ValueInput<'src, Token = u8, Span = SimpleSpan>,
+{
+    let argument = choice((
+        value_parser().map(SyscallArgument::Value),
+        address_parser().map(SyscallArgument::Address),
+    ));
+    just(b'(')
+        .ignore_then(ws_opt())
+        .ignore_then(
+            argument
+                .separated_by(super::util::comma())
+                .at_most(127)
+                .collect(),
+        )
+        .then_ignore(ws_opt())
+        .then_ignore(just(b')'))
+}
+
+fn syscall_instruction_parser<'src, I>() -> impl Parser<'src, I, Instruction, PErr<'src, I>> + Clone
+where
+    I: ValueInput<'src, Token = u8, Span = SimpleSpan>,
+{
+    super::value::syscall_parser()
+        .then(syscall_arguments_parser().or_not())
+        .filter(|(name, _)| instruction_expected_args(name).is_none())
+        .map(|(syscall, args)| match args {
+            Some(args) => Instruction::DispatchCall { syscall, args },
+            None => Instruction::Dispatch {
                 syscall: Some(syscall),
                 at: None,
-            }),
-    ))
+            },
+        })
 }
 
 fn inc_parser<'src, I>() -> impl Parser<'src, I, Instruction, PErr<'src, I>> + Clone
@@ -240,12 +272,15 @@ where
     I: ValueInput<'src, Token = u8, Span = SimpleSpan>,
 {
     let with_syscall = keyword_ws("dispatch")
-        .ignore_then(super::value::syscall_parser())
+        .ignore_then(super::value::syscall_parser().then(syscall_arguments_parser().or_not()))
         .then_ignore(spaces_ht_local())
         .then_ignore(at_eol_or_eof())
-        .map(|syscall| Instruction::Dispatch {
-            syscall: Some(syscall),
-            at: None,
+        .map(|(syscall, args)| match args {
+            Some(args) => Instruction::DispatchCall { syscall, args },
+            None => Instruction::Dispatch {
+                syscall: Some(syscall),
+                at: None,
+            },
         });
     let with_address = keyword_ws("dispatch")
         .ignore_then(address_parser())

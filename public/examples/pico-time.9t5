@@ -5,7 +5,7 @@ schedules:
 ---
 Mon 30 Nov 2026
 Refresh:
-  time
+  time()
   unshelve Clock
   # DisplayTime consumes minutes first, then hours from the stack.
   shelve Clock.hour

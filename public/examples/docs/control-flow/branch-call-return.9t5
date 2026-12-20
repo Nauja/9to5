@@ -6,8 +6,7 @@ Mon 30 Nov 2026 Main:
   on Value
   handoff Done if == 0
   consult Increment
-  shelve &Value
-  println
+  println(&Value)
 Done:
   halt
 

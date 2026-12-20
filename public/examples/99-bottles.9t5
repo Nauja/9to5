@@ -7,45 +7,31 @@ Mon 30 Nov 2026 Main:
   on Bottles
   handoff NoBottles if == 0
   handoff OneBottle if == 1
-  shelve
-  print
-  shelve &WallPlural
-  print
+  print(Bottles)
+  print(&WallPlural)
   on Bottles
-  shelve
-  print
-  shelve &BeerPlural
-  print
-  shelve &TakeDown
-  print
+  print(Bottles)
+  print(&BeerPlural)
+  print(&TakeDown)
   on Bottles
   dec Bottles
   handoff Main
 
 OneBottle:
-  shelve 1
-  print
-  shelve &WallSingular
-  print
-  shelve 1
-  print
-  shelve &BeerSingular
-  print
-  shelve &TakeDown
-  print
+  print(1)
+  print(&WallSingular)
+  print(1)
+  print(&BeerSingular)
+  print(&TakeDown)
   on Bottles
   dec Bottles
   handoff Main
 
 NoBottles:
-  shelve &NoMoreWall
-  print
-  shelve &NoMoreBeer
-  print
-  shelve &StoreMore
-  print
-  shelve &NinetyNineWall
-  println
+  print(&NoMoreWall)
+  print(&NoMoreBeer)
+  print(&StoreMore)
+  println(&NinetyNineWall)
   halt
 
 # The count is seven-bit; the verse data is stored as typed character arrays.

@@ -262,6 +262,9 @@ fn relocate_slot_labels(slot: &mut BytecodeSlot, label_start: usize) -> anyhow::
         }
     }
     relocate_path_labels(&mut slot.extra_args, label_start)?;
+    for argument in &mut slot.syscall_args {
+        relocate_slot_labels(argument, label_start)?;
+    }
     if let Some(expression) = &mut slot.branch_expression {
         relocate_branch_expression_labels(expression, label_start)?;
     }
@@ -269,13 +272,14 @@ fn relocate_slot_labels(slot: &mut BytecodeSlot, label_start: usize) -> anyhow::
 }
 
 fn compact_slot_paths(
-    slot: BytecodeSlot<crate::lower::PendingRecordPathItem>,
+    mut slot: BytecodeSlot<crate::lower::PendingRecordPathItem>,
     labels: &[Label],
     types: &[CalendarTypeDescriptor],
     type_spans: &[u14],
     records: &[CalendarRecordType],
     program_days: usize,
 ) -> anyhow::Result<BytecodeSlot> {
+    let syscall_args = core::mem::take(&mut slot.syscall_args);
     let mut compiled = BytecodeSlot::new(slot.bytecode);
     compiled.operand = slot.operand;
     compiled.branch_expression = slot.branch_expression;
@@ -346,6 +350,12 @@ fn compact_slot_paths(
         compiled.branch_record_path = path.into();
         compiled.branch_record_path_type = Some(type_index);
     }
+    compiled.syscall_args = syscall_args
+        .into_iter()
+        .map(|argument| {
+            compact_slot_paths(argument, labels, types, type_spans, records, program_days)
+        })
+        .collect::<anyhow::Result<Vec<_>>>()?;
     Ok(compiled)
 }
 
@@ -712,6 +722,21 @@ fn encode_instruction_words(slot: &BytecodeSlot) -> Vec<u14> {
     } else {
         assert!(slot.branch_expression.is_none());
         assert!(slot.branch_record_path.is_empty());
+    }
+    if matches!(
+        slot.bytecode,
+        Bytecode::DispatchSyscall(_)
+            | Bytecode::DispatchImmediate(_)
+            | Bytecode::DispatchLabel(_)
+            | Bytecode::DispatchExtended(_)
+    ) {
+        let count = slot.bytecode.opcode_argument().unwrap_or_default();
+        assert_eq!(usize::from(count), slot.syscall_args.len());
+    } else {
+        assert!(slot.syscall_args.is_empty());
+    }
+    for argument in &slot.syscall_args {
+        words.extend(encode_instruction_words(argument));
     }
     words
 }
@@ -1123,16 +1148,40 @@ fn verifier_effect(
                 effect.inputs.push(StackInput::consume_any());
             }
         }
-        B::DispatchSyscall(id) => {
-            return verifier_syscall_effect(u14::from(id), syscall_mapping, record_types)
+        B::DispatchSyscall(_) | B::DispatchImmediate(_) => {
+            effect = slot
+                .operand
+                .map(|id| verifier_syscall_effect(id, syscall_mapping, record_types))
+                .unwrap_or_else(StackEffect::unknown);
+            effect
+                .inputs
+                .insert(0, StackInput::consume_one_of(vec![T::U7]));
         }
-        B::DispatchImmediate(ImmediateArgKind::U14) => {
-            if let Some(id) = slot.operand {
-                return verifier_syscall_effect(id, syscall_mapping, record_types);
-            }
-            return StackEffect::unknown();
-        }
+        B::DispatchLabel(_) | B::DispatchExtended(_) => effect = StackEffect::unknown(),
         _ => {}
+    }
+    for argument in &slot.syscall_args {
+        effect.initial_pushes.extend(
+            verifier_effect(
+                argument,
+                type_indices,
+                syscall_mapping,
+                labels,
+                label_kinds,
+                record_types,
+                data_pointer_kind.clone(),
+            )
+            .outputs,
+        );
+    }
+    if matches!(
+        slot.bytecode,
+        B::DispatchSyscall(_)
+            | B::DispatchImmediate(_)
+            | B::DispatchLabel(_)
+            | B::DispatchExtended(_)
+    ) {
+        effect.initial_pushes.push(StackValueType::known(T::U7));
     }
     effect
 }
@@ -1991,16 +2040,14 @@ impl Compiler {
                             _ => StackFlow::Dynamic,
                         }
                     }
-                    Bytecode::DispatchSyscall(_)
-                    | Bytecode::DispatchImmediate(ImmediateArgKind::U14) => {
+                    Bytecode::DispatchSyscall(_) | Bytecode::DispatchImmediate(_) => {
                         if effect.unknown {
                             StackFlow::Dynamic
                         } else {
                             StackFlow::Next
                         }
                     }
-                    Bytecode::DispatchImmediate(_)
-                    | Bytecode::DispatchLabel(_)
+                    Bytecode::DispatchLabel(_)
                     | Bytecode::DispatchExtended(_)
                     | Bytecode::HandoffExpr(_)
                     | Bytecode::ConsultExpr(_) => StackFlow::Dynamic,

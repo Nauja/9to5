@@ -13,7 +13,7 @@ SourceRead:
   on _Src
   halt if == _SrcEnd
   on Source[_Src]
-  brief
+  brief()
   on Source[_Src]
   unshelve
   handoff SourceCheck
@@ -88,14 +88,12 @@ OpDecrement:
   handoff Advance
 
 OpOutput:
-  on Tape[_DP]
-  shelve
-  print
+  print(Tape[_DP])
   handoff Advance
 
 OpInput:
   on Tape[_DP]
-  brief
+  brief()
   unshelve
   handoff Advance
 
