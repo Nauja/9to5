@@ -650,6 +650,7 @@ pub fn lower_instruction_with_record_fields_and_extra_and_syscalls_and_reference
                         slot.syscall_args.push(BytecodeSlot::new(B::UnshelveData(false)));
                         continue;
                     }
+                    SyscallArgument::On => Instruction::ShelveData,
                 };
                 slot.syscall_args.push(
                     lower_instruction_with_record_fields_and_extra_and_syscalls_and_reference_types(

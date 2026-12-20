@@ -1719,6 +1719,7 @@ impl<M: Memory> Machine<M> {
             if !matches!(
                 argument.bytecode,
                 B::ShelveChar(_)
+                    | B::ShelveData
                     | B::ShelveImmediate(_)
                     | B::ShelveLabel(_)
                     | B::ShelveExtended(ExtendedArgKind::RecordField)

@@ -802,6 +802,7 @@ impl Compiler {
                     ));
                     continue;
                 }
+                nineto5_ast::SyscallArgument::On => nineto5_ast::Instruction::ShelveData,
             };
             lowered_call_args.push(self.lower_instruction_entry(owner, instruction)?);
         }

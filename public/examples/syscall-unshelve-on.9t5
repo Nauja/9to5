@@ -1,0 +1,16 @@
+name: SyscallUnshelveOn
+blurb: Pass an existing stack value and the value selected by the data pointer to div
+---
+Mon 30 Nov 2026 Main:
+  shelve 10
+  on Divisor
+  consult Divide
+  halt
+
+Divide:
+  div(unshelve, on)
+  println(unshelve)
+  println(unshelve)
+  return
+
+u14 Divisor = 3

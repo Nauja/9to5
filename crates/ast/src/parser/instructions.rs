@@ -212,7 +212,8 @@ where
     I: ValueInput<'src, Token = u8, Span = SimpleSpan>,
 {
     let argument = choice((
-        keyword_ws("unshelve").to(SyscallArgument::Unshelve),
+        keyword("unshelve").to(SyscallArgument::Unshelve),
+        keyword("on").to(SyscallArgument::On),
         value_parser().map(SyscallArgument::Value),
         address_parser().map(SyscallArgument::Address),
     ));

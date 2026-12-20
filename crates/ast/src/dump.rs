@@ -353,6 +353,7 @@ pub fn dump_instruction(instruction: &Instruction) -> Result<String, DumpError> 
                     SyscallArgument::Value(value) => dump_value(value)?,
                     SyscallArgument::Address(address) => dump_address(address)?,
                     SyscallArgument::Unshelve => "unshelve".to_string(),
+                    SyscallArgument::On => "on".to_string(),
                 });
             }
             output.push(')');

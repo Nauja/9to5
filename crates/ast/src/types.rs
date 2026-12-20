@@ -72,6 +72,7 @@ pub enum SyscallArgument {
     Value(ValueExpr),
     Address(AddressExpr),
     Unshelve,
+    On,
 }
 
 /// Operand for shifting calendar events: either an immediate value or an address to read.

@@ -112,5 +112,18 @@ already on the stack, and `3` is shelved by the call. A form such as
 `mysyscall(1, 2, unshelve, 3)` is invalid because explicit values cannot come
 before an `unshelve` argument.
 
+## Passing the data-pointer value
+
+Use the `on` keyword as a syscall argument to shelf the value currently
+pointed to by the data pointer. It counts as one syscall argument.
+
+The example below consults a routine with the dividend already on the stack
+and the data pointer aimed at `Divisor`. `div(unshelve, on)` counts the
+existing dividend and shelves the pointed-to divisor, so `div` receives both
+values. It leaves the quotient and remainder on the stack, which the routine
+prints separately.
+
+::source-example{src="syscall-unshelve-on.9t5"}
+
 See [Data widths and the stack](data-and-stack.md#syscall-stack-convention) for
 the shared argument and return-value convention.
