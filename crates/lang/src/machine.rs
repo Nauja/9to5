@@ -283,6 +283,7 @@ pub struct Machine<M: Memory> {
     /// `Memory` implementation.
     memory: M,
     pub status: MachineStatus,
+    #[cfg(feature = "source-map")]
     pub steps: u64,
     pub blocked: bool,
     /// Small reserved message buffer so malformed bytecode can be reported
@@ -311,6 +312,7 @@ impl<M: Memory> Machine<M> {
         Self {
             memory,
             status: MachineStatus::Running,
+            #[cfg(feature = "source-map")]
             steps: 0,
             blocked: false,
             data_pointer: 0,
@@ -334,6 +336,7 @@ impl<M: Memory> Machine<M> {
         Self {
             memory,
             status: MachineStatus::Halted,
+            #[cfg(feature = "source-map")]
             steps: 0,
             blocked: false,
             data_pointer: 0,
@@ -360,7 +363,10 @@ impl<M: Memory> Machine<M> {
         self.instruction_pointer = pc;
         self.next_instruction_pointer = pc;
         self.status = MachineStatus::Running;
-        self.steps = 0;
+        #[cfg(feature = "source-map")]
+        {
+            self.steps = 0;
+        }
         self.blocked = false;
         self.data_pointer = 0;
         self.data_pointer_type = CalendarTypeDescriptor::U7;
@@ -2202,7 +2208,10 @@ fn step_machine<M: Memory>(machine: &mut Machine<M>) {
         None
     };
     slot.operand = operand;
-    machine.steps = machine.steps.saturating_add(1);
+    #[cfg(feature = "source-map")]
+    {
+        machine.steps = machine.steps.saturating_add(1);
+    }
     if let Err(error) = machine.set_next_instruction_pointer(cursor) {
         machine.status = MachineStatus::Error(error);
         return;
