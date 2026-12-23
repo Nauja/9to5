@@ -331,7 +331,8 @@ impl Session {
             self.machine.step();
             match self.machine.status {
                 MachineStatus::DispatchRequired(id) => {
-                    let result = self.handler.dispatch(id, &mut self.machine);
+                    let count = self.machine.pop_syscall_argument_count()?;
+                    let result = self.handler.dispatch(id, count, &mut self.machine);
                     let _ = self.machine.complete_pending_syscall(id, result);
                 }
                 MachineStatus::TaskRootReturnRequired => {

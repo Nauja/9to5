@@ -22,7 +22,7 @@ use nineto5_ast::{
 use nineto5_sck::{
     schedule_name_from_slug, HomeScheduleLoader, HostFieldType, LoadedSchedule, Packer,
     PackerError, SourcePacker, StackInputAccess, SyscallDefinition, SyscallMapping,
-    SyscallStackInputType, SyscallStackValueType,
+    SyscallStackInputSpec, SyscallStackInputType, SyscallStackValueType,
 };
 use serde_json::{json, Value};
 
@@ -227,7 +227,8 @@ pub fn run() -> anyhow::Result<()> {
                         if version <= current_version {
                             continue;
                         }
-                        let previous_types = documents.get(&uri).map(|current| current.types.clone());
+                        let previous_types =
+                            documents.get(&uri).map(|current| current.types.clone());
                         let doc = Document::new_preserving_types(
                             text.to_owned(),
                             version,
@@ -832,9 +833,7 @@ fn primitive_literal_hover(source_line: &str, character: usize) -> Option<String
             && bytes.get(index + 2).is_some_and(u8::is_ascii_digit);
         let is_minute = start >= 3
             && bytes[start - 1] == b':'
-            && bytes[start - 3..start - 1]
-                .iter()
-                .all(u8::is_ascii_digit)
+            && bytes[start - 3..start - 1].iter().all(u8::is_ascii_digit)
             && index - start == 2
             && bytes[start..index].iter().all(u8::is_ascii_digit);
         if is_hour || is_minute || is_date_component(source_line, start, index) {
@@ -850,7 +849,9 @@ fn primitive_literal_hover(source_line: &str, character: usize) -> Option<String
             ValueExpr::Float(_) => "f14",
             _ => return None,
         };
-        return Some(format!("```9to5\n{kind}\n```\n\n---\n\nvalue of literal: `{literal}`"));
+        return Some(format!(
+            "```9to5\n{kind}\n```\n\n---\n\nvalue of literal: `{literal}`"
+        ));
     }
     None
 }
@@ -879,10 +880,24 @@ fn is_date_component(source_line: &str, start: usize, end: usize) -> bool {
     let is_month = |token: &str| {
         matches!(
             token,
-            "Jan" | "Feb" | "Mar" | "Apr" | "May" | "Jun" | "Jul" | "Aug" | "Sep" | "Oct" | "Nov" | "Dec"
+            "Jan"
+                | "Feb"
+                | "Mar"
+                | "Apr"
+                | "May"
+                | "Jun"
+                | "Jul"
+                | "Aug"
+                | "Sep"
+                | "Oct"
+                | "Nov"
+                | "Dec"
         )
     };
-    (index >= 1 && index + 1 < tokens.len() && is_weekday(tokens[index - 1].0) && is_month(tokens[index + 1].0))
+    (index >= 1
+        && index + 1 < tokens.len()
+        && is_weekday(tokens[index - 1].0)
+        && is_month(tokens[index + 1].0))
         || (index >= 1 && is_month(tokens[index - 1].0) && token.len() == 4)
 }
 
@@ -892,7 +907,9 @@ fn symbols(text: &str) -> Vec<Symbol> {
     let mut record_name = None;
     // YAML keys and block scalar contents are metadata, not language symbols.
     // Keep supporting body-only snippets used by editor helpers and tests.
-    let body_start = text.lines().position(|line| line.trim() == "---")
+    let body_start = text
+        .lines()
+        .position(|line| line.trim() == "---")
         .map_or(0, |separator| separator + 1);
     for (line_no, line) in text.lines().enumerate().skip(body_start) {
         let trimmed = line.trim();
@@ -963,7 +980,9 @@ fn symbols(text: &str) -> Vec<Symbol> {
             if let (Some(name), Some(kind)) = (words.next(), words.next()) {
                 if is_label_name(name)
                     && is_record_field_type_name(kind)
-                    && words.next().is_none_or(|prefix| prefix == "const" || prefix.parse::<i32>().is_ok())
+                    && words
+                        .next()
+                        .is_none_or(|prefix| prefix == "const" || prefix.parse::<i32>().is_ok())
                 {
                     let detail = format!("data label: {kind}");
                     add_symbol(&mut symbols, declaration, line_no, name, 13, &detail, None);
@@ -1317,16 +1336,22 @@ fn parsed_type_catalog(text: &str) -> Option<TypeCatalog> {
                 let Some(symbol) = value_symbols.find(|symbol| &symbol.name == label) else {
                     continue;
                 };
-                catalog.value_label_dates.insert(symbol.line, format_source_day(day));
+                catalog
+                    .value_label_dates
+                    .insert(symbol.line, format_source_day(day));
                 continue;
             }
             if entry.label.is_none() {
                 continue;
             }
-            let Some(symbol) = schedule_symbols.find(|symbol| Some(&symbol.name) == entry.label.as_ref()) else {
+            let Some(symbol) =
+                schedule_symbols.find(|symbol| Some(&symbol.name) == entry.label.as_ref())
+            else {
                 continue;
             };
-            catalog.schedule_label_dates.insert(symbol.line, format_source_day(day));
+            catalog
+                .schedule_label_dates
+                .insert(symbol.line, format_source_day(day));
         }
     }
     for record in schedule.body.records {
@@ -1411,7 +1436,10 @@ fn record_field_comment(text: &str, record: &str, field: &str) -> Option<String>
             continue;
         }
         let declaration = trimmed.split('#').next().unwrap_or_default();
-        let declaration = declaration.split_once('=').map_or(declaration, |(left, _)| left).trim();
+        let declaration = declaration
+            .split_once('=')
+            .map_or(declaration, |(left, _)| left)
+            .trim();
         let mut parts = declaration.split_ascii_whitespace();
         let Some(_kind) = parts.next() else { continue };
         let Some(name) = parts.next() else { continue };
@@ -1788,7 +1816,11 @@ fn initializer_field_items(
     let record_name = &before_open[type_start..];
     let fields = environment.records.get(record_name)?;
     let arguments = &prefix[open + 1..];
-    let current = arguments.rsplit(',').next().unwrap_or_default().trim_start();
+    let current = arguments
+        .rsplit(',')
+        .next()
+        .unwrap_or_default()
+        .trim_start();
     if current.contains('=') {
         return None;
     }
@@ -1926,14 +1958,22 @@ fn initializer_field_hover(
     if !current_argument.is_empty() {
         return None;
     }
-    let after_field = source_line.get(field_start + field_name.len()..)?.trim_start();
+    let after_field = source_line
+        .get(field_start + field_name.len()..)?
+        .trim_start();
     if !after_field.starts_with('=') {
         return None;
     }
-    let field = environment.records.get(record_name)?
+    let field = environment
+        .records
+        .get(record_name)?
         .iter()
         .find(|field| field.name == field_name)?;
-    let schedule = environment.local.schedule_name.as_deref().unwrap_or("Schedule");
+    let schedule = environment
+        .local
+        .schedule_name
+        .as_deref()
+        .unwrap_or("Schedule");
     Some(field_hover_text(
         uri,
         document,
@@ -1999,13 +2039,6 @@ fn completions(
                 .iter()
                 .map(|(name, definition)| syscall_completion(name, definition)),
         );
-    } else if words.first() == Some(&"dispatch") {
-        candidates.extend(
-            lsp_builtin_syscalls()
-                .iter()
-                .map(|(name, definition)| syscall_completion(name, definition)),
-        );
-        candidates.extend(label_completion_items(&document.symbols, &environment, partial));
     } else if words.first().is_some_and(|word| {
         matches!(
             *word,
@@ -2027,9 +2060,15 @@ fn completions(
                 | "unshelve"
         )
     }) {
-        candidates.extend(label_completion_items(&document.symbols, &environment, partial));
+        candidates.extend(label_completion_items(
+            &document.symbols,
+            &environment,
+            partial,
+        ));
     }
-    let member_partial = partial.split_once('.').map_or(partial, |(_, member)| member);
+    let member_partial = partial
+        .split_once('.')
+        .map_or(partial, |(_, member)| member);
     candidates
         .into_iter()
         .filter(|item| {
@@ -2041,9 +2080,11 @@ fn completions(
             if partial.contains('.') {
                 let cursor_column = prefix.encode_utf16().count();
                 let start = cursor_column - member_partial.encode_utf16().count();
-                let suffix_length: usize = source_line[cursor..].chars()
+                let suffix_length: usize = source_line[cursor..]
+                    .chars()
                     .take_while(|ch| ch.is_ascii_alphanumeric() || *ch == '_')
-                    .map(char::len_utf16).sum();
+                    .map(char::len_utf16)
+                    .sum();
                 item["textEdit"] = json!({
                     "range": {
                         "start": {"line":line, "character":start},
@@ -2227,7 +2268,6 @@ fn instruction_snippet(name: &str) -> String {
         "shelve" => "shelve ${1:value}",
         "recur" => "recur ${1:value}",
         "compare" => "compare ${1:value}",
-        "dispatch" => "dispatch ${1:syscall}",
         "inc" => "inc ${1:address}",
         "dec" => "dec ${1:address}",
         "swap" => "swap ${1:address}",
@@ -2273,13 +2313,21 @@ fn syscall_stack_signature(definition: &SyscallDefinition) -> String {
             .inputs
             .iter()
             .map(|input| {
-                let access = match input.access {
-                    StackInputAccess::Consume => "pop",
-                    StackInputAccess::Peek => "peek",
-                };
-                let kind = match &input.kind {
-                    SyscallStackInputType::Any => "value".to_owned(),
-                    SyscallStackInputType::OneOf(kinds) => host_field_types_name(kinds.iter()),
+                let (access, kind) = match input {
+                    SyscallStackInputSpec::Input(input) => {
+                        let access = match input.access {
+                            StackInputAccess::Consume => "pop",
+                            StackInputAccess::Peek => "peek",
+                        };
+                        (access, syscall_input_type_name(input.kind))
+                    }
+                    SyscallStackInputSpec::OneOf { access, kinds } => {
+                        let access = match access {
+                            StackInputAccess::Consume => "pop",
+                            StackInputAccess::Peek => "peek",
+                        };
+                        (access, host_field_types_name(kinds.iter()))
+                    }
                 };
                 format!("{access} {kind}")
             })
@@ -2324,6 +2372,17 @@ fn syscall_stack_signature(definition: &SyscallDefinition) -> String {
             format!("push {}", host_field_types_name(definition.outputs.iter()))
         };
         format!("{inputs} → {outputs}")
+    }
+}
+
+fn syscall_input_type_name(kind: SyscallStackInputType) -> String {
+    match kind {
+        SyscallStackInputType::Any => "any value".to_owned(),
+        SyscallStackInputType::Value(value) => format!("{value:?}"),
+        SyscallStackInputType::OneOrMore(value) => format!("one or more {value:?}"),
+        SyscallStackInputType::ZeroOrMore(value) => format!("zero or more {value:?}"),
+        SyscallStackInputType::OneOrMoreAny => "one or more values".to_owned(),
+        SyscallStackInputType::ZeroOrMoreAny => "zero or more values".to_owned(),
     }
 }
 
@@ -2386,10 +2445,7 @@ fn hover(
             )
         });
     let field_definition = document.symbols.iter().find(|symbol| {
-        symbol.kind == 8
-            && symbol.name == word
-            && symbol.line == line
-            && symbol.start == start
+        symbol.kind == 8 && symbol.name == word && symbol.line == line && symbol.start == start
     });
     let schedule_name = environment.local.schedule_name.as_deref().filter(|name| {
         let symbol = dependency_name_symbol(text, name);
@@ -2411,12 +2467,23 @@ fn hover(
             documents,
             record_name,
             field,
-            environment.local.schedule_name.as_deref().unwrap_or("Schedule"),
+            environment
+                .local
+                .schedule_name
+                .as_deref()
+                .unwrap_or("Schedule"),
             true,
             &environment.local.records,
         )
     } else if let Some(contents) = initializer_field_hover(
-        uri, document, documents, text, line, start, &word, &environment,
+        uri,
+        document,
+        documents,
+        text,
+        line,
+        start,
+        &word,
+        &environment,
     ) {
         contents
     } else if let Some(contents) = field_hover(
@@ -2430,8 +2497,8 @@ fn hover(
         &environment,
     ) {
         contents
-    } else if let Some(contents) = line_at(text, line)
-        .and_then(|source_line| primitive_literal_hover(source_line, character))
+    } else if let Some(contents) =
+        line_at(text, line).and_then(|source_line| primitive_literal_hover(source_line, character))
     {
         contents
     } else if let Some(symbol) = symbol
@@ -2439,26 +2506,49 @@ fn hover(
         .filter(|symbol| symbol.kind == 13 && !is_record_type_position(text, line, start))
     {
         let at_definition = symbol.line == line && symbol.start == start;
-        label_hover(uri, document, documents, symbol, at_definition, &environment)
+        label_hover(
+            uri,
+            document,
+            documents,
+            symbol,
+            at_definition,
+            &environment,
+        )
     } else if let Some(fields) = environment.records.get(&word) {
         if let Some(local_fields) = environment.local.records.get(&word) {
             if is_record_definition_at(text, line, &word) {
                 record_type_help_with_context(
                     &word,
                     local_fields,
-                    environment.local.schedule_name.as_deref().unwrap_or("Schedule"),
-                    environment.local.record_comments.get(&word).map(String::as_str),
+                    environment
+                        .local
+                        .schedule_name
+                        .as_deref()
+                        .unwrap_or("Schedule"),
+                    environment
+                        .local
+                        .record_comments
+                        .get(&word)
+                        .map(String::as_str),
                     &environment.local.records,
                 )
             } else {
                 let mut value = record_type_preview(
                     &word,
                     local_fields,
-                    environment.local.schedule_name.as_deref().unwrap_or("Schedule"),
+                    environment
+                        .local
+                        .schedule_name
+                        .as_deref()
+                        .unwrap_or("Schedule"),
                 );
                 append_record_comment(
                     &mut value,
-                    environment.local.record_comments.get(&word).map(String::as_str),
+                    environment
+                        .local
+                        .record_comments
+                        .get(&word)
+                        .map(String::as_str),
                 );
                 value
             }
@@ -2563,12 +2653,23 @@ fn value_label_hover(
     records: &BTreeMap<String, Vec<RecordFieldInfo>>,
     compiled_info: Option<(String, usize)>,
 ) -> String {
-    let is_const = document.symbols.iter().find(|symbol| symbol.name == label && symbol.kind == 13)
+    let is_const = document
+        .symbols
+        .iter()
+        .find(|symbol| symbol.name == label && symbol.kind == 13)
         .and_then(|symbol| line_at(&document.text, symbol.line))
-        .is_some_and(|line| line.split_once('=').map_or(line, |(declaration, _)| declaration)
-            .split_ascii_whitespace().any(|word| word == "const"));
-    let date = if is_const { String::new() } else {
-        source_date.map(|date| format!("{date}\n")).unwrap_or_default()
+        .is_some_and(|line| {
+            line.split_once('=')
+                .map_or(line, |(declaration, _)| declaration)
+                .split_ascii_whitespace()
+                .any(|word| word == "const")
+        });
+    let date = if is_const {
+        String::new()
+    } else {
+        source_date
+            .map(|date| format!("{date}\n"))
+            .unwrap_or_default()
     };
     let modifier = if is_const { "const " } else { "" };
     let display_kind = compiled_info
@@ -2608,18 +2709,17 @@ fn compiled_label_type_info(
         .or_else(|| package.label_named(label))?;
     let descriptor = package.types.get(usize::from(value_label.kind))?;
     let size = usize::from(descriptor.value_span);
-    let resolved_kind = if kind.ends_with("[]")
-        && descriptor.tag() == nineto5_lang::CalendarTypeTag::Array
-    {
-        let element = package.types.get(usize::from(descriptor.payload))?;
-        let element_size = usize::from(element.value_span);
-        if element_size == 0 || size % element_size != 0 {
-            return None;
-        }
-        format!("{}[{}]", element.tag().name(), size / element_size)
-    } else {
-        kind.to_owned()
-    };
+    let resolved_kind =
+        if kind.ends_with("[]") && descriptor.tag() == nineto5_lang::CalendarTypeTag::Array {
+            let element = package.types.get(usize::from(descriptor.payload))?;
+            let element_size = usize::from(element.value_span);
+            if element_size == 0 || size % element_size != 0 {
+                return None;
+            }
+            format!("{}[{}]", element.tag().name(), size / element_size)
+        } else {
+            kind.to_owned()
+        };
     Some((resolved_kind, size))
 }
 
@@ -2681,14 +2781,12 @@ fn compiled_instruction_time(
                     slot.source.line_no == (line + 1) as u32 && !slot.source.raw.is_empty()
                 })
                 .and_then(|(slot, entry)| {
-                    nineto5_core::WORKING_HOURS
-                        .get(slot)
-                        .map(|hour| {
-                            format!(
-                                "{}\n{hour:02}:00",
-                                format_source_day(entry.source.source_day)
-                            )
-                        })
+                    nineto5_core::WORKING_HOURS.get(slot).map(|hour| {
+                        format!(
+                            "{}\n{hour:02}:00",
+                            format_source_day(entry.source.source_day)
+                        )
+                    })
                 })
         })
 }
@@ -2768,7 +2866,9 @@ fn schedule_label_hover(
     schedule: &str,
     source_date: Option<&str>,
 ) -> String {
-    let date = source_date.map(|date| format!("{date}\n")).unwrap_or_default();
+    let date = source_date
+        .map(|date| format!("{date}\n"))
+        .unwrap_or_default();
     let mut value = format!("```9to5\n{schedule}\n{date}label {}\n```", symbol.name);
     if let Some(comment) = comment_before_line(text, symbol.line) {
         value.push_str("\n\n---\n\n");
@@ -2780,12 +2880,14 @@ fn schedule_label_hover(
 fn format_source_day(day: u32) -> String {
     const WEEKDAYS: [&str; 7] = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
     const MONTHS: [&str; 12] = [
-        "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov",
-        "Dec",
+        "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
     ];
     let weekday = WEEKDAYS[usize::from(nineto5_core::weekday_of(day))];
     let (year, month, day_of_month) = nineto5_core::civil_from_days(day);
-    format!("{weekday} {day_of_month} {} {year:04}", MONTHS[(month - 1) as usize])
+    format!(
+        "{weekday} {day_of_month} {} {year:04}",
+        MONTHS[(month - 1) as usize]
+    )
 }
 
 fn comment_before_line(text: &str, line: usize) -> Option<String> {
@@ -2891,13 +2993,15 @@ fn record_type_link(
 ) -> Option<String> {
     let local_schedule_matches = document.types.schedule_name.as_deref() == Some(schedule)
         || (schedule == "Schedule" && document.types.schedule_name.as_deref() == Some(""));
-    let local = local_schedule_matches.then(|| {
-        document
-            .symbols
-            .iter()
-            .find(|symbol| symbol.kind == 5 && symbol.name == record_name)
-            .map(|symbol| (uri.to_owned(), symbol.line))
-    }).flatten();
+    let local = local_schedule_matches
+        .then(|| {
+            document
+                .symbols
+                .iter()
+                .find(|symbol| symbol.kind == 5 && symbol.name == record_name)
+                .map(|symbol| (uri.to_owned(), symbol.line))
+        })
+        .flatten();
     let (target_uri, line) = local.or_else(|| {
         documents.iter().find_map(|(candidate_uri, candidate)| {
             if candidate.types.schedule_name.as_deref() != Some(schedule) {
@@ -3039,16 +3143,23 @@ fn syscall_popped_types(definition: &SyscallDefinition) -> Vec<String> {
         effect
             .inputs
             .iter()
-            .filter(|input| input.access == StackInputAccess::Consume)
-            .flat_map(|input| match &input.kind {
-                SyscallStackInputType::Any => vec!["any".to_owned()],
-                SyscallStackInputType::OneOf(kinds) => {
+            .filter(|input| match input {
+                SyscallStackInputSpec::Input(input) => input.access == StackInputAccess::Consume,
+                SyscallStackInputSpec::OneOf { access, .. } => *access == StackInputAccess::Consume,
+            })
+            .flat_map(|input| match input {
+                SyscallStackInputSpec::Input(input) => vec![syscall_input_type_name(input.kind)],
+                SyscallStackInputSpec::OneOf { kinds, .. } => {
                     kinds.iter().flat_map(host_field_type_lines).collect()
                 }
             })
             .collect()
     } else {
-        definition.inputs.iter().flat_map(host_field_type_lines).collect()
+        definition
+            .inputs
+            .iter()
+            .flat_map(host_field_type_lines)
+            .collect()
     }
 }
 
@@ -3065,7 +3176,11 @@ fn syscall_pushed_types(definition: &SyscallDefinition) -> Vec<String> {
             })
             .collect()
     } else {
-        definition.outputs.iter().flat_map(host_field_type_lines).collect()
+        definition
+            .outputs
+            .iter()
+            .flat_map(host_field_type_lines)
+            .collect()
     }
 }
 
@@ -3110,7 +3225,6 @@ fn keyword_help(word: &str) -> Option<&'static str> {
         "inc" => "Increments the integer at an addressed calendar position.",
         "dec" => "Decrements the integer at an addressed calendar position.",
         "compare" => "Saves a value for use by a later conditional instruction.",
-        "dispatch" => "Invokes a host syscall.",
         "free" => "Clears data at the selected calendar position.",
         "merge" => "Combines bits in the integer at the selected calendar position.",
         "only-or" => "Selects XOR mode for the merge operation.",
@@ -3393,9 +3507,12 @@ mod tests {
         let documents = BTreeMap::new();
         let uri = "file:///tmp/constants-hover.9t5";
         for (line, name, kind) in [
-            (5, "Constant", "u14"), (6, "Message", "char[]"),
-            (7, "Configuration", "Settings"), (9, "Constant", "u14"),
-            (10, "Message", "char[]"), (11, "Configuration", "Settings"),
+            (5, "Constant", "u14"),
+            (6, "Message", "char[]"),
+            (7, "Configuration", "Settings"),
+            (9, "Constant", "u14"),
+            (10, "Message", "char[]"),
+            (11, "Configuration", "Settings"),
         ] {
             let column = source.lines().nth(line).unwrap().find(name).unwrap();
             let result = hover(uri, &document, &documents, line, column).expect("const hover");
@@ -3405,21 +3522,31 @@ mod tests {
             assert!(!text.contains("Size:"), "{text}");
         }
         let result = hover(uri, &document, &documents, 7, 24).expect("const record field hover");
-        assert!(result["contents"]["value"].as_str().unwrap().contains("answer"));
+        assert!(result["contents"]["value"]
+            .as_str()
+            .unwrap()
+            .contains("answer"));
     }
 
     #[test]
     fn yaml_header_keys_and_block_scalars_are_not_labels() {
         let source = "name: PicoTime\nschedules:\n  - TM1637\nblurb: |\n  Fake:\n  u14 Phantom\n---\nMon 30 Nov 2026\nRefresh:\n  halt\nu14 Counter\n";
         let document = Document::new(source.to_owned(), 1);
-        let names: Vec<_> = document.symbols.iter().map(|symbol| symbol.name.as_str()).collect();
+        let names: Vec<_> = document
+            .symbols
+            .iter()
+            .map(|symbol| symbol.name.as_str())
+            .collect();
         assert_eq!(names, vec!["Refresh", "Counter"]);
         let documents = BTreeMap::new();
         assert!(hover("file:///pico-time.9t5", &document, &documents, 1, 2).is_none());
         assert!(definition("file:///pico-time.9t5", &document, &documents, 1, 2).is_none());
         assert_eq!(document.symbols[0].line, 8);
         let local = hover("file:///pico-time.9t5", &document, &documents, 8, 2).unwrap();
-        assert!(local["contents"]["value"].as_str().unwrap().contains("label Refresh"));
+        assert!(local["contents"]["value"]
+            .as_str()
+            .unwrap()
+            .contains("label Refresh"));
     }
 
     #[test]
@@ -3505,10 +3632,7 @@ mod tests {
                     assert!(names.contains(&"TM1637"), "{names:?}");
                 }
             }
-            assert!(
-                !names.iter().any(|name| name.starts_with('_')),
-                "{names:?}"
-            );
+            assert!(!names.iter().any(|name| name.starts_with('_')), "{names:?}");
         }
         let driver = Document::new(
             std::fs::read_to_string(root.join("schedules/TM1637.9t5")).unwrap(),
@@ -3550,15 +3674,30 @@ mod tests {
             assert!(
                 items
                     .iter()
-                    .all(|item| item["label"].as_str().unwrap().starts_with(partial.split_once('.').map_or(partial, |(_, member)| member))),
+                    .all(|item| item["label"].as_str().unwrap().starts_with(
+                        partial
+                            .split_once('.')
+                            .map_or(partial, |(_, member)| member)
+                    )),
                 "{items:?}"
             );
-            assert!(items.iter().all(|item| !item["label"].as_str().unwrap().contains('.')), "{items:?}");
+            assert!(
+                items
+                    .iter()
+                    .all(|item| !item["label"].as_str().unwrap().contains('.')),
+                "{items:?}"
+            );
             if let Some((library, _)) = partial.split_once('.') {
-                assert!(!items.iter().any(|item| item["label"] == library), "{items:?}");
+                assert!(
+                    !items.iter().any(|item| item["label"] == library),
+                    "{items:?}"
+                );
             }
             if partial.is_empty() {
-                assert!(items.iter().any(|item| item["label"] == "Hello"), "{items:?}");
+                assert!(
+                    items.iter().any(|item| item["label"] == "Hello"),
+                    "{items:?}"
+                );
                 assert_eq!(items.len(), 3, "{items:?}");
             }
         }
@@ -3566,27 +3705,51 @@ mod tests {
 
     #[test]
     fn accepting_qualified_completion_replaces_only_the_label_name() {
-        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..").canonicalize().unwrap();
+        let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../..")
+            .canonicalize()
+            .unwrap();
         let uri = url::Url::from_file_path(root.join("schedules/completion-caller.9t5")).unwrap();
         for (source_line, typed) in [
             ("  shelve TM1637.", "TM1637."),
             ("  shelve TM1637.Di", "TM1637.Di"),
             ("  shelve TM1637.Digits # keep comment", "TM1637.Di"),
         ] {
-            let source = format!("name: Caller\nschedules: [TM1637]\n---\nMon 30 Nov 2026 Main:\n{source_line}\n");
+            let source = format!(
+                "name: Caller\nschedules: [TM1637]\n---\nMon 30 Nov 2026 Main:\n{source_line}\n"
+            );
             let document = Document::new(source, 1);
-            let items = completions(uri.as_str(), &document, &BTreeMap::new(), 4, 9 + typed.len());
-            let item = items.iter().find(|item| item["label"] == "Digits").expect("Digits completion");
+            let items = completions(
+                uri.as_str(),
+                &document,
+                &BTreeMap::new(),
+                4,
+                9 + typed.len(),
+            );
+            let item = items
+                .iter()
+                .find(|item| item["label"] == "Digits")
+                .expect("Digits completion");
             let edit = &item["textEdit"];
             assert_eq!(edit["newText"], "Digits");
             assert_eq!(edit["range"]["start"]["line"], 4);
             assert_eq!(edit["range"]["start"]["character"], 16);
             assert_eq!(edit["range"]["end"]["line"], 4);
-            let start = byte_offset_at_utf16_column(source_line, edit["range"]["start"]["character"].as_u64().unwrap() as usize);
-            let end = byte_offset_at_utf16_column(source_line, edit["range"]["end"]["character"].as_u64().unwrap() as usize);
+            let start = byte_offset_at_utf16_column(
+                source_line,
+                edit["range"]["start"]["character"].as_u64().unwrap() as usize,
+            );
+            let end = byte_offset_at_utf16_column(
+                source_line,
+                edit["range"]["end"]["character"].as_u64().unwrap() as usize,
+            );
             let mut accepted = source_line.to_owned();
             accepted.replace_range(start..end, edit["newText"].as_str().unwrap());
-            let expected = if source_line.contains('#') { "  shelve TM1637.Digits # keep comment" } else { "  shelve TM1637.Digits" };
+            let expected = if source_line.contains('#') {
+                "  shelve TM1637.Digits # keep comment"
+            } else {
+                "  shelve TM1637.Digits"
+            };
             assert_eq!(accepted, expected);
         }
     }
@@ -3670,7 +3833,11 @@ mod tests {
     fn const_index_errors_point_to_the_instruction() {
         let source = "name: Constants\n---\nMon 30 Nov 2026 Main:\n  shelve Message[Index]\n  shelve Message[99]\n  halt\nconst char[] Message = \"hello\"\nu14 Index = 1\n";
         let doc = Document::new(source.to_owned(), 1);
-        let diagnostics = diagnostics_for("file:///tmp/constants-diagnostic.9t5", &doc, &BTreeMap::new());
+        let diagnostics = diagnostics_for(
+            "file:///tmp/constants-diagnostic.9t5",
+            &doc,
+            &BTreeMap::new(),
+        );
         assert_eq!(diagnostics.len(), 2, "{diagnostics:?}");
         for (diagnostic, line, message) in [
             (&diagnostics[0], 3, "const array index must be constant"),

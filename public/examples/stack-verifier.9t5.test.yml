@@ -3,8 +3,8 @@ stdout: ""
 stderr: |
   Error: compiling public/examples/stack-verifier.9t5: compilation found 1 errors
 
-  StackVerifier:11:9
-    11:00 print
-          ^^^^^
+  StackVerifier:9:9
+    13:00 print(unshelve)
+          ^^^^^^^^^^^^^^^^^
   error: needs another Any input, but the stack is empty
 exit_code: 1

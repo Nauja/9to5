@@ -148,7 +148,8 @@ fn run(schedule: &Path, home: Option<&Path>, max_steps: u64) -> Result<()> {
             let MachineStatus::DispatchRequired(id) = machine.status else {
                 unreachable!()
             };
-            let result = handler.dispatch(id, &mut machine);
+            let count = machine.pop_syscall_argument_count()?;
+            let result = handler.dispatch(id, count, &mut machine);
             let _ = machine.complete_pending_syscall(id, result);
             continue;
         }
@@ -170,7 +171,8 @@ fn run(schedule: &Path, home: Option<&Path>, max_steps: u64) -> Result<()> {
                 let MachineStatus::DispatchRequired(id) = machine.status else {
                     unreachable!()
                 };
-                let result = handler.dispatch(id, &mut machine);
+                let count = machine.pop_syscall_argument_count()?;
+                let result = handler.dispatch(id, count, &mut machine);
                 let _ = machine.complete_pending_syscall(id, result);
             }
             MachineStatus::TaskRootReturnRequired => {

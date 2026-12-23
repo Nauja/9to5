@@ -1526,7 +1526,47 @@ fn print_opcode_row(
     let decoded = Bytecode::from_opcode_word(word)
         .map(|opcode| {
             let mut words = vec![format!("{opcode:?}")];
-            words.extend(decode_instruction_args(package, offset, opcode));
+            let (instruction_args, mut cursor) = decode_instruction_args(package, offset, opcode);
+            words.extend(instruction_args);
+            if matches!(
+                opcode,
+                Bytecode::DispatchSyscall(_)
+                    | Bytecode::DispatchImmediate(_)
+                    | Bytecode::DispatchLabel(_)
+                    | Bytecode::DispatchExtended(_)
+            ) {
+                let program = package.program_words();
+                let mut syscall_args = Vec::new();
+                loop {
+                    let Some(&argument_word) = program.get(cursor) else {
+                        syscall_args.push("<truncated syscall argument>".to_owned());
+                        break;
+                    };
+                    if argument_word == 0 {
+                        syscall_args.push("End(0)".to_owned());
+                        break;
+                    }
+                    let Some(argument_opcode) = Bytecode::from_opcode_word(argument_word) else {
+                        syscall_args
+                            .push(format!("<invalid syscall argument 0x{argument_word:04X}>"));
+                        break;
+                    };
+                    let argument_offset = program_start + cursor;
+                    let (argument_operands, next_cursor) =
+                        decode_instruction_args(package, argument_offset as u14, argument_opcode);
+                    let mut argument = format!("{argument_opcode:?}");
+                    if !argument_operands.is_empty() {
+                        argument.push_str(&format!("({})", argument_operands.join(", ")));
+                    }
+                    syscall_args.push(argument);
+                    if next_cursor <= cursor {
+                        syscall_args.push("<invalid syscall argument length>".to_owned());
+                        break;
+                    }
+                    cursor = next_cursor;
+                }
+                words.push(format!("SyscallOps[{}]", syscall_args.join("; ")));
+            }
             format!("[{}]", words.join(", "))
         })
         .unwrap_or_else(|| "invalid opcode".to_owned());
@@ -1876,17 +1916,21 @@ fn print_memory_label_targets(
     }
 }
 
-fn decode_instruction_args(package: &Package, offset: u14, opcode: Bytecode) -> Vec<String> {
+fn decode_instruction_args(
+    package: &Package,
+    offset: u14,
+    opcode: Bytecode,
+) -> (Vec<String>, usize) {
     let program = package.program_words();
     let Some(relative_offset) = usize::from(offset).checked_sub(package.program_start()) else {
-        return vec!["<invalid instruction address>".to_owned()];
+        return (vec!["<invalid instruction address>".to_owned()], 0);
     };
     let mut cursor = relative_offset + 1;
     let mut args = Vec::new();
 
     if opcode.has_operand() {
         let Some(&operand) = program.get(cursor) else {
-            return vec!["<truncated operand>".to_owned()];
+            return (vec!["<truncated operand>".to_owned()], cursor);
         };
         cursor += 1;
         if let Some(kind) = opcode.immediate_kind() {
@@ -1905,7 +1949,7 @@ fn decode_instruction_args(package: &Package, offset: u14, opcode: Bytecode) -> 
             Some(path) => args.extend(path),
             None => {
                 args.push("<truncated record path>".to_owned());
-                return args;
+                return (args, cursor);
             }
         }
     }
@@ -1915,7 +1959,7 @@ fn decode_instruction_args(package: &Package, offset: u14, opcode: Bytecode) -> 
             program.get(cursor..).and_then(decode_branch_expression)
         else {
             args.push("<truncated branch expression>".to_owned());
-            return args;
+            return (args, cursor);
         };
         cursor += words_read;
         args.push(format_branch_expression(expression));
@@ -1924,13 +1968,13 @@ fn decode_instruction_args(package: &Package, offset: u14, opcode: Bytecode) -> 
                 Some(path) => args.extend(path),
                 None => {
                     args.push("<truncated record path>".to_owned());
-                    return args;
+                    return (args, cursor);
                 }
             }
         }
     }
 
-    args
+    (args, cursor)
 }
 
 fn format_immediate(kind: ImmediateArgKind, value: u14) -> String {

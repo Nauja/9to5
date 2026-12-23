@@ -6,17 +6,23 @@ crate provides the standard `Syscall` ID enum, runtime handler, and (behind
 the `sck` feature) `compiler::builtin_syscall_mapping()`, which recognizes
 names such as `print`, `brief`, and `sleep`. A different host can supply a
 different mapping and handler. Keep their IDs and stack behavior aligned.
-`dispatch <name>`
-resolves through the same mapping; `dispatch <address>` reads the syscall ID
-from a typed value. Syscalls exchange typed arguments and results through the
-data stack. A named syscall can also receive inline arguments, for example
-`println('H')` or `sleep(250)`. The runtime shelves these values in source order
-and places their U7 count on top of the stack while the host dispatches the
-call. A host handler pops that count with
-`machine.pop_syscall_argument_count()` before handling arguments; bare syscall
-instructions still pass a count of zero and can use values already on the
-stack. Clock and delay behavior for the builtin `sleep`, `time`, and `millis`
-syscalls is provided through `TimeService`.
+Syscalls exchange typed arguments and results through the data stack. Syscalls
+must be called with parentheses, including calls with no arguments. A syscall
+can receive inline arguments, for example
+`println('H')` or `sleep(250)`. SCK emits explicit argument shelves from right
+to left, skips shelf instructions for `unshelve` arguments, then shelves the
+total argument count and writes a zero-word terminator. The runtime executes
+the shelves until that terminator. The host dispatch loop pops the count with
+`machine.pop_syscall_argument_count()` and passes it to `SyscallHandler`.
+The count is stored in a character shelf and supports up to 127 arguments per
+call.
+Clock and delay behavior for the builtin `sleep`, `time`, and `millis` syscalls
+is provided through `TimeService`.
+
+`print` and `println` accept one or more arguments. They format values in
+argument order with one space between values; `println` also ends with a
+newline. For example, `println('Hello', 2026)` prints `Hello 2026` followed by
+a newline. Both calls require at least one argument.
 
 This example passes typed values directly to `print` and `println`, then calls
 `flush` without arguments:
@@ -25,8 +31,8 @@ This example passes typed values directly to `print` and `println`, then calls
 
 ## Text input and output
 
-`print` removes the top typed value from the stack and asks the host I/O service
-to format it. `println` does the same and appends a newline. `brief` reads and
+`print` and `println` format each counted value in order and remove it from the
+stack. `brief` reads and
 pushes one seven-bit character; it waits when input is temporarily unavailable.
 `peek` reads one character, pushes it, and returns it to the input stream so a
 later read sees it again. `flush` asks the host to flush its output. `trace`
@@ -47,7 +53,7 @@ value without removing it, then push the type's storage span or array length
 argument. It removes the expected type, leaves the inspected type on the stack,
 and pushes whether their type descriptions match recursively.
 
-The value expressions `typeof(...)`, `span(...)`, and `length(...)` are
+The value expressions `type(...)`, `span(...)`, and `length(...)` are
 resolved when the schedule is compiled. They accept a type expression or label;
 the resulting value is stored in the compiled program.
 
@@ -99,29 +105,29 @@ To register and implement host-specific calls when embedding SCK, see
 
 Use the `unshelve` keyword in a syscall's parenthesized argument list when an
 argument is already on the data stack. Each `unshelve` counts as one syscall
-argument, but does not add another value to the stack. Put all `unshelve`
-arguments before any explicit values; explicit arguments after them are
-shelved in order.
+argument, but does not add another value to the stack. Put `unshelve`
+arguments after any explicit values. Once an `unshelve` appears, no explicit
+value may follow it.
 
 ```9to5
-mysyscall(unshelve, unshelve, unshelve, 3)
+mysyscall(3, unshelve, unshelve, unshelve)
 ```
 
-This call reports four arguments to the host: the first three values are
-already on the stack, and `3` is shelved by the call. A form such as
-`mysyscall(1, 2, unshelve, 3)` is invalid because explicit values cannot come
-before an `unshelve` argument.
+This call reports four arguments to the host: `3` is shelved first, followed
+by three values already on the stack. A form such as
+`mysyscall(3, unshelve, 2)` is invalid because explicit values cannot come
+after an `unshelve` argument.
 
 ## Passing the data-pointer value
 
 Use the `on` keyword as a syscall argument to shelf the value currently
 pointed to by the data pointer. It counts as one syscall argument.
 
-The example below consults a routine with the dividend already on the stack
-and the data pointer aimed at `Divisor`. `div(unshelve, on)` counts the
-existing dividend and shelves the pointed-to divisor, so `div` receives both
-values. It leaves the quotient and remainder on the stack, which the routine
-prints separately.
+The example below consults a routine with the divisor already on the stack
+and the data pointer aimed at `Dividend`. `div(on, unshelve)` shelves the
+pointed-to dividend, then counts the existing divisor, so `div` receives its
+arguments in source order. It leaves the quotient and remainder on the stack,
+which the routine prints separately.
 
 ::source-example{src="syscall-unshelve-on.9t5"}
 

@@ -24,6 +24,8 @@ pub trait PrintService {
         &EMPTY
     }
     fn print_trace(&self, instruction_pointers: &[u14]);
+    fn print_space(&self) -> Result<(), MachineError>;
+    fn print_newline(&self) -> Result<(), MachineError>;
     fn flush(&self);
 }
 
@@ -42,6 +44,12 @@ impl<T: PrintService + ?Sized> PrintService for &T {
     }
     fn print_trace(&self, trace: &[u14]) {
         (**self).print_trace(trace);
+    }
+    fn print_space(&self) -> Result<(), MachineError> {
+        (**self).print_space()
+    }
+    fn print_newline(&self) -> Result<(), MachineError> {
+        (**self).print_newline()
     }
     fn flush(&self) {
         (**self).flush();
@@ -62,6 +70,12 @@ impl PrintService for NullPrintService {
         Ok(())
     }
     fn print_trace(&self, _instruction_pointers: &[u14]) {}
+    fn print_space(&self) -> Result<(), MachineError> {
+        Ok(())
+    }
+    fn print_newline(&self) -> Result<(), MachineError> {
+        Ok(())
+    }
     fn flush(&self) {}
 }
 /// Print service backed by any formatter writer.
@@ -108,6 +122,20 @@ impl<W: FmtWrite, C: CalendarCustomTypeRegistry> PrintService for WritePrintServ
     fn print_trace(&self, instruction_pointers: &[u14]) {
         let mut output = self.writer.borrow_mut();
         let _ = write_trace(&mut *output, instruction_pointers, self.source_map_ref());
+    }
+
+    fn print_space(&self) -> Result<(), MachineError> {
+        self.writer
+            .borrow_mut()
+            .write_char(' ')
+            .map_err(|_| MachineError::Runtime)
+    }
+
+    fn print_newline(&self) -> Result<(), MachineError> {
+        self.writer
+            .borrow_mut()
+            .write_char('\n')
+            .map_err(|_| MachineError::Runtime)
     }
 }
 

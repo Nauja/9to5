@@ -7,7 +7,7 @@
 //! Schedules are supplied in-memory via [`MemPacker`]. PNG calendar
 //! embed/extract is provided by the Rust PNG codec; rendering stays native.
 
-use nineto5_core::u14;
+use nineto5_core::{u14, u7};
 use nineto5_host::syscall::{
     BcdCustomTypeRegistry, BuiltinSyscallHandler, BuiltinSyscallHandlerBuilder, IoReadError,
     NullGpioService, PrintService, ReadService, Syscall, TimeService,
@@ -131,7 +131,9 @@ pub fn run_schedule(schedule: &str, input: &str, schedules: JsValue) -> Result<J
             let MachineStatus::DispatchRequired(id) = machine.status else {
                 unreachable!()
             };
-            let result = handler.dispatch(id, &mut machine);
+            let result = machine
+                .pop_syscall_argument_count()
+                .and_then(|count| handler.dispatch(id, count, &mut machine));
             let _ = machine.complete_pending_syscall(id, result);
         } else if machine.status == MachineStatus::TaskRootReturnRequired {
             let _ = machine.complete_task_root_return(false);
@@ -233,12 +235,13 @@ impl BrowserSyscallHandler {
     fn dispatch<M: Memory>(
         &self,
         id: nineto5_core::u14,
+        argument_count: u7,
         machine: &mut Machine<M>,
     ) -> Result<Option<SyscallFlow>, MachineError> {
         if let Some(result) = self.dispatch_extra(id, machine)? {
             return Ok(Some(result));
         }
-        self.language.dispatch(id, machine)
+        self.language.dispatch(id, argument_count, machine)
     }
 
     fn dispatch_extra<M: Memory>(
@@ -254,9 +257,10 @@ impl SyscallHandler for BrowserSyscallHandler {
     fn dispatch<M: Memory>(
         &self,
         id: nineto5_core::u14,
+        argument_count: u7,
         machine: &mut Machine<M>,
     ) -> Result<Option<SyscallFlow>, MachineError> {
-        BrowserSyscallHandler::dispatch(self, id, machine)
+        BrowserSyscallHandler::dispatch(self, id, argument_count, machine)
     }
 }
 
@@ -294,6 +298,20 @@ impl PrintService for BrowserIo {
     }
 
     fn print_trace(&self, _instruction_pointers: &[u14]) {}
+    fn print_space(&self) -> Result<(), MachineError> {
+        self.output
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .push(' ');
+        Ok(())
+    }
+    fn print_newline(&self) -> Result<(), MachineError> {
+        self.output
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .push('\n');
+        Ok(())
+    }
     fn flush(&self) {}
 }
 
@@ -384,7 +402,11 @@ impl WasmMachine {
         let MachineStatus::DispatchRequired(id) = self.machine.status else {
             return Err(err_js("machine has no pending syscall"));
         };
-        let result = self.handler.dispatch(id, &mut self.machine);
+        let count = self
+            .machine
+            .pop_syscall_argument_count()
+            .map_err(|error| err_js(machine_error_message(error)))?;
+        let result = self.handler.dispatch(id, count, &mut self.machine);
         self.machine
             .complete_pending_syscall(id, result)
             .map_err(|error| err_js(machine_error_message(error)))

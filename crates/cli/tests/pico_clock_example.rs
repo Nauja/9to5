@@ -103,7 +103,8 @@ fn pico_time_sends_bcd_hours_and_minutes_to_tm1637() {
             match machine.status {
                 MachineStatus::Running => machine.step(),
                 MachineStatus::DispatchRequired(id) => {
-                    let result = handler.dispatch(id, &mut machine);
+                    let count = machine.pop_syscall_argument_count().unwrap();
+                    let result = handler.dispatch(id, count, &mut machine);
                     machine.complete_pending_syscall(id, result).unwrap();
                 }
                 MachineStatus::TaskRootReturnRequired => {

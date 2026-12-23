@@ -186,6 +186,20 @@ pub enum AddressExpr {
     },
 }
 
+/// A syscall resolved by name or by reading its ID from a typed address.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub enum SyscallTarget {
+    Name(String),
+    Address(AddressExpr),
+}
+
+/// A kind of ID requested by `id(...)`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub enum IdOfTarget {
+    TypeOrLabel(String),
+    Syscall(String),
+}
+
 /// A user-defined, packed record layout.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct RecordDecl {
@@ -216,9 +230,9 @@ pub enum ValueExpr {
     SignedInt(i14),
     /// Floating-point literal. The language layer encodes this as F14.
     Float(f14),
-    /// Syscall name retained as source text; the compiler resolves it to an ID.
-    Syscall(String),
-    /// `typeof(record-field-type)` — the SCK resolves and interns this type.
+    /// `id(type | label | syscall)` resolves to the corresponding table ID.
+    IdOf(IdOfTarget),
+    /// `type(record-field-type)` — the SCK resolves and interns this type.
     TypeOf(String),
     /// `span(record-field-type | label)` — the SCK resolves its storage span.
     SpanOf(String),
@@ -259,6 +273,7 @@ impl ValueExpr {
                 | ValueExpr::Int(_)
                 | ValueExpr::SignedInt(_)
                 | ValueExpr::Float(_)
+                | ValueExpr::IdOf(_)
                 | ValueExpr::TypeOf(_)
                 | ValueExpr::SpanOf(_)
                 | ValueExpr::LengthOf(_)
@@ -383,14 +398,9 @@ pub enum Instruction {
         at: AddressExpr,
     },
 
-    /// Invoke a host syscall by name or by reading its ID from an address.
-    Dispatch {
-        syscall: Option<String>,
-        at: Option<AddressExpr>,
-    },
     /// Invoke a named host syscall after shelving the supplied arguments.
     DispatchCall {
-        syscall: String,
+        syscall: SyscallTarget,
         args: Vec<SyscallArgument>,
     },
 
@@ -476,7 +486,7 @@ pub enum UnshelveAsOperand {
     StackTag,
     /// A built-in or record-field type, resolved by the compiler.
     Type(String),
-    /// An immediate type value such as `typeof(u14)`.
+    /// An immediate type value such as `type(u14)`.
     Value(ValueExpr),
     /// An address whose stored value must have type `type`.
     Address(AddressExpr),
@@ -509,14 +519,6 @@ impl Instruction {
             Instruction::Inc { .. } => "inc",
             Instruction::Dec { .. } => "dec",
             Instruction::CompareValue { .. } | Instruction::CompareAddress { .. } => "compare",
-            Instruction::Dispatch {
-                syscall: Some(syscall),
-                ..
-            } => {
-                let _ = syscall;
-                "dispatch"
-            }
-            Instruction::Dispatch { .. } => "dispatch",
             Instruction::DispatchCall { .. } => "dispatch",
             Instruction::Free | Instruction::FreeValue { .. } | Instruction::FreeAddress { .. } => {
                 "free"

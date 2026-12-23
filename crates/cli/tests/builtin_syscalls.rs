@@ -45,7 +45,7 @@ fn datatype_shelves_the_data_pointer_type() {
 
     assert_eq!(
         handler
-            .dispatch(Syscall::DataType.id(), &mut machine)
+            .dispatch(Syscall::DataType.id(), 0, &mut machine)
             .unwrap(),
         Some(SyscallFlow::Advance)
     );
@@ -74,7 +74,7 @@ fn millis_returns_low_then_high_and_wraps_at_28_bits() {
             .unwrap();
         assert_eq!(
             handler
-                .dispatch(Syscall::Millis.id(), &mut machine)
+                .dispatch(Syscall::Millis.id(), 0, &mut machine)
                 .unwrap(),
             Some(SyscallFlow::Advance)
         );
@@ -97,7 +97,7 @@ fn millis_returns_low_then_high_and_wraps_at_28_bits() {
         .build()
         .unwrap();
     assert!(matches!(
-        handler.dispatch(Syscall::Millis.id(), &mut machine),
+        handler.dispatch(Syscall::Millis.id(), 0, &mut machine),
         Err(MachineError::Runtime)
     ));
 }
@@ -121,7 +121,9 @@ fn time_pushes_bcd_record_with_second_minute_hour_fields() {
         .build()
         .unwrap();
     assert_eq!(
-        handler.dispatch(Syscall::Time.id(), &mut machine).unwrap(),
+        handler
+            .dispatch(Syscall::Time.id(), 0, &mut machine)
+            .unwrap(),
         Some(SyscallFlow::Advance)
     );
     let bcd = machine.peek_value::<BcdType>().unwrap();
@@ -135,7 +137,7 @@ fn time_pushes_bcd_record_with_second_minute_hour_fields() {
         .build()
         .unwrap();
     assert!(matches!(
-        unavailable.dispatch(Syscall::Time.id(), &mut machine),
+        unavailable.dispatch(Syscall::Time.id(), 0, &mut machine),
         Err(MachineError::Runtime)
     ));
 }

@@ -131,16 +131,16 @@ alphanumeric = digit | uppercase-letter | lowercase-letter ;
 
 # Length values return the declared element count of an array; other resolved
 # types fault at runtime.
-value = "typeof" "(" ( record-field-type | label ) ")"
+value = "type" "(" ( record-field-type | label ) ")"
       | "span" "(" ( record-field-type | label ) ")"
       | "length" "(" ( record-field-type | label ) ")"
+      | "id" "(" ( record-field-type | label | syscall-name ) ")"
       | "#" address
       | "&" address
       | boolean
       | character
       | time-list
-      | signed-immediate | unsigned-immediate | float-immediate
-      | syscall ;
+      | signed-immediate | unsigned-immediate | float-immediate ;
 # Instruction immediates use U14 without a sign, I14 with an explicit sign,
 # and F14 for decimal fractions. Immediate type suffixes are not accepted.
 signed-immediate = sign integer-digits ;
@@ -158,8 +158,9 @@ hexadecimal = "0" ( "x" | "X" ) hexdigit{1,4} ;
 binary = "0" ( "b" | "B" ) bindigit{1,14} ;
 decimal = digit+ ;
 
-# The compiler resolves custom syscall names to numeric IDs.
-syscall = syscall-name ;
+# The compiler resolves custom syscall names to numeric IDs. Syscalls always
+# use parentheses, including calls with no arguments.
+syscall = ( syscall-name | address ) "(" ( syscall-argument ( "," syscall-argument )* )? ")" ;
 syscall-name = lowercase-letter ( letter | digit | "_" | "-" )* ;
 letter = uppercase-letter | lowercase-letter ;
 
@@ -168,7 +169,7 @@ letter = uppercase-letter | lowercase-letter ;
 # is displayed as a busy slot.
 
 instruction = halt | return | on | book | overbook | underbook | recur | settle | inc | dec
-            | compare | dispatch | syscall-call | syscall
+            | compare | syscall
             | free | merge | shift
             | handoff | consult | swap | shelve | unshelve ;
 
@@ -184,8 +185,6 @@ settle = "settle" address? ;
 inc = "inc" address ;
 dec = "dec" address ;
 compare = "compare" ( value | address ) ;
-dispatch = "dispatch" ( syscall-call | syscall | address ) ;
-syscall-call = syscall-name "(" ( syscall-argument ( "," syscall-argument )* )? ")" ;
 syscall-argument = value | address | "unshelve" | "on" ;
 free = "free" ( ( value | address ) )? ;
 merge = "merge" ( "only-or" | "only-and" )? ( value | address ) ;

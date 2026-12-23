@@ -40,14 +40,12 @@ impl<P: PrintService, R: ReadService, G: GpioService, T: TimeService>
     pub fn dispatch<M: Memory>(
         &self,
         id: u14,
+        argument_count: u7,
         machine: &mut Machine<M>,
     ) -> Result<Option<SyscallFlow>, MachineError> {
         let syscall = Syscall::try_from(id);
         if syscall.is_err() {
             return Ok(None);
-        }
-        if matches!(machine.status, MachineStatus::DispatchRequired(pending) if pending == id) {
-            let _argument_count = machine.pop_syscall_argument_count()?;
         }
         match syscall {
             Ok(Syscall::Noop) => Ok(Some(SyscallFlow::Advance)),
@@ -56,15 +54,19 @@ impl<P: PrintService, R: ReadService, G: GpioService, T: TimeService>
                 Ok(Some(SyscallFlow::Advance))
             }
             Ok(syscall @ (Syscall::Print | Syscall::Println)) => {
-                let calendar_type = machine.peek_type()?.ok_or(MachineError::StackUnderflow)?;
-                let value_address = machine.position();
-                self.print_service.print_value(
-                    value_address,
-                    machine,
-                    calendar_type,
-                    syscall == Syscall::Println,
-                )?;
-                machine.pop_discard()?;
+                for index in 0..usize::from(argument_count) {
+                    let calendar_type = machine.peek_type()?.ok_or(MachineError::StackUnderflow)?;
+                    let value_address = machine.position();
+                    self.print_service
+                        .print_value(value_address, machine, calendar_type, false)?;
+                    machine.pop_discard()?;
+                    if index + 1 < usize::from(argument_count) {
+                        self.print_service.print_space()?;
+                    }
+                }
+                if syscall == Syscall::Println {
+                    self.print_service.print_newline()?;
+                }
                 Ok(Some(SyscallFlow::Advance))
             }
             Ok(Syscall::Trace) => {
@@ -281,7 +283,16 @@ impl<P: PrintService, R: ReadService, G: GpioService, T: TimeService>
                 Ok(Some(SyscallFlow::Advance))
             }
             Ok(Syscall::FCmp) => {
-                machine.pop_compare_into::<F14>()?;
+                let left = machine.pop_numeric_into::<F14>()?;
+                let right = machine.pop_numeric_into::<F14>()?;
+                let comparison = match left.partial_cmp(&right) {
+                    Some(core::cmp::Ordering::Less) => -1,
+                    Some(core::cmp::Ordering::Greater) => 1,
+                    _ => 0,
+                };
+                machine.push_primitive::<nineto5_lang::types::I14>(
+                    comparison as nineto5_lang::i14,
+                )?;
                 Ok(Some(SyscallFlow::Advance))
             }
             Ok(Syscall::FAdd) => {
@@ -289,7 +300,9 @@ impl<P: PrintService, R: ReadService, G: GpioService, T: TimeService>
                 Ok(Some(SyscallFlow::Advance))
             }
             Ok(Syscall::FSub) => {
-                machine.pop_sub_into::<F14>()?;
+                let left = machine.pop_numeric_into::<F14>()?;
+                let right = machine.pop_numeric_into::<F14>()?;
+                machine.push_value(&(left - right))?;
                 Ok(Some(SyscallFlow::Advance))
             }
             Ok(Syscall::FMul) => {
@@ -297,13 +310,15 @@ impl<P: PrintService, R: ReadService, G: GpioService, T: TimeService>
                 Ok(Some(SyscallFlow::Advance))
             }
             Ok(Syscall::FDiv) => {
-                machine.pop_div_into::<F14>()?;
+                let left = machine.pop_numeric_into::<F14>()?;
+                let right = machine.pop_numeric_into::<F14>()?;
+                machine.push_value(&(left / right))?;
                 Ok(Some(SyscallFlow::Advance))
             }
             Ok(Syscall::FLerp) => {
-                let t = machine.pop_value::<nineto5_lang::types::F14Type>()?;
-                let b = machine.pop_value::<nineto5_lang::types::F14Type>()?;
                 let a = machine.pop_value::<nineto5_lang::types::F14Type>()?;
+                let b = machine.pop_value::<nineto5_lang::types::F14Type>()?;
+                let t = machine.pop_value::<nineto5_lang::types::F14Type>()?;
                 machine.push_value(&(a + (b - a) * t))?;
                 Ok(Some(SyscallFlow::Advance))
             }
@@ -323,14 +338,14 @@ impl<P: PrintService, R: ReadService, G: GpioService, T: TimeService>
                 Ok(Some(SyscallFlow::Advance))
             }
             Ok(Syscall::FMod) => {
-                let b = machine.pop_numeric_into::<F14>()?;
                 let a = machine.pop_numeric_into::<F14>()?;
+                let b = machine.pop_numeric_into::<F14>()?;
                 machine.push_value(&(a % b))?;
                 Ok(Some(SyscallFlow::Advance))
             }
             Ok(Syscall::Div) => {
-                let divisor: u14 = machine.pop_numeric()?.into();
                 let dividend: u14 = machine.pop_numeric()?.into();
+                let divisor: u14 = machine.pop_numeric()?.into();
                 let (quotient, remainder) = if divisor == 0 {
                     (0, 0)
                 } else {
@@ -367,9 +382,10 @@ impl<P: PrintService, R: ReadService, G: GpioService, T: TimeService> SyscallHan
     fn dispatch<M: Memory>(
         &self,
         id: u14,
+        argument_count: u7,
         machine: &mut Machine<M>,
     ) -> Result<Option<SyscallFlow>, MachineError> {
-        BuiltinSyscallHandler::dispatch(self, id, machine)
+        BuiltinSyscallHandler::dispatch(self, id, argument_count, machine)
     }
 }
 

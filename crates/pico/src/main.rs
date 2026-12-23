@@ -582,12 +582,13 @@ impl<P: PrintService, R: ReadService, G: GpioService, T: TimeService>
     fn dispatch<M: Memory>(
         &self,
         id: nineto5_core::u14,
+        argument_count: nineto5_core::u7,
         machine: &mut Machine<M>,
     ) -> Result<Option<SyscallFlow>, nineto5_lang::MachineError> {
         if let Some(result) = self.dispatch_extra(id, machine)? {
             return Ok(Some(result));
         }
-        self.language.dispatch(id, machine)
+        self.language.dispatch(id, argument_count, machine)
     }
 
     fn report_error<M: Memory>(&self, machine: &Machine<M>)
@@ -614,9 +615,10 @@ impl<P: PrintService, R: ReadService, G: GpioService, T: TimeService> SyscallHan
     fn dispatch<M: Memory>(
         &self,
         id: nineto5_core::u14,
+        argument_count: nineto5_core::u7,
         machine: &mut Machine<M>,
     ) -> Result<Option<SyscallFlow>, nineto5_lang::MachineError> {
-        PicoSyscallHandler::dispatch(self, id, machine)
+        PicoSyscallHandler::dispatch(self, id, argument_count, machine)
     }
 }
 
@@ -843,7 +845,8 @@ fn main() -> ! {
         machine.run();
         match machine.status {
             MachineStatus::DispatchRequired(id) => {
-                let result = handler.dispatch(id, &mut machine);
+                let count = machine.pop_syscall_argument_count()?;
+                let result = handler.dispatch(id, count, &mut machine);
                 let _ = machine.complete_pending_syscall(id, result);
             }
             MachineStatus::TaskRootReturnRequired => {

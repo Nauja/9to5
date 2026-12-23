@@ -13,9 +13,10 @@ use nineto5_core::date::{day_to_date, weekday_of};
 use nineto5_core::{f14, MONTHS_SHORT_TITLE};
 
 use crate::{
-    AddressExpr, BranchCondition, CombineMode, DayRef, HeaderRecordField, HeaderValue, Instruction,
-    LabelExpr, MergeSource, RecordPathStep, Relation, RelativeOffset, ShiftOperand, SourceSchedule,
-    SourceScheduleEntry, SourceScheduleHeader, SyscallArgument, UnshelveAsOperand, ValueExpr,
+    AddressExpr, BranchCondition, CombineMode, DayRef, HeaderRecordField, HeaderValue, IdOfTarget,
+    Instruction, LabelExpr, MergeSource, RecordPathStep, Relation, RelativeOffset, ShiftOperand,
+    SourceSchedule, SourceScheduleEntry, SourceScheduleHeader, SyscallArgument, SyscallTarget,
+    UnshelveAsOperand, ValueExpr,
 };
 
 /// An AST construct that cannot be represented as valid 9to5 source.
@@ -40,9 +41,6 @@ pub enum DumpError {
     /// A day header combines a label, type, and initializer inconsistently.
     #[error("day header has an invalid label/type/value combination")]
     InvalidHeaderDeclaration,
-    /// A dispatch node does not correspond to a source-level dispatch form.
-    #[error("invalid dispatch instruction in the AST")]
-    InvalidDispatch,
     /// A non-finite compact float has no source literal.
     #[error("non-finite floats have no source literal")]
     NonFiniteFloat,
@@ -336,14 +334,11 @@ pub fn dump_instruction(instruction: &Instruction) -> Result<String, DumpError> 
         Instruction::CompareAddress { at } => {
             write!(output, "compare {}", dump_address(at)?).unwrap()
         }
-        Instruction::Dispatch {
-            syscall: Some(id),
-            at: None,
-        } => {
-            output.push_str(id);
-        }
         Instruction::DispatchCall { syscall, args } => {
-            output.push_str(syscall);
+            match syscall {
+                SyscallTarget::Name(name) => output.push_str(name),
+                SyscallTarget::Address(address) => output.push_str(&dump_address(address)?),
+            }
             output.push('(');
             for (index, argument) in args.iter().enumerate() {
                 if index != 0 {
@@ -358,13 +353,6 @@ pub fn dump_instruction(instruction: &Instruction) -> Result<String, DumpError> 
             }
             output.push(')');
         }
-        Instruction::Dispatch {
-            syscall: None,
-            at: Some(at),
-        } => {
-            write!(output, "dispatch {}", dump_address(at)?).unwrap();
-        }
-        Instruction::Dispatch { .. } => return Err(DumpError::InvalidDispatch),
         Instruction::Free => output.push_str("free"),
         Instruction::FreeValue { value } => write!(output, "free {}", dump_value(value)?).unwrap(),
         Instruction::FreeAddress { at } => write!(output, "free {}", dump_address(at)?).unwrap(),
@@ -498,8 +486,9 @@ fn dump_value(value: &ValueExpr) -> Result<String, DumpError> {
         ValueExpr::Int(value) => value.to_string(),
         ValueExpr::SignedInt(value) => signed_literal(i64::from(*value)),
         ValueExpr::Float(value) => float_literal(decode_f14(*value)?)?,
-        ValueExpr::Syscall(name) => name.clone(),
-        ValueExpr::TypeOf(kind) => format!("typeof({kind})"),
+        ValueExpr::IdOf(IdOfTarget::TypeOrLabel(name)) => format!("id({name})"),
+        ValueExpr::IdOf(IdOfTarget::Syscall(name)) => format!("id({name})"),
+        ValueExpr::TypeOf(kind) => format!("type({kind})"),
         ValueExpr::SpanOf(kind) => format!("span({kind})"),
         ValueExpr::LengthOf(kind) => format!("length({kind})"),
         ValueExpr::AddrValue { addr } => dump_address(addr)?,

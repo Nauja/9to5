@@ -55,7 +55,7 @@ const cards = [
   card("Inc", "inc <address>", "IncLabel / IncRecordField", "", [["COUNT", "A------"]], [["COUNT", "-A-----"]], "COUNT changes from 1 to 2; DP stays where it was."),
   card("Dec", "dec <address>", "DecLabel / DecRecordField", "", [["COUNT", "-A-----"]], [["COUNT", "A------"]], "COUNT changes from 2 to 1; DP stays where it was."),
   card("Compare", "compare <value|address>", "Compare(ImmediateValue) / Compare{address}", "Save the operand and its label kind in the machine's compare register. The calendar value is not written; a later branch compares the current data pointer value with this saved value.", [["DP", "A-B----"]], [["DP", "A-B----"]], "Compare stores 0x05 and its value kind. The day byte is unchanged."),
-  card("Dispatch", "<syscall>([value|address, ...]) | <syscall> | dispatch <address>", "DispatchSyscall(U7 argc) / DispatchImmediate(U7 argc) / DispatchLabel(U7 argc) / DispatchExtended(U7 argc)", "The opcode payload is the inline argument count. A syscall ID follows the opcode, using the form shown. Each argument is encoded as a typed shelve operand; the runtime evaluates and shelves them in source order, then shelves the argument count as U7 on top before host dispatch. Address forms read the ID from a typed label or record field; unknown IDs raise a runtime error.", [["DP", "A------"]], [["DP", "A------"]]),
+  card("Dispatch", "<syscall>([value|address, ...])", "DispatchSyscall(U7 syscall ID) / DispatchImmediate(ImmediateArgKind)", "The opcode identifies a syscall directly or through an immediate ID. Explicit arguments are encoded as typed shelve instructions in right-to-left source order; an `unshelve` argument contributes to the count but emits no shelve instruction. The sequence ends with a ShelveChar of the total argument count followed by the zero-word terminator; at most 127 arguments are allowed. The runtime executes the shelves up to that terminator. The host pops the count before handling arguments; the leftmost source argument is then on top. Syscall calls require parentheses, including calls with no arguments.", [["DP", "A------"]], [["DP", "A------"]]),
   card("Shift", "shift [by <value|address>]", "Shift{address forms}", "The operand is truncated to the data-pointer integer width and interpreted as signed two's complement. Positive counts shift toward higher bit positions (ASL); negative counts shift toward lower positions (LSR). Bits shifted out are discarded; omitted `by` means +1.", [["DP", "A-B---C"]], [["DP", "-A-B---"]], "A +1 shift moves set bits toward later hours and drops the 16:00 bit. A negative count moves toward earlier bit positions."),
   card("Shift roll", "shift roll [by <value|address>]", "ShiftRoll{address forms}", "The signed count, truncated to the data-pointer integer width, selects direction. Positive counts rotate toward higher bit positions; negative counts rotate toward lower positions. Omitted `by` means +1.", [["DP", "A-B---C"]], [["DP", "C-A-B--"]], "A +1 shift roll moves each bit one position higher and wraps the highest bit to the lowest."),
   card("Shelve", "shelve | shelve <value> | shelve <address>", "ShelveData / Shelve{typed immediates and addresses}", "Each stack record starts with a one-cell LabelKind tag. Strings and arrays then store their U14 payload length; record aggregates store their U14 type index and ArrayRecord element count before the value bytes.", [["DP", "A-B----"]], [["DP", "A-B----"]], "Shelving a U7 value stores its type tag and payload on the stack.", "The stack top is the LabelKind tag. Strings and arrays follow it with a U14 payload length; records follow it with a U14 type index, and ArrayRecord also has a U14 element count. In a value position, &address yields the resolved day number as U14. Boolean and character literals use U7; syscall literals use U14 IDs."),
@@ -89,7 +89,7 @@ const bytecodeVariants = [...bytecodeEnum.matchAll(/^\s{4}([A-Za-z][A-Za-z0-9_]*
   return {
     name: match[1],
     opcode: match[4] === undefined ? index : Number(match[4]),
-    bytes: match[1] === "DispatchExtended" ? "6+" : match[1].startsWith("Dispatch") ? "4+" : match[1].endsWith("Extended") ? "6+" : match[1].endsWith("Immediate") ? 4 : 2,
+    bytes: match[1] === "DispatchExtended" ? "6+" : match[1] === "DispatchImmediate" ? "5+" : match[1] === "DispatchSyscall" || match[1] === "DispatchLabel" ? "4+" : match[1].endsWith("Extended") ? "6+" : match[1].endsWith("Immediate") ? 4 : 2,
     boolCount,
     boolBytes: Array(boolCount).fill("00"),
   };
@@ -199,7 +199,7 @@ function assemblerFor(entry, variant, mode) {
     if (["Handoff", "Consult"].includes(entry.name)) {
       return `${entry.name.toLowerCase()} <record path> [if <condition>]`;
     }
-    if (entry.name === "Dispatch") return "dispatch <record path>";
+    if (entry.name === "Dispatch") return "<syscall>([value|address, ...])";
     if (entry.name === "Shelve") return "shelve <record path>";
     if (entry.name === "Unshelve") return "unshelve <record path>";
     if (entry.name === "Settle") return "settle <record path>";
@@ -239,9 +239,7 @@ function assemblerFor(entry, variant, mode) {
     return "book flip <label>";
   }
   if (entry.name === "Dispatch") {
-    if (mode === "immediate") return "<syscall>([value|address, ...]) | <syscall>";
-    if (mode === "label") return "dispatch <label>";
-    return "dispatch <record path>";
+    return "<syscall>([value|address, ...])";
   }
   if (entry.name.startsWith("Date ")) {
     const component = entry.name.slice("Date ".length).toLowerCase();
@@ -785,7 +783,7 @@ ${documentToc}
 <section class="intro-section" id="opcodes"><h2>Opcodes</h2></section>
 ${opcodeToc}
 ${opcodeSections}
-<section class="intro-section" id="system-calls"><h2>System calls</h2><p>The runtime provides reserved system, text I/O, diagnostic, GPIO, timing, floating-point, and integer-arithmetic syscalls. A named syscall may be called as <code>println('H')</code>; the runtime shelves inline arguments before host dispatch. Bare syscall names and the <code>dispatch</code> instruction remain available for stack-based and address-based calls. GPIO calls require host support.</p>${syscallToc}${renderSyscallTable()}</section>
+<section class="intro-section" id="system-calls"><h2>System calls</h2><p>The runtime provides reserved system, text I/O, diagnostic, GPIO, timing, floating-point, and integer-arithmetic syscalls. A syscall is called with parentheses, for example <code>println('H')</code> or <code>noop()</code>; the runtime shelves inline arguments before host dispatch. GPIO calls require host support.</p>${syscallToc}${renderSyscallTable()}</section>
 <footer><span>9to5 / Instruction Set</span><time datetime="${generatedDate}">${generatedDate}</time></footer>
 </main></body></html>`;
 

@@ -4,8 +4,8 @@ use crate::syscall::{Syscall, BCD_TAG};
 use alloc::{string::String, string::ToString};
 use nineto5_lang::CalendarTypeDescriptor;
 use nineto5_sck::{
-    CompileOptions, Compiler, HostFieldType, SyscallMapping, SyscallStackEffect, SyscallStackInput,
-    SyscallStackValueType,
+    CompileOptions, Compiler, HostFieldType, SyscallDefinition, SyscallMapping,
+    SyscallStackEffect, SyscallStackInput, SyscallStackInputSpec, SyscallStackValueType,
 };
 
 /// Failure while registering the standard host's compiler types.
@@ -60,20 +60,27 @@ pub fn builtin_syscall_mapping() -> SyscallMapping {
     const INTEGER: &[T] = &[T::U7, T::I7, T::U14, T::I14];
 
     let mut mapping = SyscallMapping::new();
-    let mut add = |name: &str, syscall: Syscall, inputs: Vec<SyscallStackInput>, outputs: &[T]| {
-        mapping.insert_effect(
-            name.to_owned(),
-            syscall.id(),
-            SyscallStackEffect {
-                inputs,
-                outputs: outputs
+    let mut add = |name: &str, syscall: Syscall, inputs: Vec<SyscallStackInputSpec>, outputs: &[T]| {
+        let effect = SyscallStackEffect::builder()
+            .inputs(inputs)
+            .outputs(
+                outputs
                     .iter()
                     .copied()
                     .map(SyscallStackValueType::known)
                     .collect(),
-                unknown: false,
-            },
-        );
+            )
+            .build()
+            .expect("builtin syscall effect is complete");
+        let definition = SyscallDefinition::builder()
+            .name(name)
+            .id(syscall.id())
+            .effect(Some(effect))
+            .build()
+            .expect("builtin syscall definition has a name and ID");
+        mapping
+            .register(definition)
+            .expect("builtin syscall input patterns are valid");
     };
     let consumes = |types: &[T]| {
         SyscallStackInput::consume_one_of(types.iter().copied().map(Into::into).collect::<Vec<_>>())
@@ -81,13 +88,13 @@ pub fn builtin_syscall_mapping() -> SyscallMapping {
     let peeks = |types: &[T]| {
         SyscallStackInput::peek_one_of(types.iter().copied().map(Into::into).collect::<Vec<_>>())
     };
-    let any = SyscallStackInput::consume_any();
-    let peek_any = SyscallStackInput::peek_any();
+    let any_many: SyscallStackInputSpec = SyscallStackInput::one_or_more_any().into();
+    let peek_any: SyscallStackInputSpec = SyscallStackInput::peek_any().into();
     let none = &[][..];
 
     add("noop", S::Noop, vec![], none);
     add("break", S::Break, vec![], none);
-    add("print", S::Print, vec![any.clone()], none);
+    add("print", S::Print, vec![any_many.clone()], none);
     add("brief", S::Brief, vec![], &[T::Char]);
     add("peek", S::Peek, vec![], &[T::Char]);
     add("flush", S::Flush, vec![], none);
@@ -100,7 +107,7 @@ pub fn builtin_syscall_mapping() -> SyscallMapping {
     );
     add("span", S::Span, vec![consumes(&[T::Type])], &[T::U14]);
     add("length", S::Length, vec![consumes(&[T::Type])], &[T::U14]);
-    add("println", S::Println, vec![any], none);
+    add("println", S::Println, vec![any_many], none);
     add("ffrom", S::FFrom, vec![consumes(NUMERIC)], &[T::F14]);
     add("ftou", S::FToU, vec![consumes(&[T::F14])], &[T::U14]);
     add("ftoi", S::FToI, vec![consumes(&[T::F14])], &[T::I14]);

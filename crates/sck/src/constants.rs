@@ -3,7 +3,11 @@ use super::*;
 use nineto5_ast::{AddressExpr, Instruction, RecordPathStep};
 
 impl Compiler {
-    pub(crate) fn fold_constants(&mut self, sources: &mut [SourceSchedule], source_texts: &[&str]) -> Result<()> {
+    pub(crate) fn fold_constants(
+        &mut self,
+        sources: &mut [SourceSchedule],
+        source_texts: &[&str],
+    ) -> Result<()> {
         let mut declarations = HashMap::new();
         for schedule in sources.iter() {
             for entry in &schedule.body.entries {
@@ -26,11 +30,18 @@ impl Compiler {
         // Host consts remain available across incremental schedule additions.
         for (qualified, entry) in &self.host_labels {
             if entry.is_const && self.attached_host_labels.contains(qualified) {
-                let label = qualified.split_once('.').map_or(qualified.as_str(), |(_, label)| label);
-                let owner = self.host_label_owners.get(qualified).cloned()
+                let label = qualified
+                    .split_once('.')
+                    .map_or(qualified.as_str(), |(_, label)| label);
+                let owner = self
+                    .host_label_owners
+                    .get(qualified)
+                    .cloned()
                     .or_else(|| qualified.split_once('.').map(|(owner, _)| owner.to_owned()));
                 if let Some(owner) = owner {
-                    declarations.entry(format!("{owner}.{label}")).or_insert_with(|| (owner, entry.clone()));
+                    declarations
+                        .entry(format!("{owner}.{label}"))
+                        .or_insert_with(|| (owner, entry.clone()));
                 }
             }
         }
@@ -39,10 +50,20 @@ impl Compiler {
         for key in declarations.keys() {
             if let Err(error) = self.eval_constant(key, &declarations, &mut values, &mut active) {
                 let (owner, entry) = &declarations[key];
-                let source = sources.iter().position(|schedule| schedule.header.name == *owner)
-                    .and_then(|index| source_texts.get(index)).copied().unwrap_or("");
-                let location = source_location_for_value_label(source, entry.label.as_deref().unwrap());
-                self.constant_diagnostic(owner, source, location.map(|(line, column, length, _)| (line, column, length)), error);
+                let source = sources
+                    .iter()
+                    .position(|schedule| schedule.header.name == *owner)
+                    .and_then(|index| source_texts.get(index))
+                    .copied()
+                    .unwrap_or("");
+                let location =
+                    source_location_for_value_label(source, entry.label.as_deref().unwrap());
+                self.constant_diagnostic(
+                    owner,
+                    source,
+                    location.map(|(line, column, length, _)| (line, column, length)),
+                    error,
+                );
                 active.clear();
             }
         }
@@ -53,18 +74,38 @@ impl Compiler {
             for entry in &mut schedule.body.entries {
                 if let Some(value) = &mut entry.value {
                     let mut tree = serde_json::to_value(&*value)?;
-                    match self.fold_constant_tree(&owner, &mut tree, &declarations, &mut values, &mut active) {
+                    match self.fold_constant_tree(
+                        &owner,
+                        &mut tree,
+                        &declarations,
+                        &mut values,
+                        &mut active,
+                    ) {
                         Ok(()) => *value = serde_json::from_value(tree)?,
                         Err(error) => {
-                            let location = entry.label.as_deref().and_then(|name| source_location_for_value_label(source, name));
-                            self.constant_diagnostic(&owner, source, location.map(|(line, column, length, _)| (line, column, length)), error);
+                            let location = entry
+                                .label
+                                .as_deref()
+                                .and_then(|name| source_location_for_value_label(source, name));
+                            self.constant_diagnostic(
+                                &owner,
+                                source,
+                                location.map(|(line, column, length, _)| (line, column, length)),
+                                error,
+                            );
                         }
                     }
                 }
                 for slot in &mut entry.slots {
                     let location = source_location_for_instruction(source, &mut cursor, &slot.raw);
                     let mut tree = serde_json::to_value(&slot.instruction)?;
-                    match self.fold_constant_tree(&owner, &mut tree, &declarations, &mut values, &mut active) {
+                    match self.fold_constant_tree(
+                        &owner,
+                        &mut tree,
+                        &declarations,
+                        &mut values,
+                        &mut active,
+                    ) {
                         Ok(()) => slot.instruction = serde_json::from_value(tree)?,
                         Err(error) => self.constant_diagnostic(&owner, source, location, error),
                     }
@@ -76,9 +117,19 @@ impl Compiler {
         Ok(())
     }
 
-    fn constant_diagnostic(&mut self, owner: &str, source: &str, location: Option<(usize, usize, usize)>, error: anyhow::Error) {
+    fn constant_diagnostic(
+        &mut self,
+        owner: &str,
+        source: &str,
+        location: Option<(usize, usize, usize)>,
+        error: anyhow::Error,
+    ) {
         let (line, column, length) = location.unwrap_or((1, 1, 1));
-        let source_line = source.lines().nth(line.saturating_sub(1)).unwrap_or("").to_owned();
+        let source_line = source
+            .lines()
+            .nth(line.saturating_sub(1))
+            .unwrap_or("")
+            .to_owned();
         self.compile_diagnostics.push(crate::CompileDiagnostic {
             schedule: owner.to_owned(),
             location: nineto5_lang::SourceMapInstruction {

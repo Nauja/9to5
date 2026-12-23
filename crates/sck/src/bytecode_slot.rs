@@ -27,6 +27,9 @@ pub struct BytecodeSlot<P = RecordPathItem> {
     /// Inline shelve instructions evaluated before this syscall is dispatched.
     #[serde(default)]
     pub syscall_args: Vec<BytecodeSlot<P>>,
+    /// Total inline argument count, including arguments already on the stack.
+    #[serde(default)]
+    pub syscall_arg_count: nineto5_core::u7,
 }
 
 impl<P> BytecodeSlot<P> {
@@ -40,6 +43,7 @@ impl<P> BytecodeSlot<P> {
             extra_args: Vec::new(),
             extra_args_type: None,
             syscall_args: Vec::new(),
+            syscall_arg_count: 0,
         }
     }
 
@@ -73,10 +77,7 @@ impl<P> BytecodeSlot<P> {
     }
 
     pub fn label_base(&self) -> Option<LabelBase> {
-        if matches!(
-            self.bytecode,
-            Bytecode::DispatchLabel(_) | Bytecode::DispatchExtended(_)
-        ) {
+        if matches!(self.bytecode, Bytecode::DispatchExtended(_)) {
             return self.operand.map(LabelBase::from_fields);
         }
         if let Some(index) = self.bytecode.small_label_index() {

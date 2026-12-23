@@ -9,7 +9,9 @@ use nineto5_core::{f14, i14};
 use chumsky::input::{Input, ValueInput};
 use chumsky::prelude::*;
 
-use crate::{CompareOp, HeaderRecordField, HeaderValue, IntRadix, TimeOfDay, ValueExpr};
+use crate::{
+    CompareOp, HeaderRecordField, HeaderValue, IdOfTarget, IntRadix, TimeOfDay, ValueExpr,
+};
 
 use super::book_encoding::{parse_byte_literal, IntLimits};
 
@@ -265,11 +267,7 @@ where
             Ok(ValueExpr::Float(f14::from(value)))
         });
 
-    let syscall = syscall_parser().map(ValueExpr::Syscall);
-
-    choice((
-        bool_lit, char_lit, times_mask, float, signed, unsigned, syscall,
-    ))
+    choice((bool_lit, char_lit, times_mask, float, signed, unsigned))
 }
 
 /// Parse a syscall name without resolving it. SCK owns name-to-ID mapping.
@@ -664,7 +662,7 @@ where
 
         // A bare type name initializes a `type` label directly, e.g.
         // `type MyLabel = u14`. Other instruction values still use the
-        // `typeof(...)` expression form.
+        // `type(...)` expression form.
         let bare_type_value = any()
             .filter(|c: &u8| c.is_ascii_alphanumeric() || *c == b'_')
             .repeated()
@@ -790,7 +788,7 @@ where
             result.push_str(&pointer);
             Ok(result)
         });
-    let typeof_value = keyword("typeof")
+    let type_value = keyword("type")
         .ignore_then(ws_opt())
         .ignore_then(just(b'('))
         .ignore_then(ws_opt())
@@ -814,12 +812,24 @@ where
         .then_ignore(ws_opt())
         .then_ignore(just(b')'))
         .map(ValueExpr::LengthOf);
+    let id_value = keyword("id")
+        .ignore_then(ws_opt())
+        .ignore_then(just(b'('))
+        .ignore_then(ws_opt())
+        .ignore_then(choice((
+            record_field_type.clone().map(IdOfTarget::TypeOrLabel),
+            syscall_parser().map(IdOfTarget::Syscall),
+        )))
+        .then_ignore(ws_opt())
+        .then_ignore(just(b')'))
+        .map(ValueExpr::IdOf);
     choice((
         address_length,
         label_reference,
-        typeof_value,
+        type_value,
         span_value,
         length_value,
+        id_value,
         byte_lit_parser(),
     ))
     .labelled("value")

@@ -49,11 +49,11 @@ use anyhow::ensure;
 use days::day_index;
 #[cfg(feature = "parser")]
 use nineto5_ast::{
-    parse_schedule, RecordPathStep as AstRecordPathStep, SourceSchedule,
-    SourceScheduleHeader, ValueExpr,
+    parse_schedule, RecordPathStep as AstRecordPathStep, SourceSchedule, SourceScheduleHeader,
+    ValueExpr,
 };
 #[cfg(feature = "parser")]
-use nineto5_core::{cells_for_width, encode_f14, pack_u32_7, u14, u7, weekday_of, U14_MAX, U7_MAX};
+use nineto5_core::{cells_for_width, encode_f14, pack_u32_7, u14, u7, weekday_of, U14_MAX};
 #[cfg(feature = "parser")]
 use nineto5_lang::{day_to_iso, ScheduleHeaderValue};
 #[cfg(feature = "parser")]
@@ -116,35 +116,114 @@ impl CompileOptions {
 }
 
 #[cfg(feature = "parser")]
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, derive_builder::Builder)]
+#[builder(pattern = "owned")]
 pub struct SyscallDefinition {
+    #[builder(setter(into))]
+    pub name: String,
+    #[builder(setter(into))]
     pub id: u14,
     /// Shorthand for consumed inputs and pushed outputs.
+    #[builder(default)]
     pub inputs: Vec<HostFieldType>,
+    #[builder(default)]
     pub outputs: Vec<HostFieldType>,
     /// Full effect for syscalls with peeked or unconstrained values.
+    #[builder(default)]
     pub effect: Option<SyscallStackEffect>,
+}
+
+#[cfg(feature = "parser")]
+impl SyscallDefinition {
+    pub fn builder() -> SyscallDefinitionBuilder {
+        SyscallDefinitionBuilder::default()
+    }
 }
 
 /// A stack type accepted by a host syscall. `OneOf` lists runtime descriptors
 /// that the handler accepts.
 #[cfg(feature = "parser")]
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SyscallStackInputType {
     Any,
-    OneOf(Vec<HostFieldType>),
+    Value(CalendarTypeDescriptor),
+    OneOrMore(CalendarTypeDescriptor),
+    ZeroOrMore(CalendarTypeDescriptor),
+    OneOrMoreAny,
+    ZeroOrMoreAny,
+}
+
+#[cfg(feature = "parser")]
+impl From<CalendarTypeDescriptor> for SyscallStackInputType {
+    fn from(value: CalendarTypeDescriptor) -> Self {
+        Self::Value(value)
+    }
 }
 
 /// One syscall input, ordered from the top of the stack downward.
 #[cfg(feature = "parser")]
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SyscallStackInput {
     pub access: StackInputAccess,
     pub kind: SyscallStackInputType,
 }
 
+/// Input specification for contracts that accept a dynamically sized set of
+/// host field layouts, such as arrays or pointers.
+#[cfg(feature = "parser")]
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SyscallStackInputSpec {
+    Input(SyscallStackInput),
+    OneOf {
+        access: StackInputAccess,
+        kinds: Vec<HostFieldType>,
+    },
+}
+
+#[cfg(feature = "parser")]
+impl From<SyscallStackInput> for SyscallStackInputSpec {
+    fn from(value: SyscallStackInput) -> Self {
+        Self::Input(value)
+    }
+}
+
+#[cfg(feature = "parser")]
+impl From<CalendarTypeDescriptor> for SyscallStackInputSpec {
+    fn from(value: CalendarTypeDescriptor) -> Self {
+        Self::Input(value.into())
+    }
+}
+
 #[cfg(feature = "parser")]
 impl SyscallStackInput {
+    pub fn consume(kind: impl Into<SyscallStackInputType>) -> Self {
+        Self {
+            access: StackInputAccess::Consume,
+            kind: kind.into(),
+        }
+    }
+    pub fn one_or_more(kind: impl Into<SyscallStackInputType>) -> Self {
+        match kind.into() {
+            SyscallStackInputType::Value(value) => {
+                Self::consume(SyscallStackInputType::OneOrMore(value))
+            }
+            _ => Self::one_or_more_any(),
+        }
+    }
+    pub fn zero_or_more(kind: impl Into<SyscallStackInputType>) -> Self {
+        match kind.into() {
+            SyscallStackInputType::Value(value) => {
+                Self::consume(SyscallStackInputType::ZeroOrMore(value))
+            }
+            _ => Self::zero_or_more_any(),
+        }
+    }
+    pub fn one_or_more_any() -> Self {
+        Self::consume(SyscallStackInputType::OneOrMoreAny)
+    }
+    pub fn zero_or_more_any() -> Self {
+        Self::consume(SyscallStackInputType::ZeroOrMoreAny)
+    }
     pub fn consume_any() -> Self {
         Self {
             access: StackInputAccess::Consume,
@@ -157,17 +236,24 @@ impl SyscallStackInput {
             kind: SyscallStackInputType::Any,
         }
     }
-    pub fn consume_one_of(kinds: impl Into<Vec<HostFieldType>>) -> Self {
-        Self {
+    pub fn consume_one_of(kinds: impl Into<Vec<HostFieldType>>) -> SyscallStackInputSpec {
+        SyscallStackInputSpec::OneOf {
             access: StackInputAccess::Consume,
-            kind: SyscallStackInputType::OneOf(kinds.into()),
+            kinds: kinds.into(),
         }
     }
-    pub fn peek_one_of(kinds: impl Into<Vec<HostFieldType>>) -> Self {
-        Self {
+    pub fn peek_one_of(kinds: impl Into<Vec<HostFieldType>>) -> SyscallStackInputSpec {
+        SyscallStackInputSpec::OneOf {
             access: StackInputAccess::Peek,
-            kind: SyscallStackInputType::OneOf(kinds.into()),
+            kinds: kinds.into(),
         }
+    }
+}
+
+#[cfg(feature = "parser")]
+impl From<CalendarTypeDescriptor> for SyscallStackInput {
+    fn from(value: CalendarTypeDescriptor) -> Self {
+        Self::consume(value)
     }
 }
 
@@ -189,11 +275,22 @@ impl SyscallStackValueType {
 /// Host-declared syscall stack contract. Inputs are top-first; outputs are
 /// ordered from the bottommost result to the topmost.
 #[cfg(feature = "parser")]
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, derive_builder::Builder)]
+#[builder(pattern = "owned", default)]
 pub struct SyscallStackEffect {
-    pub inputs: Vec<SyscallStackInput>,
+    #[builder(default, setter(each(name = "input", into)))]
+    pub inputs: Vec<SyscallStackInputSpec>,
+    #[builder(default, setter(each(name = "output")))]
     pub outputs: Vec<SyscallStackValueType>,
+    #[builder(default)]
     pub unknown: bool,
+}
+
+#[cfg(feature = "parser")]
+impl SyscallStackEffect {
+    pub fn builder() -> SyscallStackEffectBuilder {
+        SyscallStackEffectBuilder::default()
+    }
 }
 
 /// Field layout type accepted when registering a host record. Recursive
@@ -223,11 +320,36 @@ impl SyscallMapping {
         Self::default()
     }
 
+    /// Register a syscall assembled with [`SyscallDefinitionBuilder`].
+    pub fn register(&mut self, definition: SyscallDefinition) -> Result<Option<SyscallDefinition>> {
+        if let Some(effect) = &definition.effect {
+            for (index, input) in effect.inputs.iter().enumerate() {
+                if matches!(
+                    input,
+                    SyscallStackInputSpec::Input(SyscallStackInput {
+                        kind: SyscallStackInputType::OneOrMore(_)
+                            | SyscallStackInputType::ZeroOrMore(_)
+                            | SyscallStackInputType::OneOrMoreAny
+                            | SyscallStackInputType::ZeroOrMoreAny,
+                        ..
+                    })
+                ) {
+                    ensure!(
+                        index + 1 == effect.inputs.len(),
+                        "a repeated syscall input must be the final input"
+                    );
+                }
+            }
+        }
+        Ok(self.entries.insert(definition.name.clone(), definition))
+    }
+
     /// Add a syscall without a declared typed stack contract.
     pub fn insert(&mut self, name: String, id: u14) -> Option<SyscallDefinition> {
         self.entries.insert(
-            name,
+            name.clone(),
             SyscallDefinition {
+                name,
                 id,
                 inputs: Vec::new(),
                 outputs: Vec::new(),
@@ -244,9 +366,11 @@ impl SyscallMapping {
         inputs: impl Into<Vec<HostFieldType>>,
         outputs: impl Into<Vec<HostFieldType>>,
     ) -> Option<SyscallDefinition> {
+        let definition_name = name.clone();
         self.entries.insert(
             name,
             SyscallDefinition {
+                name: definition_name,
                 id,
                 inputs: inputs.into(),
                 outputs: outputs.into(),
@@ -263,9 +387,11 @@ impl SyscallMapping {
         id: u14,
         effect: SyscallStackEffect,
     ) -> Option<SyscallDefinition> {
+        let definition_name = name.clone();
         self.entries.insert(
             name,
             SyscallDefinition {
+                name: definition_name,
                 id,
                 inputs: Vec::new(),
                 outputs: Vec::new(),
@@ -308,9 +434,13 @@ impl SyscallMapping {
 
 #[cfg(feature = "parser")]
 impl SyscallDefinition {
-    pub(crate) fn stack_effect(&self, records: &[LinkedRecordType]) -> StackEffect {
+    pub(crate) fn stack_effect(
+        &self,
+        records: &[LinkedRecordType],
+        argument_count: u7,
+    ) -> StackEffect {
         if let Some(effect) = &self.effect {
-            return syscall_effect_to_internal(effect, records);
+            return syscall_effect_to_internal(effect, records, argument_count);
         }
         if self.inputs.is_empty() && self.outputs.is_empty() {
             return StackEffect::unknown();
@@ -346,12 +476,15 @@ impl SyscallDefinition {
         );
         if let Some(effect) = &self.effect {
             for input in &effect.inputs {
-                if let SyscallStackInputType::OneOf(kinds) = &input.kind {
-                    types.extend(
+                match input {
+                    SyscallStackInputSpec::Input(input) => {
+                        collect_syscall_input_types(input.kind, &mut types)
+                    }
+                    SyscallStackInputSpec::OneOf { kinds, .. } => types.extend(
                         kinds
                             .iter()
                             .filter_map(|kind| host_field_type_expr(kind, records)),
-                    );
+                    ),
                 }
             }
             for output in &effect.outputs {
@@ -368,6 +501,21 @@ impl SyscallDefinition {
         // is not a concrete type-table entry to intern.
         types.retain(|kind| *kind != TypeExpr::HostRecord(11));
         types
+    }
+}
+
+#[cfg(feature = "parser")]
+fn collect_syscall_input_types(kind: SyscallStackInputType, types: &mut Vec<TypeExpr>) {
+    match kind {
+        SyscallStackInputType::Any => {}
+        SyscallStackInputType::Value(descriptor) => {
+            types.extend(descriptor_type_expr(descriptor));
+        }
+        SyscallStackInputType::OneOrMore(descriptor)
+        | SyscallStackInputType::ZeroOrMore(descriptor) => {
+            types.extend(descriptor_type_expr(descriptor));
+        }
+        SyscallStackInputType::OneOrMoreAny | SyscallStackInputType::ZeroOrMoreAny => {}
     }
 }
 
@@ -396,25 +544,52 @@ fn descriptor_type_expr(descriptor: CalendarTypeDescriptor) -> Option<TypeExpr> 
 fn syscall_effect_to_internal(
     effect: &SyscallStackEffect,
     records: &[LinkedRecordType],
+    argument_count: u7,
 ) -> StackEffect {
+    let mut expanded_inputs = Vec::new();
+    let repeated = effect.inputs.last().and_then(|input| match input {
+        SyscallStackInputSpec::Input(input) => match input.kind {
+            SyscallStackInputType::OneOrMore(kind) => {
+                Some((input.access, SyscallStackInputType::Value(kind), true))
+            }
+            SyscallStackInputType::ZeroOrMore(kind) => {
+                Some((input.access, SyscallStackInputType::Value(kind), false))
+            }
+            SyscallStackInputType::OneOrMoreAny => {
+                Some((input.access, SyscallStackInputType::Any, true))
+            }
+            SyscallStackInputType::ZeroOrMoreAny => {
+                Some((input.access, SyscallStackInputType::Any, false))
+            }
+            _ => None,
+        },
+        _ => None,
+    });
+    let fixed_len = effect.inputs.len() - usize::from(repeated.is_some());
+    for input in effect.inputs.iter().take(fixed_len) {
+        expanded_inputs.push(internal_stack_input(input, records));
+    }
+    if let Some((access, kind, required)) = repeated {
+        let declared_count = usize::from(argument_count).saturating_sub(fixed_len);
+        let repeat_count = if required {
+            declared_count.max(1)
+        } else {
+            declared_count
+        };
+        for _ in 0..repeat_count {
+            expanded_inputs.push(internal_stack_input(
+                &SyscallStackInputSpec::Input(SyscallStackInput { access, kind }),
+                records,
+            ));
+        }
+    } else {
+        for input in effect.inputs.iter().skip(fixed_len) {
+            expanded_inputs.push(internal_stack_input(input, records));
+        }
+    }
     StackEffect {
         initial_pushes: Vec::new(),
-        inputs: effect
-            .inputs
-            .iter()
-            .map(|input| StackInput {
-                access: input.access,
-                kind: match &input.kind {
-                    SyscallStackInputType::Any => StackInputType::Any,
-                    SyscallStackInputType::OneOf(kinds) => StackInputType::OneOf(
-                        kinds
-                            .iter()
-                            .filter_map(|kind| host_field_type_expr(kind, records))
-                            .collect(),
-                    ),
-                },
-            })
-            .collect(),
+        inputs: expanded_inputs,
         outputs: effect
             .outputs
             .iter()
@@ -430,6 +605,35 @@ fn syscall_effect_to_internal(
             .collect(),
         unknown: effect.unknown,
     }
+}
+
+#[cfg(feature = "parser")]
+fn internal_stack_input(input: &SyscallStackInputSpec, records: &[LinkedRecordType]) -> StackInput {
+    let (access, kind) = match input {
+        SyscallStackInputSpec::Input(input) => {
+            let kind = match input.kind {
+                SyscallStackInputType::Any
+                | SyscallStackInputType::OneOrMoreAny
+                | SyscallStackInputType::ZeroOrMoreAny => StackInputType::Any,
+                SyscallStackInputType::Value(descriptor)
+                | SyscallStackInputType::OneOrMore(descriptor)
+                | SyscallStackInputType::ZeroOrMore(descriptor) => {
+                    StackInputType::OneOf(descriptor_type_expr(descriptor).into_iter().collect())
+                }
+            };
+            (input.access, kind)
+        }
+        SyscallStackInputSpec::OneOf { access, kinds } => (
+            *access,
+            StackInputType::OneOf(
+                kinds
+                    .iter()
+                    .filter_map(|kind| host_field_type_expr(kind, records))
+                    .collect(),
+            ),
+        ),
+    };
+    StackInput { access, kind }
 }
 
 #[cfg(feature = "parser")]
@@ -779,16 +983,17 @@ impl Compiler {
     ) -> Result<BytecodeSlot<PendingRecordPathItem>> {
         let (instruction, call_args) = match instruction {
             nineto5_ast::Instruction::DispatchCall { syscall, args } => (
-                nineto5_ast::Instruction::Dispatch {
-                    syscall: Some(syscall),
-                    at: None,
+                nineto5_ast::Instruction::DispatchCall {
+                    syscall,
+                    args: Vec::new(),
                 },
                 args,
             ),
             instruction => (instruction, Vec::new()),
         };
-        let mut lowered_call_args = Vec::with_capacity(call_args.len());
-        for argument in call_args {
+        let call_arg_count = call_args.len();
+        let mut lowered_call_args = Vec::with_capacity(call_arg_count);
+        for argument in call_args.into_iter().rev() {
             let instruction = match argument {
                 nineto5_ast::SyscallArgument::Value(value) => {
                     nineto5_ast::Instruction::ShelveValue { value }
@@ -797,9 +1002,6 @@ impl Compiler {
                     nineto5_ast::Instruction::ShelveAddress { at }
                 }
                 nineto5_ast::SyscallArgument::Unshelve => {
-                    lowered_call_args.push(BytecodeSlot::new(
-                        nineto5_lang::Bytecode::UnshelveData(false),
-                    ));
                     continue;
                 }
                 nineto5_ast::SyscallArgument::On => nineto5_ast::Instruction::ShelveData,
@@ -812,7 +1014,7 @@ impl Compiler {
         {
             anyhow::ensure!(
                 matches!(value, ValueExpr::TypeOf(_)),
-                "the value in `unshelve as` must have type `type` (use typeof(...))"
+                "the value in `unshelve as` must have type `type` (use type(...))"
             );
         }
         if let nineto5_ast::Instruction::UnshelveAs {
@@ -852,6 +1054,7 @@ impl Compiler {
         let mut unknown_record_field = None;
         let mut invalid_reference_type = None;
         let mut unknown_syscall = None;
+        let mut unknown_id = None;
         let mut unknown_type = None;
         let mut unshelve_type_label = None;
         let mut unknown_span = None;
@@ -873,6 +1076,32 @@ impl Compiler {
             index
         };
         let mut resolve_syscall = |name: &str| {
+            if let Some(target) = name.strip_prefix("\0id:type-or-label:") {
+                let resolved = compiler.borrow_mut().resolve_id(
+                    owner,
+                    &nineto5_ast::IdOfTarget::TypeOrLabel(target.to_string()),
+                );
+                return match resolved {
+                    Ok(index) => index,
+                    Err(_) => {
+                        if unknown_id.is_none() {
+                            unknown_id = Some(target.to_string());
+                        }
+                        0
+                    }
+                };
+            }
+            if let Some(target) = name.strip_prefix("\0id:syscall:") {
+                return match lower::resolve_syscall_id(&syscall_mapping, target) {
+                    Some(index) => index,
+                    None => {
+                        if unknown_id.is_none() {
+                            unknown_id = Some(target.to_string());
+                        }
+                        0
+                    }
+                };
+            }
             if let Some(kind_name) = name.strip_prefix("\0unshelve_as_type:") {
                 let resolved = {
                     let mut compiler = compiler.borrow_mut();
@@ -941,7 +1170,7 @@ impl Compiler {
                     }
                 };
             }
-            if let Some(kind_name) = name.strip_prefix("\0typeof:") {
+            if let Some(kind_name) = name.strip_prefix("\0type:") {
                 let resolved = {
                     let mut compiler = compiler.borrow_mut();
                     let kind = record_field_kind(kind_name, &compiler.record_names).or_else(|| {
@@ -1132,7 +1361,7 @@ impl Compiler {
                 },
             );
         if let Some(name) = unknown_type {
-            anyhow::bail!("unknown or invalid type in typeof({name})");
+            anyhow::bail!("unknown or invalid type in type({name})");
         }
         if let Some(name) = unknown_span {
             anyhow::bail!("unknown or invalid type or label in span({name})");
@@ -1142,6 +1371,9 @@ impl Compiler {
         }
         if let Some(name) = unknown_syscall {
             anyhow::bail!("unknown syscall or invalid syscall signature `{name}`");
+        }
+        if let Some(name) = unknown_id {
+            anyhow::bail!("unknown type, label, or syscall in id({name})");
         }
         if let Some((name, field)) = unknown_record_field {
             anyhow::bail!("unknown record field {name}.{field}");
@@ -1178,27 +1410,9 @@ impl Compiler {
                 | nineto5_lang::Bytecode::DispatchLabel(_)
                 | nineto5_lang::Bytecode::DispatchExtended(_)
         ) {
-            let count = u7::try_from(lowered_call_args.len())
+            let count = u7::try_from(call_arg_count)
                 .context("syscall call has more than 127 inline arguments")?;
-            anyhow::ensure!(
-                count <= U7_MAX,
-                "syscall call has more than 127 inline arguments"
-            );
-            slot.bytecode = match slot.bytecode {
-                nineto5_lang::Bytecode::DispatchSyscall(_) => {
-                    nineto5_lang::Bytecode::DispatchSyscall(count)
-                }
-                nineto5_lang::Bytecode::DispatchImmediate(_) => {
-                    nineto5_lang::Bytecode::DispatchImmediate(count)
-                }
-                nineto5_lang::Bytecode::DispatchLabel(_) => {
-                    nineto5_lang::Bytecode::DispatchLabel(count)
-                }
-                nineto5_lang::Bytecode::DispatchExtended(_) => {
-                    nineto5_lang::Bytecode::DispatchExtended(count)
-                }
-                _ => unreachable!(),
-            };
+            slot.syscall_arg_count = count;
             slot.syscall_args = lowered_call_args;
         } else {
             anyhow::ensure!(
@@ -1257,8 +1471,14 @@ impl Compiler {
         let (schedule_scope, local_name) = match name.split_once('.') {
             Some((schedule, record)) => {
                 validate_schedule_name(schedule)?;
-                ensure!(!self.has_schedule(schedule), "register host record {name} before loading its schedule");
-                ensure!(nineto5_ast::parser::is_label_name(record), "invalid host record name {name:?}");
+                ensure!(
+                    !self.has_schedule(schedule),
+                    "register host record {name} before loading its schedule"
+                );
+                ensure!(
+                    nineto5_ast::parser::is_label_name(record),
+                    "invalid host record name {name:?}"
+                );
                 (Some(schedule.to_owned()), record.to_owned())
             }
             None => {
@@ -1271,7 +1491,9 @@ impl Compiler {
             (12..=nineto5_lang::U14_MAX).contains(&tag),
             "host record tags must be in the range 12..=16383"
         );
-        let record_key = schedule_scope.as_ref().map_or_else(|| name.clone(), |schedule| format!("{schedule}.{name}"));
+        let record_key = schedule_scope
+            .as_ref()
+            .map_or_else(|| name.clone(), |schedule| format!("{schedule}.{name}"));
         ensure!(
             !self.record_names.contains_key(&record_key),
             "duplicate record type {record_key:?}"
@@ -1895,7 +2117,13 @@ impl Compiler {
             .iter()
             .map(|(schedule, _)| schedule.clone())
             .collect();
-        self.fold_constants(&mut constant_sources, &sources.iter().map(|(_, source)| source.as_str()).collect::<Vec<_>>())?;
+        self.fold_constants(
+            &mut constant_sources,
+            &sources
+                .iter()
+                .map(|(_, source)| source.as_str())
+                .collect::<Vec<_>>(),
+        )?;
         for ((schedule, _), folded) in sources.iter_mut().zip(constant_sources) {
             *schedule = folded;
         }
@@ -1923,8 +2151,7 @@ impl Compiler {
                 if let Some(name) = &entry.label {
                     ensure!(declared.insert(name), "duplicate label {key}.{name}");
                     ensure!(
-                        self.is_global_label(key, name)
-                            || !self.global_labels.contains_key(name),
+                        self.is_global_label(key, name) || !self.global_labels.contains_key(name),
                         "cannot define label {key}.{name}: {name} is already globally defined"
                     );
                     let index = self.alloc_forward(key, name);
@@ -2166,7 +2393,7 @@ fn value_expr_kind(value: &ValueExpr) -> Option<TypeExpr> {
         ValueExpr::Int(_) => TypeExpr::U14,
         ValueExpr::SignedInt(_) => TypeExpr::I14,
         ValueExpr::Float(_) => TypeExpr::F14,
-        ValueExpr::Syscall(_) => TypeExpr::U14,
+        ValueExpr::IdOf(_) => TypeExpr::U14,
         ValueExpr::TypeOf(_) => TypeExpr::Type,
         ValueExpr::SpanOf(_) => TypeExpr::U14,
         ValueExpr::LengthOf(_) => TypeExpr::U14,
@@ -2453,7 +2680,26 @@ impl Compiler {
         });
         let kind = kind.with_context(|| format!("unknown type or label {name:?} in type"))?;
         self.intern_kind(kind)
-            .with_context(|| format!("registering type for typeof({name})"))
+            .with_context(|| format!("registering type for type({name})"))
+    }
+
+    fn resolve_id(&mut self, owner: &str, target: &nineto5_ast::IdOfTarget) -> Result<u14> {
+        match target {
+            nineto5_ast::IdOfTarget::TypeOrLabel(name) => {
+                if let Some(kind) = record_field_kind(name, &self.record_names) {
+                    self.intern_kind(kind)
+                } else {
+                    self.label_index_for_expression(owner, name)
+                        .map(u14::from)
+                        .with_context(|| format!("unknown type or label {name:?} in id"))
+                }
+            }
+            nineto5_ast::IdOfTarget::Syscall(name) => {
+                let mapping = self.syscall_mapping.clone().unwrap_or_default();
+                lower::resolve_syscall_id(&mapping, name)
+                    .with_context(|| format!("unknown syscall {name:?} in id"))
+            }
+        }
     }
 
     fn resolve_span(&self, owner: &str, name: &str) -> Result<u14> {
@@ -2517,12 +2763,7 @@ impl Compiler {
             ValueExpr::Int(value) => HeaderValue::U14(*value),
             ValueExpr::SignedInt(value) => HeaderValue::I14(*value),
             ValueExpr::Float(value) => HeaderValue::F14(decode_f14_value(*value)?),
-            ValueExpr::Syscall(name) => {
-                let mapping = self.syscall_mapping.clone().unwrap_or_default();
-                let id = lower::resolve_syscall_id(&mapping, name)
-                    .with_context(|| format!("unknown syscall {name:?} in header value"))?;
-                HeaderValue::U14(id)
-            }
+            ValueExpr::IdOf(target) => HeaderValue::U14(self.resolve_id(owner, target)?),
             ValueExpr::TypeOf(name) => HeaderValue::U14(self.resolve_type_index(owner, name)?),
             ValueExpr::SpanOf(name) => HeaderValue::U14(self.resolve_span(owner, name)?),
             ValueExpr::LengthOf(name) => HeaderValue::U14(self.resolve_length(owner, name)?),
@@ -3778,6 +4019,7 @@ mod tests {
         fn dispatch<M: nineto5_lang::Memory>(
             &self,
             _id: nineto5_core::u14,
+            _argument_count: nineto5_core::u7,
             _machine: &mut nineto5_lang::Machine<M>,
         ) -> Result<Option<nineto5_lang::SyscallFlow>, nineto5_lang::MachineError> {
             Ok(None)
@@ -3802,7 +4044,8 @@ mod tests {
             match machine.status {
                 nineto5_lang::MachineStatus::Running => machine.step(),
                 nineto5_lang::MachineStatus::DispatchRequired(id) => {
-                    let result = handler.dispatch(id, machine);
+                    let count = machine.pop_syscall_argument_count().unwrap();
+                    let result = handler.dispatch(id, count, machine);
                     machine.complete_pending_syscall(id, result).unwrap();
                 }
                 nineto5_lang::MachineStatus::TaskRootReturnRequired => {
@@ -3812,7 +4055,8 @@ mod tests {
             }
         }
         if let nineto5_lang::MachineStatus::DispatchRequired(id) = machine.status {
-            let result = handler.dispatch(id, machine);
+            let count = machine.pop_syscall_argument_count().unwrap();
+            let result = handler.dispatch(id, count, machine);
             machine.complete_pending_syscall(id, result).unwrap();
         }
     }
@@ -3865,7 +4109,7 @@ mod tests {
     fn unshelve_as_overrides_stack_tag_and_resolves_type_labels() {
         use nineto5_lang::{Machine, MachineOptions, MachineStatus};
 
-        let source = "name: UnshelveAs\n---\nrecord Pair:\n  u7 low\n  u7 high\nMon 30 Nov 2026 Start:\n  on Source\n  shelve\n  on Output\n  unshelve as u7\n  halt\nTue 1 Dec 2026 type MyLabel = typeof(u14)\nPair Source = Pair(low=5, high=2)\nu7 Output\n";
+        let source = "name: UnshelveAs\n---\nrecord Pair:\n  u7 low\n  u7 high\nMon 30 Nov 2026 Start:\n  on Source\n  shelve\n  on Output\n  unshelve as u7\n  halt\nTue 1 Dec 2026 type MyLabel = type(u14)\nPair Source = Pair(low=5, high=2)\nu7 Output\n";
         let package = compile_packer(MemPacker::new(source, BTreeMap::new())).unwrap();
         let output = package.label_named("UnshelveAs.Output").unwrap().day;
         let mut machine = Machine::from_bytecode_calendar(package, MachineOptions);
@@ -3881,7 +4125,7 @@ mod tests {
         assert_eq!(machine.status, MachineStatus::Halted);
         assert_eq!(low_ram_byte(&machine, output), 5);
 
-        let source = "name: UnshelveAsAlias\n---\nMon 30 Nov 2026 Start:\n  shelve 300\n  on Output\n  unshelve as MyLabel\n  halt\nTue 1 Dec 2026 type MyLabel = typeof(u14)\nu14 Output\n";
+        let source = "name: UnshelveAsAlias\n---\nMon 30 Nov 2026 Start:\n  shelve 300\n  on Output\n  unshelve as MyLabel\n  halt\nTue 1 Dec 2026 type MyLabel = type(u14)\nu14 Output\n";
         let package = compile_packer(MemPacker::new(source, BTreeMap::new())).unwrap();
         let output = package.label_named("UnshelveAsAlias.Output").unwrap().day;
         let mut machine = Machine::from_bytecode_calendar(package, MachineOptions);
@@ -3893,7 +4137,7 @@ mod tests {
             300
         );
 
-        let source = "name: UnshelveAsField\n---\nrecord TypeBox:\n  type kind\nMon 30 Nov 2026 Start:\n  shelve 300\n  on Output\n  unshelve as Types.kind\n  halt\nTue 1 Dec 2026 TypeBox Types = TypeBox(kind=typeof(u14))\nu14 Output\n";
+        let source = "name: UnshelveAsField\n---\nrecord TypeBox:\n  type kind\nMon 30 Nov 2026 Start:\n  shelve 300\n  on Output\n  unshelve as Types.kind\n  halt\nTue 1 Dec 2026 TypeBox Types = TypeBox(kind=type(u14))\nu14 Output\n";
         let package = compile_packer(MemPacker::new(source, BTreeMap::new())).unwrap();
         let output = package.label_named("UnshelveAsField.Output").unwrap().day;
         let mut machine = Machine::from_bytecode_calendar(package, MachineOptions);

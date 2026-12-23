@@ -66,17 +66,17 @@ impl Compiler {
     }
 
     pub(crate) fn is_global_label(&self, schedule: &str, name: &str) -> bool {
-        self.global_schedules.contains(schedule)
-            || self
-                .host_global_labels
-                .contains(name)
+        self.global_schedules.contains(schedule) || self.host_global_labels.contains(name)
     }
 
     pub(crate) fn attach_host_labels(&mut self, schedule: &mut SourceSchedule) -> Result<()> {
         let owner = &schedule.header.name;
         for (qualified, entry) in &self.host_labels {
-            let (schedule_name, label) = qualified.split_once('.')
-                .map_or((None, qualified.as_str()), |(schedule, label)| (Some(schedule), label));
+            let (schedule_name, label) = qualified
+                .split_once('.')
+                .map_or((None, qualified.as_str()), |(schedule, label)| {
+                    (Some(schedule), label)
+                });
             if schedule_name.is_some_and(|schedule| schedule != owner)
                 || (schedule_name.is_none() && self.attached_host_labels.contains(qualified))
             {
@@ -92,7 +92,8 @@ impl Compiler {
             );
             schedule.body.entries.push(entry.clone());
             self.attached_host_labels.insert(qualified.clone());
-            self.host_label_owners.insert(qualified.clone(), owner.clone());
+            self.host_label_owners
+                .insert(qualified.clone(), owner.clone());
         }
         for entry in &schedule.body.entries {
             if let Some(label) = &entry.label {
@@ -265,11 +266,7 @@ mod tests {
             BTreeMap::from([("helpers".to_owned(), helpers.to_owned())]),
         );
         compiler
-            .register_label(
-                "HostValue",
-                HeaderValue::U14(42),
-                &[],
-            )
+            .register_label("HostValue", HeaderValue::U14(42), &[])
             .unwrap();
         compiler
             .register_label(
@@ -307,11 +304,26 @@ mod tests {
     fn schedule_qualified_record_registration_is_available_to_that_schedule() {
         let source = "name: Main\n---\nMon 30 Nov 2026 Start:\n  on Output\n  book PositionValue.x\n  halt\nu7 Output\n";
         let mut compiler = compiler(source, BTreeMap::new());
-        compiler.register_record("Main.Position", 12, vec![("x".to_owned(), HostFieldType::Value(T::U7))]).unwrap();
-        compiler.register_label("Main.PositionValue", HeaderValue::Record {
-            name: "Position".to_owned(),
-            fields: vec![HeaderRecordField { name: Some("x".to_owned()), value: HeaderValue::U7(7) }],
-        }, &[]).unwrap();
+        compiler
+            .register_record(
+                "Main.Position",
+                12,
+                vec![("x".to_owned(), HostFieldType::Value(T::U7))],
+            )
+            .unwrap();
+        compiler
+            .register_label(
+                "Main.PositionValue",
+                HeaderValue::Record {
+                    name: "Position".to_owned(),
+                    fields: vec![HeaderRecordField {
+                        name: Some("x".to_owned()),
+                        value: HeaderValue::U7(7),
+                    }],
+                },
+                &[],
+            )
+            .unwrap();
         let package = compiler.compile().unwrap();
         let output = package.label_named("Main.Output").unwrap().day;
         let machine = run(package);
@@ -430,8 +442,11 @@ mod tests {
         c.register_label("Value", HeaderValue::U14(1), &[]).unwrap();
         assert!(format!("{:#}", c.compile().unwrap_err()).contains("declared by host and source"));
         let mut c = compiler(source, BTreeMap::new());
-        c.register_label("Main.Value", HeaderValue::U14(1), &[]).unwrap();
-        assert!(c.register_label("Main.Value", HeaderValue::U14(2), &[]).is_err());
+        c.register_label("Main.Value", HeaderValue::U14(1), &[])
+            .unwrap();
+        assert!(c
+            .register_label("Main.Value", HeaderValue::U14(2), &[])
+            .is_err());
         assert!(format!("{:#}", c.compile().unwrap_err()).contains("declared by host and source"));
         let mut c = compiler(source, BTreeMap::new());
         c.register_label("Missing.Value", HeaderValue::U14(1), &[])

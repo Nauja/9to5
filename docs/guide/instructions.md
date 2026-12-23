@@ -43,8 +43,7 @@ Conditional `handoff`, `consult`, `return`, and `halt` can compare the current d
 | `consult <address> [if condition]` | Call a whole-day label address, saving return context and the compare value. |
 | `return [if condition]` | Return from a consult when its condition passes. |
 | `halt [if condition]` | Stop execution when its condition passes. |
-| `<syscall>([value or address, ...])` | Invoke a named host syscall with inline typed arguments. Arguments are shelved in order; the runtime places their U7 count on top of the stack for the host handler. |
-| `<syscall>` / `dispatch <syscall>` / `dispatch <address>` | Invoke a host syscall by name or read its ID from a typed label or record-field address. Bare forms pass zero inline arguments and can use values already on the stack. |
+| `<syscall>([value or address, ...])` | Invoke a named host syscall with inline typed arguments. Calls with no arguments still require parentheses. Arguments are shelved in order; the runtime places their U7 count on top of the stack for the host handler. |
 
 Conditions can be relational (`if <relation> [value or address]`), `if true`,
 or `if false`.

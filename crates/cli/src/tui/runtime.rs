@@ -278,7 +278,9 @@ impl LoadedState {
     fn service_machine_event(handler: &CliHandler, machine: &mut CliMachine) {
         match machine.status {
             MachineStatus::DispatchRequired(id) => {
-                let result = handler.dispatch(id, machine);
+                let result = machine
+                    .pop_syscall_argument_count()
+                    .and_then(|count| handler.dispatch(id, count, machine));
                 let _ = machine.complete_pending_syscall(id, result);
             }
             MachineStatus::TaskRootReturnRequired => {

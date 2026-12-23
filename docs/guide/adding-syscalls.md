@@ -32,10 +32,31 @@ let package = nineto5_sck::compile_path_with_options("path/to/program.9t5", &opt
 ```
 
 The host must also dispatch ID `48` and implement the declared stack behavior.
-For richer stack effects, use `SyscallMapping::insert_effect` with
-`SyscallStackEffect`, `SyscallStackInput`, and `SyscallStackValueType`; their
-type alternatives are `HostFieldType` values. Primitive descriptors convert
-directly with `.into()`; host records use
+For richer stack effects, build a `SyscallDefinition` and register it with the
+mapping. `CalendarTypeDescriptor` converts to the default `Value` input form.
+For example, this syscall consumes one `bool`, followed by one or more `u7`
+values:
+
+```rust
+use nineto5_lang::CalendarTypeDescriptor as T;
+use nineto5_sck::{SyscallDefinition, SyscallStackEffect, SyscallStackInput};
+
+let effect = SyscallStackEffect::builder()
+    .input(SyscallStackInput::consume(T::Bool))
+    .input(SyscallStackInput::one_or_more(T::U7))
+    .build()?;
+let definition = SyscallDefinition::builder()
+    .name("draw_many")
+    .id(50)
+    .effect(Some(effect))
+    .build()?;
+syscalls.register(definition)?;
+```
+
+The repeated input must be last. `zero_or_more(T::U7)` allows zero or more
+values; `zero_or_more_any()` accepts any type and any count. `consume_any()`
+accepts one value of any type. For less specialized registrations,
+`insert_typed` remains available. Host records use
 `HostFieldType::Value(CalendarTypeDescriptor::HostRecord(...))`.
 Arrays and pointers can be composed recursively, for example:
 
@@ -51,20 +72,23 @@ syscalls.insert_typed(
 );
 ```
 
-When a syscall is reached, the runtime puts the inline argument count (`u7`)
-on top of the machine stack. Pop it before reading syscall arguments:
+When a syscall is reached, SCK has emitted explicit argument shelves from
+right to left, skipped shelves for `unshelve` arguments, shelved the total
+argument count, and written a zero-word terminator. The runtime executes the
+shelves up to the terminator. Pop the count before reading syscall arguments:
 
 ```rust
 let argument_count = machine.pop_syscall_argument_count()?;
 ```
 
-This count is zero for bare calls such as `draw_pixel` and equals the number of
-values for calls such as `draw_pixel(x, y)`. Inline arguments are shelved in
-source order; the last argument is on top after the count is popped. Values
-previously shelved by source instructions remain available below them.
+This count is zero for bare calls such as `draw_pixel` and otherwise includes
+every inline argument, including each `unshelve`. It is stored in a character
+shelf, allowing up to 127 arguments per call. Explicit arguments are shelved
+in reverse source order, leaving the leftmost source argument on top.
+Arguments marked `unshelve` are already on the stack and have no corresponding
+shelve instruction.
 
-`insert_typed` declares consumed inputs and pushed outputs. Use
-`SyscallMapping::insert_effect` for peeked or unconstrained inputs. The CLI's
+`insert_typed` declares consumed inputs and pushed outputs. The CLI's
 `--syscall NAME=ID` option adds names to the shared builtin mapping for that
 CLI invocation; custom runtime behavior still requires a host handler.
 

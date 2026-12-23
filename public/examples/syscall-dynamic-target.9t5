@@ -1,0 +1,18 @@
+name: SyscallDynamicTarget
+blurb: Choose fadd or fsub through a syscall ID label
+---
+Mon 21 Dec 2026 Main:
+  on SyscallId
+  book id(fadd)
+  consult Calculate
+  println(unshelve)
+  book id(fsub)
+  consult Calculate
+  println(unshelve)
+  halt
+
+Calculate:
+  SyscallId(8, 3)
+  return
+
+u7 SyscallId

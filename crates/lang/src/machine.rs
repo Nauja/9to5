@@ -60,10 +60,7 @@ impl RuntimeInstruction {
     }
 
     fn label_base(self) -> Option<LabelBase> {
-        if matches!(
-            self.bytecode,
-            Bytecode::DispatchLabel(_) | Bytecode::DispatchExtended(_)
-        ) {
+        if matches!(self.bytecode, Bytecode::DispatchExtended(_)) {
             return self.operand.map(LabelBase::from_fields);
         }
         if let Some(index) = self.small_label_index {
@@ -400,17 +397,17 @@ impl<M: Memory> Machine<M> {
             None
         };
         match bytecode {
-            Bytecode::DispatchSyscall(_) | Bytecode::DispatchImmediate(_) => operand,
+            Bytecode::DispatchSyscall(id) => Some(u14::from(id)),
+            Bytecode::DispatchImmediate(_) => operand,
             _ => None,
         }
     }
 
-    /// Pop the argument count placed on top of the stack by a compiled
-    /// syscall instruction. The returned count is seven-bit and counts only
-    /// inline arguments supplied in source; pre-shelved stack values are not
-    /// included.
+    /// Pop the syscall argument count shelved by a compiled dispatch. The
+    /// count includes arguments represented by `unshelve`.
     pub fn pop_syscall_argument_count(&mut self) -> Result<u7, MachineError> {
-        self.pop_primitive::<crate::types::U7>()
+        let count: u14 = self.pop_numeric()?.into();
+        u7::try_from(count).map_err(|_| MachineError::InvalidInstructionEncoding)
     }
 
     /// Apply the host handler's result for the syscall currently pending.
@@ -1682,10 +1679,7 @@ impl<M: Memory> Machine<M> {
             }
             B::DispatchExtended(_) => {
                 let id = self.read_dispatch_id(&source)?;
-                self.execute_syscall_arguments(
-                    opcode.opcode_argument().unwrap_or_default() as u7,
-                    cursor,
-                )?;
+                self.execute_syscall_arguments(cursor)?;
                 self.dispatch_syscall(id)?;
                 return Ok(());
             }
@@ -1702,19 +1696,14 @@ impl<M: Memory> Machine<M> {
         Ok(())
     }
 
-    fn execute_syscall_arguments(
-        &mut self,
-        count: u7,
-        cursor: &mut usize,
-    ) -> Result<(), MachineError> {
+    fn execute_syscall_arguments(&mut self, cursor: &mut usize) -> Result<(), MachineError> {
         use Bytecode as B;
         let call_site = self.instruction_pointer;
-        for _ in 0..count {
+        loop {
             let argument = read_runtime_instruction(self, cursor)?;
-            if matches!(argument.bytecode, B::UnshelveData(false)) {
+            if argument.bytecode.opcode_id() == 0 {
                 self.set_next_instruction_pointer(*cursor)?;
-                self.instruction_pointer = call_site;
-                continue;
+                break;
             }
             if !matches!(
                 argument.bytecode,
@@ -1730,8 +1719,6 @@ impl<M: Memory> Machine<M> {
             self.execute_inner(argument, call_site, cursor)?;
             self.instruction_pointer = call_site;
         }
-        self.push_primitive::<crate::types::U7>(count)?;
-        self.set_next_instruction_pointer(*cursor)?;
         Ok(())
     }
 
@@ -1952,18 +1939,22 @@ impl<M: Memory> Machine<M> {
                 self.pop_bytes_into(self.data_pointer, kind, Some(kind))?;
                 self.commit();
             }
-            B::DispatchSyscall(count) | B::DispatchImmediate(count) => {
+            B::DispatchSyscall(id) => {
+                self.execute_syscall_arguments(cursor)?;
+                return self.dispatch_syscall(u14::from(id));
+            }
+            B::DispatchImmediate(_) => {
                 let id = operand.ok_or(MachineError::InvalidInstructionEncoding)?;
-                self.execute_syscall_arguments(count, cursor)?;
+                self.execute_syscall_arguments(cursor)?;
                 return self.dispatch_syscall(id);
             }
-            B::DispatchLabel(count) => {
+            B::DispatchLabel(_) => {
                 let base = slot
                     .label_base()
                     .ok_or(MachineError::InvalidInstructionEncoding)?;
                 let target = self.resolve_target(base)?;
                 let id = self.read_dispatch_id(&target)?;
-                self.execute_syscall_arguments(count, cursor)?;
+                self.execute_syscall_arguments(cursor)?;
                 return self.dispatch_syscall(id);
             }
             _ => {

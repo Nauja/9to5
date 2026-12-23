@@ -6,6 +6,6 @@ blurb: "Demonstrate multiple SCK errors reporting"
 # multiple errors and how they are displayed
 Mon 30 Nov 2026:
   # This syscall doesn't exit
-  09:00 missing
+  09:00 missing()
   # Unshelve as must be used with a type
   10:00 unshelve as 1

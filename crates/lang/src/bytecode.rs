@@ -470,15 +470,14 @@ pub enum Bytecode {
     UnshelveImmediate(ImmediateArgKind) = 117,
     UnshelveLabel(u7) = 118,
     UnshelveExtended(ExtendedArgKind) = 119,
-    /// Dispatch a statically resolved syscall ID from the following word.
-    /// The opcode payload is the number of inline arguments.
+    /// Dispatch a statically resolved syscall ID from the opcode payload.
     DispatchSyscall(u7) = 120,
-    /// Dispatch a raw ID from the following word. Payload is argument count.
-    DispatchImmediate(u7) = 121,
-    /// Read the syscall ID from the following label operand. Payload is count.
+    /// Dispatch a raw ID from the following immediate operand.
+    DispatchImmediate(ImmediateArgKind) = 121,
+    /// Read the syscall ID from the label index in the opcode payload.
     DispatchLabel(u7) = 122,
-    /// Read the syscall ID from the following record-path operand. Payload is count.
-    DispatchExtended(u7) = 123,
+    /// Read the syscall ID from the following record-path operand.
+    DispatchExtended(ExtendedArgKind) = 123,
     UnshelveAsImmediate(ImmediateArgKind) = 124,
     UnshelveAsLabel(u7) = 125,
     UnshelveAsExtended(ExtendedArgKind) = 126,
@@ -575,37 +574,17 @@ impl Bytecode {
         let valid_payload = match tag {
             0 | 1 => BranchCondition::try_from(value).is_ok(),
             2 | 5 | 8 | 13 | 18 | 23 | 27 | 31 | 35 | 39 | 42 | 46 | 50 | 54 | 58 | 62 | 66
-            | 70 | 113 | 117 | 124 => ImmediateArgKind::try_from(value).is_ok(),
+            | 70 | 113 | 117 | 121 | 124 => ImmediateArgKind::try_from(value).is_ok(),
             4 | 7 | 10 | 15 | 20 | 25 | 29 | 33 | 37 | 41 | 44 | 48 | 52 | 56 | 60 | 64 | 68
-            | 72 | 115 | 119 | 126 => ExtendedArgKind::try_from(value).is_ok(),
+            | 72 | 115 | 119 | 123 | 126 => ExtendedArgKind::try_from(value).is_ok(),
             12 | 17 | 22 | 26 | 30 | 34 | 38 | 45 | 49 | 53 | 61 | 65 | 69 | 112 => value <= 0x7f, // Character literal
             73 | 75 | 77 | 79 | 81 | 83 | 85 | 87 | 89 | 91 | 92 | 94 | 96 | 98 | 100 | 102
             | 104 | 106 | 108 | 110 => BranchArgKind::try_from(value).is_ok(),
             74 | 76 | 78 | 80 | 82 | 84 | 86 | 88 | 90 | 93 | 95 | 97 | 99 | 101 | 103 | 105
             | 107 | 109 => value <= U7_MAX,
             116 => value <= 1, // bool
-            3
-            | 6
-            | 9
-            | 14
-            | 19
-            | 24
-            | 28
-            | 32
-            | 36
-            | 40
-            | 43
-            | 47
-            | 51
-            | 55
-            | 59
-            | 63
-            | 67
-            | 71
-            | 114
-            | 118
-            | 125
-            | 120..=123 => value <= U7_MAX,
+            3 | 6 | 9 | 14 | 19 | 24 | 28 | 32 | 36 | 40 | 43 | 47 | 51 | 55 | 59 | 63 | 67
+            | 71 | 114 | 118 | 120 | 122 | 125 => value <= U7_MAX,
             11 | 16 | 21 | 57 | 111 | 127 => true,
             _ => return None,
         };
@@ -661,7 +640,7 @@ impl Bytecode {
             | ShelveExtended(k)
             | UnshelveExtended(k)
             | UnshelveAsExtended(k) => Some(k),
-            DispatchExtended(_) => Some(ExtendedArgKind::RecordField),
+            DispatchExtended(kind) => Some(kind),
             _ if self.branch_arg_kind() == Some(BranchArgKind::ExtendedRecordField) => {
                 Some(ExtendedArgKind::RecordField)
             }
@@ -679,7 +658,7 @@ impl Bytecode {
             | CompareLabel(_) | ShelveLabel(_) | UnshelveLabel(_) | UnshelveAsLabel(_) => {
                 Some(ImmediateArgKind::Label)
             }
-            OnImmediate(kind) => Some(kind),
+            OnImmediate(kind) | DispatchImmediate(kind) => Some(kind),
             IncImmediate(kind) => Some(kind),
             DecImmediate(kind) => Some(kind),
             BookImmediate(kind) => Some(kind),
@@ -721,13 +700,8 @@ impl Bytecode {
     }
 
     pub fn has_operand(self) -> bool {
-        matches!(
-            self,
-            Self::DispatchSyscall(_)
-                | Self::DispatchImmediate(_)
-                | Self::DispatchLabel(_)
-                | Self::DispatchExtended(_)
-        ) || self.extended_kind().is_some()
+        matches!(self, Self::DispatchImmediate(_))
+            || self.extended_kind().is_some()
             || self.immediate_kind().is_some() && self.small_label_index().is_none()
     }
 
@@ -755,7 +729,8 @@ impl Bytecode {
             | CompareLabel(index)
             | ShelveLabel(index)
             | UnshelveLabel(index)
-            | UnshelveAsLabel(index) => Some(index),
+            | UnshelveAsLabel(index)
+            | DispatchLabel(index) => Some(index),
             HandoffLabel(index)
             | HandoffEqLabel(index)
             | HandoffNeLabel(index)
@@ -836,6 +811,7 @@ impl Bytecode {
             ShelveImmediate(ImmediateArgKind::Label) => ShelveLabel(index),
             UnshelveImmediate(ImmediateArgKind::Label) => UnshelveLabel(index),
             UnshelveAsImmediate(ImmediateArgKind::Label) => UnshelveAsLabel(index),
+            DispatchLabel(_) => DispatchLabel(index),
             _ => return None,
         })
     }

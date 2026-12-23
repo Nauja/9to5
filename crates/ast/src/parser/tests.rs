@@ -286,19 +286,17 @@ fn instr_value_label_reference() {
 }
 
 #[test]
-fn settle_is_an_instruction_and_div_is_a_syscall() {
+fn settle_is_an_instruction_and_div_requires_call_syntax() {
     assert_eq!(ins("settle"), Instruction::Settle { at: None });
     assert!(matches!(
         ins("settle Value"),
         Instruction::Settle { at: Some(_) }
     ));
     assert!(matches!(
-        ins("div"),
-        Instruction::Dispatch {
-            syscall: Some(name),
-            at: None
-        } if name == "div"
+        ins("div()"),
+        Instruction::DispatchCall { syscall: SyscallTarget::Name(syscall), args } if syscall == "div" && args.is_empty()
     ));
+    assert!(fail("div"));
     assert!(fail("settle 65"));
 }
 
@@ -326,22 +324,14 @@ fn parse_error_mentions_the_offending_character_not_a_raw_byte_number() {
 
 #[test]
 fn syscall_names_are_valid_instructions() {
-    assert_eq!(
-        ins("host_service"),
-        Instruction::Dispatch {
-            syscall: Some("host_service".into()),
-            at: None,
-        }
+    assert!(
+        matches!(ins("host_service()"), Instruction::DispatchCall { syscall: SyscallTarget::Name(syscall), args } if syscall == "host_service" && args.is_empty())
     );
-    assert_eq!(
-        ins("host_second"),
-        Instruction::Dispatch {
-            syscall: Some("host_second".into()),
-            at: None,
-        }
+    assert!(
+        matches!(ins("host_second()"), Instruction::DispatchCall { syscall: SyscallTarget::Name(syscall), args } if syscall == "host_second" && args.is_empty())
     );
-    assert!(fail("host_service 65"));
-    assert!(fail("host_second Tuesday"));
+    assert!(fail("host_service"));
+    assert!(fail("host_second"));
 }
 
 #[test]
@@ -463,15 +453,30 @@ fn instr_return() {
 #[test]
 fn unknown_instruction_names_are_host_syscalls() {
     for name in ["busy", "someday"] {
-        assert_eq!(
-            ins(name),
-            Instruction::Dispatch {
-                syscall: Some(name.into()),
-                at: None
-            }
+        assert!(
+            matches!(ins(&format!("{name}()")), Instruction::DispatchCall { syscall: SyscallTarget::Name(syscall), args } if syscall == name && args.is_empty())
         );
+        assert!(fail(name));
     }
     assert!(fail(""));
+}
+
+#[test]
+fn syscall_calls_accept_label_and_record_path_targets() {
+    assert!(matches!(
+        ins("SyscallId()"),
+        Instruction::DispatchCall {
+            syscall: SyscallTarget::Address(crate::AddressExpr::Label { .. }),
+            args,
+        } if args.is_empty()
+    ));
+    assert!(matches!(
+        ins("Table[1].id()"),
+        Instruction::DispatchCall {
+            syscall: SyscallTarget::Address(crate::AddressExpr::RecordPath { .. }),
+            args,
+        } if args.is_empty()
+    ));
 }
 
 // A keyword appearing mid-instruction demonstrates case-sensitivity.
@@ -579,7 +584,7 @@ fn instr_unshelve_as_type_value_and_address() {
         }
     );
     assert_eq!(
-        ins("unshelve as typeof(Point)"),
+        ins("unshelve as type(Point)"),
         Instruction::UnshelveAs {
             operand: UnshelveAsOperand::Value(ValueExpr::TypeOf("Point".into()))
         }
@@ -599,68 +604,11 @@ fn instr_unshelve_as_type_value_and_address() {
 }
 
 #[test]
-fn instr_dispatch() {
+fn dispatch_keyword_is_not_an_instruction() {
     assert!(fail("dispatch"));
-    assert!(matches!(
-        ins("dispatch SyscallId"),
-        Instruction::Dispatch {
-            syscall: None,
-            at: Some(crate::AddressExpr::Label { .. }),
-        }
-    ));
-    assert!(matches!(
-        ins("dispatch Table[1].id"),
-        Instruction::Dispatch {
-            syscall: None,
-            at: Some(crate::AddressExpr::RecordPath { .. }),
-        }
-    ));
-    assert_eq!(
-        ins("dispatch host_service"),
-        Instruction::Dispatch {
-            syscall: Some("host_service".into()),
-            at: None
-        }
-    );
-    assert_eq!(
-        ins("dispatch host_second"),
-        Instruction::Dispatch {
-            syscall: Some("host_second".into()),
-            at: None,
-        }
-    );
-    for (source, syscall, id) in [("dispatch host_result", 99, 99)] {
-        assert_eq!(
-            ins(source),
-            Instruction::Dispatch {
-                syscall: Some("host_result".into()),
-                at: None,
-            }
-        );
-        assert_eq!(syscall, id);
-    }
-    assert!(fail("dispatch 1"));
-    assert_eq!(
-        ins("dispatch inc"),
-        Instruction::Dispatch {
-            syscall: Some("inc".into()),
-            at: None,
-        }
-    );
-    assert_eq!(
-        ins("dispatch dec"),
-        Instruction::Dispatch {
-            syscall: Some("dec".into()),
-            at: None,
-        }
-    );
-    assert_eq!(
-        ins("dispatch host_missing"),
-        Instruction::Dispatch {
-            syscall: Some("host_missing".into()),
-            at: None,
-        }
-    );
+    assert!(fail("dispatch SyscallId"));
+    assert!(fail("dispatch Table[1].id"));
+    assert!(fail("dispatch host_service()"));
 }
 
 #[test]
@@ -713,29 +661,21 @@ fn int_literal_from_str_accepts_bool_and_times_mask() {
 }
 
 #[test]
-fn value_parser_preserves_unresolved_syscall_names() {
+fn value_parser_accepts_id_but_not_bare_syscall_names() {
     assert_eq!(
-        "host_service".parse::<ValueExpr>().unwrap(),
-        ValueExpr::Syscall("host_service".into())
+        "id(u14)".parse::<ValueExpr>().unwrap(),
+        ValueExpr::IdOf(IdOfTarget::TypeOrLabel("u14".into()))
     );
     assert_eq!(
-        "host_second".parse::<ValueExpr>().unwrap(),
-        ValueExpr::Syscall("host_second".into())
+        "id(MyLabel)".parse::<ValueExpr>().unwrap(),
+        ValueExpr::IdOf(IdOfTarget::TypeOrLabel("MyLabel".into()))
     );
     assert_eq!(
-        "host_missing".parse::<ValueExpr>().unwrap(),
-        ValueExpr::Syscall("host_missing".into())
+        "id(fadd)".parse::<ValueExpr>().unwrap(),
+        ValueExpr::IdOf(IdOfTarget::Syscall("fadd".into()))
     );
-}
-
-#[test]
-fn shelve_accepts_syscall_name_value() {
-    assert_eq!(
-        ins("shelve host_service"),
-        Instruction::ShelveValue {
-            value: ValueExpr::Syscall("host_service".into()),
-        }
-    );
+    assert!("host_service".parse::<ValueExpr>().is_err());
+    assert!(fail("shelve host_service"));
 }
 
 #[test]
@@ -763,19 +703,10 @@ fn header_value_from_str_accepts_times_mask() {
 #[test]
 fn header_value_accepts_width_suffixes() {
     assert_eq!("65".parse::<HeaderValue>().unwrap(), HeaderValue::U14(65));
-    assert_eq!(
-        "65u7".parse::<HeaderValue>().unwrap(),
-        HeaderValue::U7(65)
-    );
+    assert_eq!("65u7".parse::<HeaderValue>().unwrap(), HeaderValue::U7(65));
     assert_eq!("+65".parse::<HeaderValue>().unwrap(), HeaderValue::I14(65));
-    assert_eq!(
-        "63i7".parse::<HeaderValue>().unwrap(),
-        HeaderValue::I7(63)
-    );
-    assert_eq!(
-        "-5i7".parse::<HeaderValue>().unwrap(),
-        HeaderValue::I7(-5)
-    );
+    assert_eq!("63i7".parse::<HeaderValue>().unwrap(), HeaderValue::I7(63));
+    assert_eq!("-5i7".parse::<HeaderValue>().unwrap(), HeaderValue::I7(-5));
     assert_eq!(
         "1000u14".parse::<HeaderValue>().unwrap(),
         HeaderValue::U14(1000)

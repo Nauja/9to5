@@ -356,6 +356,7 @@ fn compact_slot_paths(
             compact_slot_paths(argument, labels, types, type_spans, records, program_days)
         })
         .collect::<anyhow::Result<Vec<_>>>()?;
+    compiled.syscall_arg_count = slot.syscall_arg_count;
     Ok(compiled)
 }
 
@@ -730,13 +731,23 @@ fn encode_instruction_words(slot: &BytecodeSlot) -> Vec<u14> {
             | Bytecode::DispatchLabel(_)
             | Bytecode::DispatchExtended(_)
     ) {
-        let count = slot.bytecode.opcode_argument().unwrap_or_default();
-        assert_eq!(usize::from(count), slot.syscall_args.len());
+        assert!(slot.syscall_arg_count <= nineto5_core::U7_MAX);
     } else {
         assert!(slot.syscall_args.is_empty());
+        assert_eq!(slot.syscall_arg_count, 0);
     }
     for argument in &slot.syscall_args {
         words.extend(encode_instruction_words(argument));
+    }
+    if matches!(
+        slot.bytecode,
+        Bytecode::DispatchSyscall(_)
+            | Bytecode::DispatchImmediate(_)
+            | Bytecode::DispatchLabel(_)
+            | Bytecode::DispatchExtended(_)
+    ) {
+        words.push(Bytecode::ShelveChar(slot.syscall_arg_count).opcode_word());
+        words.push(0);
     }
     words
 }
@@ -1148,22 +1159,37 @@ fn verifier_effect(
                 effect.inputs.push(StackInput::consume_any());
             }
         }
-        B::DispatchSyscall(_) | B::DispatchImmediate(_) => {
+        B::DispatchSyscall(id) => {
+            effect = verifier_syscall_effect(
+                u14::from(id),
+                slot.syscall_arg_count,
+                syscall_mapping,
+                record_types,
+            );
+            effect
+                .inputs
+                .insert(0, StackInput::consume_one_of(vec![T::Char]));
+        }
+        B::DispatchImmediate(_) => {
             effect = slot
                 .operand
-                .map(|id| verifier_syscall_effect(id, syscall_mapping, record_types))
+                .map(|id| {
+                    verifier_syscall_effect(
+                        id,
+                        slot.syscall_arg_count,
+                        syscall_mapping,
+                        record_types,
+                    )
+                })
                 .unwrap_or_else(StackEffect::unknown);
             effect
                 .inputs
-                .insert(0, StackInput::consume_one_of(vec![T::U7]));
+                .insert(0, StackInput::consume_one_of(vec![T::Char]));
         }
         B::DispatchLabel(_) | B::DispatchExtended(_) => effect = StackEffect::unknown(),
         _ => {}
     }
     for argument in &slot.syscall_args {
-        if matches!(argument.bytecode, B::UnshelveData(false)) {
-            continue;
-        }
         effect.initial_pushes.extend(
             verifier_effect(
                 argument,
@@ -1184,7 +1210,7 @@ fn verifier_effect(
             | B::DispatchLabel(_)
             | B::DispatchExtended(_)
     ) {
-        effect.initial_pushes.push(StackValueType::known(T::U7));
+        effect.initial_pushes.push(StackValueType::known(T::Char));
     }
     effect
 }
@@ -1231,15 +1257,14 @@ fn record_id_in_type(mut kind: TypeExpr, records: &[crate::LinkedRecordType]) ->
 
 fn verifier_syscall_effect(
     id: u14,
+    argument_count: u7,
     mapping: Option<&SyscallMapping>,
     records: &[crate::LinkedRecordType],
 ) -> StackEffect {
-    let Some(mut effect) = mapping
-        .and_then(|mapping| mapping.definition_for_id(id))
-        .map(|definition| definition.stack_effect(records))
-    else {
+    let Some(definition) = mapping.and_then(|mapping| mapping.definition_for_id(id)) else {
         return StackEffect::unknown();
     };
+    let mut effect = definition.stack_effect(records, argument_count);
     for input in &mut effect.inputs {
         if let StackInputType::OneOf(kinds) = &mut input.kind {
             for kind in kinds {
