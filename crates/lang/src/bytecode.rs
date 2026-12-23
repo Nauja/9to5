@@ -23,6 +23,83 @@ pub enum BranchCondition {
     CompareFalse = 8,
     /// Read a typed condition expression from the next word in the instruction program.
     CompareExpr = 9,
+    // Typed inline expressions: six relations for each inline operand kind.
+    // The first six codes per kind follow the ordinary conditions.
+    CompareEqChar = 10,
+    CompareNeChar = 11,
+    CompareLtChar = 12,
+    CompareGtChar = 13,
+    CompareLeChar = 14,
+    CompareGeChar = 15,
+    CompareEqU7 = 16,
+    CompareNeU7 = 17,
+    CompareLtU7 = 18,
+    CompareGtU7 = 19,
+    CompareLeU7 = 20,
+    CompareGeU7 = 21,
+    CompareEqI7 = 22,
+    CompareNeI7 = 23,
+    CompareLtI7 = 24,
+    CompareGtI7 = 25,
+    CompareLeI7 = 26,
+    CompareGeI7 = 27,
+    CompareEqBool = 28,
+    CompareNeBool = 29,
+    CompareLtBool = 30,
+    CompareGtBool = 31,
+    CompareLeBool = 32,
+    CompareGeBool = 33,
+    CompareEqU14 = 34,
+    CompareNeU14 = 35,
+    CompareLtU14 = 36,
+    CompareGtU14 = 37,
+    CompareLeU14 = 38,
+    CompareGeU14 = 39,
+    CompareEqI14 = 40,
+    CompareNeI14 = 41,
+    CompareLtI14 = 42,
+    CompareGtI14 = 43,
+    CompareLeI14 = 44,
+    CompareGeI14 = 45,
+    CompareEqF14 = 46,
+    CompareNeF14 = 47,
+    CompareLtF14 = 48,
+    CompareGtF14 = 49,
+    CompareLeF14 = 50,
+    CompareGeF14 = 51,
+    CompareEqLabelValue = 52,
+    CompareNeLabelValue = 53,
+    CompareLtLabelValue = 54,
+    CompareGtLabelValue = 55,
+    CompareLeLabelValue = 56,
+    CompareGeLabelValue = 57,
+    CompareEqLabel = 58,
+    CompareNeLabel = 59,
+    CompareLtLabel = 60,
+    CompareGtLabel = 61,
+    CompareLeLabel = 62,
+    CompareGeLabel = 63,
+    CompareEqExtended = 64,
+    CompareNeExtended = 65,
+    CompareLtExtended = 66,
+    CompareGtExtended = 67,
+    CompareLeExtended = 68,
+    CompareGeExtended = 69,
+}
+
+impl BranchCondition {
+    pub fn from_expression_parts(relation: u8, kind: u8) -> Option<Self> {
+        if relation > 5 || kind > 9 {
+            return None;
+        }
+        Self::try_from(10 + kind * 6 + relation).ok()
+    }
+    pub fn expression_parts(self) -> Option<(u8, u8)> {
+        let value = self as u8;
+        (10..=69)
+            .contains(&value)
+            .then(|| ((value - 10) % 6, (value - 10) / 6))
+    }
 }
 
 /// Set operation used when a `merge` instruction takes a value.
@@ -369,68 +446,66 @@ pub fn decode_record_path_step(word: u14) -> Option<RecordPathStep> {
 
 /// Number of operand words following a direct branch-expression ID.
 pub fn branch_expression_operand_words(id: u14) -> Option<usize> {
-    match id {
-        0..=5 => Some(2),
-        6..=17 => Some(1),
-        _ => None,
-    }
+    let c = BranchCondition::try_from(u8::try_from(id).ok()?).ok()?;
+    c.expression_parts().map(|_| 1)
 }
 
 /// Decode a direct branch-expression ID and its operand words, returning the
 /// expression and total number of words consumed.
 pub fn decode_branch_expression(words: &[u14]) -> Option<(BranchExpression, usize)> {
     use BranchExpression as E;
-    let id = *words.first()?;
-    let operand = match id {
-        0..=5 => {
-            let kind = *words.get(1)?;
-            let bits = *words.get(2)?;
+    let condition = BranchCondition::try_from(u8::try_from(*words.first()?).ok()?).ok()?;
+    let (relation, kind) = condition.expression_parts()?;
+    let bits = *words.get(1)?;
+    let operand = match kind {
+        0..=7 => {
             let value = match kind {
-                0 if bits <= u7::MAX.into() => Numeric::U7(crate::types::U7 { value: bits as u7 }),
-                1 if bits <= u7::MAX.into() => Numeric::I7(crate::types::I7 {
-                    value: decode_i7(bits as u8),
-                }),
-                2 => Numeric::U14(crate::types::U14 { value: bits }),
-                3 => Numeric::Label(crate::types::Label { value: bits }),
-                4 => Numeric::I14(crate::types::I14 {
-                    value: decode_i14(bits),
-                }),
-                5 => Numeric::F14(crate::types::F14 {
-                    value: f14::from_bits(bits),
-                }),
-                6 if bits <= u7::MAX.into() => Numeric::Char(crate::types::Char {
+                0 if bits <= u7::MAX.into() => Numeric::Char(crate::types::Char {
                     value: bits as asciichar,
                 }),
-                7 if bits <= 1 => Numeric::Bool(crate::types::Bool { value: bits != 0 }),
+                1 if bits <= u7::MAX.into() => Numeric::U7(crate::types::U7 { value: bits as u7 }),
+                2 if bits <= u7::MAX.into() => Numeric::I7(crate::types::I7 {
+                    value: decode_i7(bits as u8),
+                }),
+                3 if bits <= 1 => Numeric::Bool(crate::types::Bool { value: bits != 0 }),
+                4 => Numeric::U14(crate::types::U14 { value: bits }),
+                5 => Numeric::I14(crate::types::I14 {
+                    value: decode_i14(bits),
+                }),
+                6 => Numeric::F14(crate::types::F14 {
+                    value: f14::from_bits(bits),
+                }),
+                7 => Numeric::Label(crate::types::Label { value: bits }),
+                8 | 9 => return None,
                 _ => return None,
             };
             (Some(value), None)
         }
-        6..=17 => (None, Some(LabelBase::new(*words.get(1)?))),
+        8 | 9 => (None, Some(LabelBase::new(bits))),
         _ => return None,
     };
-    let expression = match id {
-        0 => E::Equal(operand.0?),
-        1 => E::NotEqual(operand.0?),
-        2 => E::Less(operand.0?),
-        3 => E::Greater(operand.0?),
-        4 => E::LessEqual(operand.0?),
-        5 => E::GreaterEqual(operand.0?),
-        6 => E::EqualLabel(operand.1?),
-        7 => E::NotEqualLabel(operand.1?),
-        8 => E::LessLabel(operand.1?),
-        9 => E::GreaterLabel(operand.1?),
-        10 => E::LessEqualLabel(operand.1?),
-        11 => E::GreaterEqualLabel(operand.1?),
-        12 => E::EqualRecordField(operand.1?),
-        13 => E::NotEqualRecordField(operand.1?),
-        14 => E::LessRecordField(operand.1?),
-        15 => E::GreaterRecordField(operand.1?),
-        16 => E::LessEqualRecordField(operand.1?),
-        17 => E::GreaterEqualRecordField(operand.1?),
+    let expression = match (relation, kind) {
+        (0, 8) => E::EqualLabel(operand.1?),
+        (1, 8) => E::NotEqualLabel(operand.1?),
+        (2, 8) => E::LessLabel(operand.1?),
+        (3, 8) => E::GreaterLabel(operand.1?),
+        (4, 8) => E::LessEqualLabel(operand.1?),
+        (5, 8) => E::GreaterEqualLabel(operand.1?),
+        (0, 9) => E::EqualRecordField(operand.1?),
+        (1, 9) => E::NotEqualRecordField(operand.1?),
+        (2, 9) => E::LessRecordField(operand.1?),
+        (3, 9) => E::GreaterRecordField(operand.1?),
+        (4, 9) => E::LessEqualRecordField(operand.1?),
+        (5, 9) => E::GreaterEqualRecordField(operand.1?),
+        (0, _) => E::Equal(operand.0?),
+        (1, _) => E::NotEqual(operand.0?),
+        (2, _) => E::Less(operand.0?),
+        (3, _) => E::Greater(operand.0?),
+        (4, _) => E::LessEqual(operand.0?),
+        (5, _) => E::GreaterEqual(operand.0?),
         _ => return None,
     };
-    Some((expression, if id <= 5 { 3 } else { 2 }))
+    Some((expression, 2))
 }
 
 /// Payload-free opcode tag used to decode instruction words safely.
@@ -1466,8 +1541,12 @@ impl Bytecode {
             {
                 true
             }
-            Self::Halt(BranchCondition::CompareExpr)
-            | Self::Return(BranchCondition::CompareExpr) => true,
+            Self::Halt(condition) | Self::Return(condition)
+                if condition == BranchCondition::CompareExpr
+                    || condition.expression_parts().is_some() =>
+            {
+                true
+            }
             _ => false,
         }
     }

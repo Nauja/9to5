@@ -478,6 +478,7 @@ fn branch(
         (BranchCondition::CompareFalse, true) => A::FalseRecordField,
         (BranchCondition::CompareExpr, false) => A::ExprLabel,
         (BranchCondition::CompareExpr, true) => A::ExprRecordField,
+        _ => unreachable!("typed branch expressions use the expression branch kind"),
     };
     let op = if consult {
         B::Consult(arg)

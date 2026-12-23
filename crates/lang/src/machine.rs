@@ -1374,6 +1374,7 @@ impl<M: Memory> Machine<M> {
             CompareTrue | CompareFalse => unreachable!(),
             CompareExpr => unreachable!("expression conditions use the program operand"),
             Always => unreachable!(),
+            _ => return Err(MachineError::InvalidInstructionEncoding),
         };
         Ok(match relation {
             CompareEq => lhs == rhs,

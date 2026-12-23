@@ -648,46 +648,60 @@ fn encode_branch_expression(value: &BranchExpression) -> Vec<u14> {
         Immediate(Numeric),
         Label(LabelBase),
     }
-    let (id, operand) = match *value {
-        E::Equal(value) => (0, Operand::Immediate(value)),
-        E::NotEqual(value) => (1, Operand::Immediate(value)),
-        E::Less(value) => (2, Operand::Immediate(value)),
-        E::Greater(value) => (3, Operand::Immediate(value)),
-        E::LessEqual(value) => (4, Operand::Immediate(value)),
-        E::GreaterEqual(value) => (5, Operand::Immediate(value)),
-        E::EqualLabel(value) => (6, Operand::Label(value)),
-        E::NotEqualLabel(value) => (7, Operand::Label(value)),
-        E::LessLabel(value) => (8, Operand::Label(value)),
-        E::GreaterLabel(value) => (9, Operand::Label(value)),
-        E::LessEqualLabel(value) => (10, Operand::Label(value)),
-        E::GreaterEqualLabel(value) => (11, Operand::Label(value)),
-        E::EqualRecordField(value) => (12, Operand::Label(value)),
-        E::NotEqualRecordField(value) => (13, Operand::Label(value)),
-        E::LessRecordField(value) => (14, Operand::Label(value)),
-        E::GreaterRecordField(value) => (15, Operand::Label(value)),
-        E::LessEqualRecordField(value) => (16, Operand::Label(value)),
-        E::GreaterEqualRecordField(value) => (17, Operand::Label(value)),
+    let (relation, kind, operand) = match *value {
+        E::Equal(value) => (0, numeric_kind(value), Operand::Immediate(value)),
+        E::NotEqual(value) => (1, numeric_kind(value), Operand::Immediate(value)),
+        E::Less(value) => (2, numeric_kind(value), Operand::Immediate(value)),
+        E::Greater(value) => (3, numeric_kind(value), Operand::Immediate(value)),
+        E::LessEqual(value) => (4, numeric_kind(value), Operand::Immediate(value)),
+        E::GreaterEqual(value) => (5, numeric_kind(value), Operand::Immediate(value)),
+        E::EqualLabel(value) => (0, 8, Operand::Label(value)),
+        E::NotEqualLabel(value) => (1, 8, Operand::Label(value)),
+        E::LessLabel(value) => (2, 8, Operand::Label(value)),
+        E::GreaterLabel(value) => (3, 8, Operand::Label(value)),
+        E::LessEqualLabel(value) => (4, 8, Operand::Label(value)),
+        E::GreaterEqualLabel(value) => (5, 8, Operand::Label(value)),
+        E::EqualRecordField(value) => (0, 9, Operand::Label(value)),
+        E::NotEqualRecordField(value) => (1, 9, Operand::Label(value)),
+        E::LessRecordField(value) => (2, 9, Operand::Label(value)),
+        E::GreaterRecordField(value) => (3, 9, Operand::Label(value)),
+        E::LessEqualRecordField(value) => (4, 9, Operand::Label(value)),
+        E::GreaterEqualRecordField(value) => (5, 9, Operand::Label(value)),
     };
-    let mut words = Vec::with_capacity(3);
-    words.push(id);
+    let mut words = Vec::with_capacity(2);
+    words.push(u14::from(
+        BranchCondition::from_expression_parts(relation, kind).unwrap() as u8,
+    ));
     match operand {
         Operand::Immediate(value) => {
-            let (kind, bits) = match value {
-                Numeric::U7(bits) => (0, u14::from(bits.value)),
-                Numeric::I7(bits) => (1, u14::from(encode_i7(bits.value))),
-                Numeric::U14(bits) => (2, bits.value),
-                Numeric::Bool(bits) => (7, u14::from(u8::from(bits.value))),
-                Numeric::I14(bits) => (4, encode_i14(bits.value)),
-                Numeric::F14(bits) => (5, bits.value.bits()),
-                Numeric::Char(bits) => (6, u14::from(bits.value)),
-                Numeric::Label(bits) => (3, bits.value),
+            let bits = match value {
+                Numeric::U7(bits) => u14::from(bits.value),
+                Numeric::I7(bits) => u14::from(encode_i7(bits.value)),
+                Numeric::U14(bits) => bits.value,
+                Numeric::Bool(bits) => u14::from(u8::from(bits.value)),
+                Numeric::I14(bits) => encode_i14(bits.value),
+                Numeric::F14(bits) => bits.value.bits(),
+                Numeric::Char(bits) => u14::from(bits.value),
+                Numeric::Label(bits) => bits.value,
             };
-            words.push(kind);
             words.push(bits);
         }
         Operand::Label(label) => words.push(label.get()),
     }
     words
+}
+
+fn numeric_kind(value: Numeric) -> u8 {
+    match value {
+        Numeric::Char(_) => 0,
+        Numeric::U7(_) => 1,
+        Numeric::I7(_) => 2,
+        Numeric::Bool(_) => 3,
+        Numeric::U14(_) => 4,
+        Numeric::I14(_) => 5,
+        Numeric::F14(_) => 6,
+        Numeric::Label(_) => 7,
+    }
 }
 
 fn encode_instruction_words(slot: &BytecodeSlot) -> Vec<u14> {
