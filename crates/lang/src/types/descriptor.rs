@@ -252,24 +252,6 @@ impl CalendarTypeDescriptor {
             _ => None,
         }
     }
-    pub fn cast_to(self, destination: Self, value: crate::u14) -> Option<crate::u14> {
-        let source_width = self.width_bits()?;
-        let destination_width = destination.width_bits()?;
-        let source_mask = ((1u16 << source_width) - 1) as crate::u14;
-        let destination_mask = ((1u16 << destination_width) - 1) as crate::u14;
-        let raw = value & source_mask;
-        let extended = if self.is_signed() {
-            let sign_bit = 1u16 << (source_width - 1);
-            if raw & sign_bit == 0 {
-                raw
-            } else {
-                raw | (crate::U14_MAX & !source_mask)
-            }
-        } else {
-            raw
-        };
-        Some(extended & destination_mask)
-    }
     pub fn descriptor(self) -> Result<Self, MachineError> {
         Ok(self)
     }

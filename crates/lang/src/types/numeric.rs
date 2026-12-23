@@ -213,6 +213,9 @@ impl super::calendar_value::CalendarPrimitiveValue for Numeric {
     fn cast_to_numeric<C: CalendarType>(self, target: &C) -> Result<Numeric, MachineError> {
         let source_type = *self.calendar_type().descriptor();
         let destination_type = *target.descriptor();
+        if source_type.tag() == destination_type.tag() {
+            return Ok(self);
+        }
         match target.tag() {
             CalendarTypeTag::Bool => Ok(Self::from(super::Bool::from(self))),
             CalendarTypeTag::Char => Ok(Self::from(super::Char::from(self))),
