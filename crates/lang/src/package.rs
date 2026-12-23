@@ -14,7 +14,6 @@ use crate::std::vec::Vec;
 use crate::{u14, u7, U14_MAX, U7_MAX};
 use num_enum::{IntoPrimitive, TryFromPrimitive};
 use serde::{Deserialize, Serialize};
-use thiserror::Error;
 use zerocopy::{AsBytes, FromBytes};
 
 const PACKAGE_MAGIC: &[u8; 4] = b"9T5C";
@@ -23,16 +22,7 @@ fn default_lang_version() -> String {
     String::from(env!("CARGO_PKG_VERSION"))
 }
 
-/// Failure while recognizing or decoding a compiled calendar package.
-#[derive(Debug, Clone, PartialEq, Eq, Error)]
-pub enum PackageDecodeError {
-    /// The input does not start with the required `9T5C` package marker.
-    #[error("package magic is missing or invalid (expected `9T5C`)")]
-    MissingOrInvalidMagic,
-    /// The marker is present, but the versioned package data is malformed.
-    #[error("invalid package: {0}")]
-    InvalidPackage(#[from] postcard::Error),
-}
+pub use crate::error::PackageDecodeError;
 
 /// Calendar address-space layout selected by the entry schedule's `memory`
 /// header.

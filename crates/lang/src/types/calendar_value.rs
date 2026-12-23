@@ -1,4 +1,4 @@
-use crate::{machine::MachineError, types::CalendarType, u14, Memory};
+use crate::{types::CalendarType, u14, Memory, TypeError};
 use alloc::boxed::Box;
 use core::cmp::{Eq, Ord, PartialEq, PartialOrd};
 use core::ops::{
@@ -49,14 +49,11 @@ pub trait CalendarPrimitiveValue:
 
     /// Cast this primitive to a numeric value of the language type represented
     /// by `target`.
-    fn cast_to_numeric<C: CalendarType>(self, target: &C) -> Result<super::Numeric, MachineError>;
+    fn cast_to_numeric<C: CalendarType>(self, target: &C) -> Result<super::Numeric, TypeError>;
 
     /// Cast this primitive to a value of the language type represented by
     /// `target`.
-    fn cast_to_primitive<C: CalendarType>(
-        self,
-        target: &C,
-    ) -> Result<super::Primitive, MachineError>;
+    fn cast_to_primitive<C: CalendarType>(self, target: &C) -> Result<super::Primitive, TypeError>;
 }
 
 macro_rules! impl_primitive_integer_conversions {
@@ -326,14 +323,11 @@ impl CalendarPrimitiveValue for super::Bool {
     type Scalar = bool;
     type Type = super::BoolType;
 
-    fn cast_to_numeric<C: CalendarType>(self, target: &C) -> Result<super::Numeric, MachineError> {
+    fn cast_to_numeric<C: CalendarType>(self, target: &C) -> Result<super::Numeric, TypeError> {
         super::Numeric::from(self).cast_to_numeric(target)
     }
 
-    fn cast_to_primitive<C: CalendarType>(
-        self,
-        target: &C,
-    ) -> Result<super::Primitive, MachineError> {
+    fn cast_to_primitive<C: CalendarType>(self, target: &C) -> Result<super::Primitive, TypeError> {
         self.cast_to_numeric(target).map(super::Primitive::from)
     }
 }
@@ -341,14 +335,11 @@ impl CalendarPrimitiveValue for super::Char {
     type Scalar = crate::u7;
     type Type = super::CharType;
 
-    fn cast_to_numeric<C: CalendarType>(self, target: &C) -> Result<super::Numeric, MachineError> {
+    fn cast_to_numeric<C: CalendarType>(self, target: &C) -> Result<super::Numeric, TypeError> {
         super::Numeric::from(self).cast_to_numeric(target)
     }
 
-    fn cast_to_primitive<C: CalendarType>(
-        self,
-        target: &C,
-    ) -> Result<super::Primitive, MachineError> {
+    fn cast_to_primitive<C: CalendarType>(self, target: &C) -> Result<super::Primitive, TypeError> {
         self.cast_to_numeric(target).map(super::Primitive::from)
     }
 }
@@ -356,14 +347,11 @@ impl CalendarPrimitiveValue for super::Label {
     type Scalar = crate::u14;
     type Type = super::LabelType;
 
-    fn cast_to_numeric<C: CalendarType>(self, target: &C) -> Result<super::Numeric, MachineError> {
+    fn cast_to_numeric<C: CalendarType>(self, target: &C) -> Result<super::Numeric, TypeError> {
         super::Numeric::from(self).cast_to_numeric(target)
     }
 
-    fn cast_to_primitive<C: CalendarType>(
-        self,
-        target: &C,
-    ) -> Result<super::Primitive, MachineError> {
+    fn cast_to_primitive<C: CalendarType>(self, target: &C) -> Result<super::Primitive, TypeError> {
         self.cast_to_numeric(target).map(super::Primitive::from)
     }
 }
@@ -371,14 +359,11 @@ impl CalendarPrimitiveValue for super::Type {
     type Scalar = crate::u14;
     type Type = super::TypeType;
 
-    fn cast_to_numeric<C: CalendarType>(self, target: &C) -> Result<super::Numeric, MachineError> {
+    fn cast_to_numeric<C: CalendarType>(self, target: &C) -> Result<super::Numeric, TypeError> {
         super::Numeric::from(super::Primitive::from(self)).cast_to_numeric(target)
     }
 
-    fn cast_to_primitive<C: CalendarType>(
-        self,
-        target: &C,
-    ) -> Result<super::Primitive, MachineError> {
+    fn cast_to_primitive<C: CalendarType>(self, target: &C) -> Result<super::Primitive, TypeError> {
         self.cast_to_numeric(target).map(super::Primitive::from)
     }
 }
@@ -386,14 +371,11 @@ impl CalendarPrimitiveValue for super::U7 {
     type Scalar = crate::u7;
     type Type = super::U7Type;
 
-    fn cast_to_numeric<C: CalendarType>(self, target: &C) -> Result<super::Numeric, MachineError> {
+    fn cast_to_numeric<C: CalendarType>(self, target: &C) -> Result<super::Numeric, TypeError> {
         super::Numeric::from(self).cast_to_numeric(target)
     }
 
-    fn cast_to_primitive<C: CalendarType>(
-        self,
-        target: &C,
-    ) -> Result<super::Primitive, MachineError> {
+    fn cast_to_primitive<C: CalendarType>(self, target: &C) -> Result<super::Primitive, TypeError> {
         self.cast_to_numeric(target).map(super::Primitive::from)
     }
 }
@@ -401,14 +383,11 @@ impl CalendarPrimitiveValue for super::I7 {
     type Scalar = crate::i7;
     type Type = super::I7Type;
 
-    fn cast_to_numeric<C: CalendarType>(self, target: &C) -> Result<super::Numeric, MachineError> {
+    fn cast_to_numeric<C: CalendarType>(self, target: &C) -> Result<super::Numeric, TypeError> {
         super::Numeric::from(self).cast_to_numeric(target)
     }
 
-    fn cast_to_primitive<C: CalendarType>(
-        self,
-        target: &C,
-    ) -> Result<super::Primitive, MachineError> {
+    fn cast_to_primitive<C: CalendarType>(self, target: &C) -> Result<super::Primitive, TypeError> {
         self.cast_to_numeric(target).map(super::Primitive::from)
     }
 }
@@ -416,14 +395,11 @@ impl CalendarPrimitiveValue for super::U14 {
     type Scalar = crate::u14;
     type Type = super::U14Type;
 
-    fn cast_to_numeric<C: CalendarType>(self, target: &C) -> Result<super::Numeric, MachineError> {
+    fn cast_to_numeric<C: CalendarType>(self, target: &C) -> Result<super::Numeric, TypeError> {
         super::Numeric::from(self).cast_to_numeric(target)
     }
 
-    fn cast_to_primitive<C: CalendarType>(
-        self,
-        target: &C,
-    ) -> Result<super::Primitive, MachineError> {
+    fn cast_to_primitive<C: CalendarType>(self, target: &C) -> Result<super::Primitive, TypeError> {
         self.cast_to_numeric(target).map(super::Primitive::from)
     }
 }
@@ -431,14 +407,11 @@ impl CalendarPrimitiveValue for super::I14 {
     type Scalar = crate::i14;
     type Type = super::I14Type;
 
-    fn cast_to_numeric<C: CalendarType>(self, target: &C) -> Result<super::Numeric, MachineError> {
+    fn cast_to_numeric<C: CalendarType>(self, target: &C) -> Result<super::Numeric, TypeError> {
         super::Numeric::from(self).cast_to_numeric(target)
     }
 
-    fn cast_to_primitive<C: CalendarType>(
-        self,
-        target: &C,
-    ) -> Result<super::Primitive, MachineError> {
+    fn cast_to_primitive<C: CalendarType>(self, target: &C) -> Result<super::Primitive, TypeError> {
         self.cast_to_numeric(target).map(super::Primitive::from)
     }
 }
@@ -446,14 +419,11 @@ impl CalendarPrimitiveValue for super::F14 {
     type Scalar = nineto5_core::f14;
     type Type = super::F14Type;
 
-    fn cast_to_numeric<C: CalendarType>(self, target: &C) -> Result<super::Numeric, MachineError> {
+    fn cast_to_numeric<C: CalendarType>(self, target: &C) -> Result<super::Numeric, TypeError> {
         super::Numeric::from(self).cast_to_numeric(target)
     }
 
-    fn cast_to_primitive<C: CalendarType>(
-        self,
-        target: &C,
-    ) -> Result<super::Primitive, MachineError> {
+    fn cast_to_primitive<C: CalendarType>(self, target: &C) -> Result<super::Primitive, TypeError> {
         self.cast_to_numeric(target).map(super::Primitive::from)
     }
 }
@@ -485,7 +455,11 @@ pub trait CalendarValue {
     }
 
     /// Encode this value's payload at a RAM address.
-    fn encode_value_to(&self, memory: &mut dyn Memory, address: u14) -> Result<(), MachineError>;
+    fn encode_value_to(
+        &self,
+        memory: &mut dyn Memory,
+        address: u14,
+    ) -> Result<(), crate::MemoryError>;
 }
 
 impl<T: CalendarValue + ?Sized> CalendarValue for Box<T> {
@@ -515,7 +489,11 @@ impl<T: CalendarValue + ?Sized> CalendarValue for Box<T> {
             .print_value_to(output, memory, source_map, custom_types)
     }
 
-    fn encode_value_to(&self, memory: &mut dyn Memory, address: u14) -> Result<(), MachineError> {
+    fn encode_value_to(
+        &self,
+        memory: &mut dyn Memory,
+        address: u14,
+    ) -> Result<(), crate::MemoryError> {
         self.as_ref().encode_value_to(memory, address)
     }
 }

@@ -9,13 +9,14 @@
 
 use nineto5_core::{u14, u7};
 use nineto5_host::syscall::{
-    BcdCustomTypeRegistry, BuiltinSyscallHandler, BuiltinSyscallHandlerBuilder, IoReadError,
-    NullGpioService, PrintService, ReadService, Syscall, TimeService,
+    BcdCustomTypeRegistry, HostSyscallHandler, HostSyscallHandlerBuilder, I2cServiceError,
+    IoReadError, NullGpioService, PrintService, ReadService, Syscall, TimeService,
 };
+use nineto5_host::HostMachine;
 use nineto5_lang::types::CalendarPrimitiveValue;
 use nineto5_lang::{
     CalendarType, CalendarTypeDescriptor, Machine, MachineError, MachineOptions, MachineStatus,
-    Memory, RecordType, ReturnFrame, ReturnStack, SourceMap, Stack, SyscallFlow, SyscallHandler,
+    Memory, ReturnFrame, ReturnStack, SourceMap, Stack, SyscallFlow, SyscallHandler,
 };
 use nineto5_sck::{compile_packer_with_setup, MemPacker, Package};
 use serde::de::DeserializeOwned;
@@ -55,7 +56,7 @@ fn err_js(message: impl Into<String>) -> JsValue {
     .unwrap_or_else(|e| e)
 }
 
-fn machine_error_message(error: MachineError) -> String {
+fn machine_error_message(error: MachineError<I2cServiceError>) -> String {
     let mut message = String::new();
     let _ = nineto5_lang::write_machine_error(&mut message, error);
     message
@@ -120,7 +121,8 @@ pub fn run_schedule(schedule: &str, input: &str, schedules: JsValue) -> Result<J
         source_map: Arc::new(package.source_map.clone()),
         ..BrowserIo::default()
     };
-    let mut machine = Machine::from_bytecode_calendar(package.clone(), MachineOptions);
+    let mut machine =
+        HostMachine::from_bytecode_calendar_with_return_frame(package.clone(), MachineOptions);
     let handler = BrowserSyscallHandler::new(host);
     let mut remaining = 100_000u64;
     while remaining > 0 {
@@ -216,13 +218,13 @@ impl TimeService for BrowserTimeService {
 }
 
 struct BrowserSyscallHandler {
-    language: BuiltinSyscallHandler<BrowserIo, BrowserIo, NullGpioService, BrowserTimeService>,
+    language: HostSyscallHandler<BrowserIo, BrowserIo, NullGpioService, BrowserTimeService>,
 }
 
 impl BrowserSyscallHandler {
     fn new(io: BrowserIo) -> Self {
         Self {
-            language: BuiltinSyscallHandlerBuilder::default()
+            language: HostSyscallHandlerBuilder::default()
                 .print_service(io.clone())
                 .read_service(io)
                 .gpio_service(NullGpioService)
@@ -236,8 +238,8 @@ impl BrowserSyscallHandler {
         &self,
         id: nineto5_core::u14,
         argument_count: u7,
-        machine: &mut Machine<M, F, S>,
-    ) -> Result<Option<SyscallFlow>, MachineError> {
+        machine: &mut Machine<M, F, S, I2cServiceError>,
+    ) -> Result<Option<SyscallFlow>, MachineError<I2cServiceError>> {
         if let Some(result) = self.dispatch_extra(id, machine)? {
             return Ok(Some(result));
         }
@@ -247,23 +249,22 @@ impl BrowserSyscallHandler {
     fn dispatch_extra<M: Memory, F: ReturnFrame, S: ReturnStack<F> + Default>(
         &self,
         _id: nineto5_core::u14,
-        _machine: &mut Machine<M, F, S>,
-    ) -> Result<Option<SyscallFlow>, MachineError> {
+        _machine: &mut Machine<M, F, S, I2cServiceError>,
+    ) -> Result<Option<SyscallFlow>, MachineError<I2cServiceError>> {
         Ok(None)
     }
 }
 
-impl SyscallHandler for BrowserSyscallHandler {
+impl SyscallHandler<I2cServiceError> for BrowserSyscallHandler {
     fn dispatch<M: Memory, F: ReturnFrame, S: ReturnStack<F> + Default>(
         &self,
         id: nineto5_core::u14,
         argument_count: u7,
-        machine: &mut Machine<M, F, S>,
-    ) -> Result<Option<SyscallFlow>, MachineError> {
+        machine: &mut Machine<M, F, S, I2cServiceError>,
+    ) -> Result<Option<SyscallFlow>, MachineError<I2cServiceError>> {
         BrowserSyscallHandler::dispatch(self, id, argument_count, machine)
     }
 }
-
 impl PrintService for BrowserIo {
     fn custom_type_registry(&self) -> &dyn nineto5_lang::CalendarCustomTypeRegistry {
         static REGISTRY: BcdCustomTypeRegistry = BcdCustomTypeRegistry;
@@ -286,7 +287,7 @@ impl PrintService for BrowserIo {
                 Some(&self.source_map),
                 self.custom_type_registry(),
             )
-            .map_err(|_| MachineError::Runtime)?;
+            .expect("writing a calendar value to String cannot fail");
         if newline {
             text.push('\n');
         }
@@ -354,7 +355,7 @@ impl ReadService for BrowserIo {
 #[wasm_bindgen]
 pub struct WasmMachine {
     package: Package,
-    machine: Machine<Package>,
+    machine: HostMachine<Package>,
     handler: BrowserSyscallHandler,
     output: Arc<Mutex<String>>,
     input: Arc<Mutex<VecDeque<u8>>>,
@@ -377,7 +378,8 @@ impl WasmMachine {
             wait_when_empty: true,
             ..BrowserIo::default()
         };
-        let machine = Machine::from_bytecode_calendar(package.clone(), MachineOptions);
+        let machine =
+            HostMachine::from_bytecode_calendar_with_return_frame(package.clone(), MachineOptions);
         let handler = BrowserSyscallHandler::new(host);
         Ok(Self {
             package,
@@ -420,17 +422,29 @@ impl WasmMachine {
                     .machine
                     .pop_syscall_argument_count()
                     .map_err(|error| err_js(machine_error_message(error)))?;
-                let millis = self.machine.peek_numeric().and_then(|value| {
-                    value
-                        .cast_to_numeric(&CalendarTypeDescriptor::U14)
-                        .map(|value| u32::from(u14::from(value)))
-                });
+                let millis = self
+                    .machine
+                    .peek_numeric()
+                    .map_err(|error| {
+                        err_js(machine_error_message(MachineError::<I2cServiceError>::Stack(
+                            error,
+                        )))
+                    })?
+                    .cast_to_numeric(&CalendarTypeDescriptor::U14)
+                    .map(|value| u32::from(u14::from(value)))
+                    .map_err(|error| {
+                        err_js(machine_error_message(MachineError::<I2cServiceError>::Type(
+                            error,
+                        )))
+                    })?;
                 self.machine
                     .push_primitive::<nineto5_lang::types::U7>(argument_count)
-                    .map_err(|error| err_js(machine_error_message(error)))?;
-                millis
-                    .map(Some)
-                    .map_err(|error| err_js(machine_error_message(error)))
+                    .map_err(|error| {
+                        err_js(machine_error_message(MachineError::<I2cServiceError>::Stack(
+                            error,
+                        )))
+                    })?;
+                Ok(Some(millis))
             }
             _ => Ok(None),
         }

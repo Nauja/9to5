@@ -1,5 +1,5 @@
 use super::calendar_type::CalendarType;
-use crate::{u14, CalendarTypeDescriptor, CalendarValue, MachineError, Memory};
+use crate::{u14, CalendarTypeDescriptor, CalendarValue, Memory};
 #[cfg(feature = "source-map")]
 use crate::{CalendarTypeIndex, U7_MAX};
 
@@ -20,7 +20,7 @@ impl super::calendar_type::DecodeCalendarValue for GenericRecordType {
         &self,
         _memory: &dyn Memory,
         address: crate::u14,
-    ) -> Result<Self::Value, MachineError> {
+    ) -> Result<Self::Value, crate::MemoryError> {
         Ok(Record {
             address,
             record_type: *self,
@@ -40,15 +40,15 @@ impl From<GenericRecordType> for CalendarTypeDescriptor {
 }
 
 impl TryFrom<CalendarTypeDescriptor> for GenericRecordType {
-    type Error = MachineError;
+    type Error = crate::MemoryError;
     fn try_from(descriptor: CalendarTypeDescriptor) -> Result<Self, Self::Error> {
         if descriptor.is_generic_record() {
             Ok(Self { descriptor })
         } else {
-            Err(MachineError::ExpectedTypeCategory {
-                expected: "a generic record type",
+            Err(crate::MemoryError::Type(crate::TypeError::ExpectedTag {
+                expected: crate::CalendarTypeTag::GenericRecord,
                 actual_type: descriptor,
-            })
+            }))
         }
     }
 }
@@ -136,16 +136,19 @@ impl CalendarValue for Record {
         output.write_str("record")
     }
 
-    fn encode_value_to(&self, memory: &mut dyn Memory, address: u14) -> Result<(), MachineError> {
+    fn encode_value_to(
+        &self,
+        memory: &mut dyn Memory,
+        address: u14,
+    ) -> Result<(), crate::MemoryError> {
         if !self.record_type.descriptor.is_generic_record() {
-            return Err(MachineError::ExpectedTypeCategory {
-                expected: "a generic record type",
+            return Err(crate::MemoryError::Type(crate::TypeError::ExpectedTag {
+                expected: crate::CalendarTypeTag::GenericRecord,
                 actual_type: self.record_type.descriptor,
-            });
+            }));
         }
         let span = self.record_type.descriptor.value_span;
-        memory
-            .copy_ram_range(self.address, address, usize::from(span))
-            .map_err(MachineError::Memory)
+        memory.copy_ram_range(self.address, address, usize::from(span))?;
+        Ok(())
     }
 }

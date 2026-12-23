@@ -44,7 +44,7 @@ assert_eq!(calendar.as_u14_words().len(), Calendar8k::MEMORY_WORDS);
 ## Runtime and host integration
 
 `Machine` executes a compiled memory image and reports `DispatchRequired(id)`
-when it reaches a syscall. The host owns a `SyscallHandler`, dispatches the ID
+when it reaches a syscall. The host owns syscall dispatch, uses the ID
 with mutable access to the machine, then returns the result to
 `complete_pending_syscall`. This leaves the host free to wait for asynchronous
 work before dispatching. The language crate does not assign syscall names or

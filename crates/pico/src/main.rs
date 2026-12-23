@@ -28,11 +28,11 @@ use hal::spi::Spi;
 use hal::uart::{DataBits, StopBits, UartConfig, UartPeripheral};
 use nineto5_core::u7;
 use nineto5_host::syscall::{
-    BuiltinSyscallHandler, BuiltinSyscallHandlerBuilder, EmbeddedReadService,
-    EmptyCalendarCustomTypeRegistry, GpioService, PrintService, ReadService, TimeService,
+    EmbeddedReadService, EmptyCalendarCustomTypeRegistry, GpioService, HostSyscallHandler,
+    HostSyscallHandlerBuilder, I2cServiceError, PrintService, ReadService, TimeService,
     WritePrintServiceBuilder,
 };
-use nineto5_host::{SdBlockDevice, SdMemory, SD_BLOCK_SIZE};
+use nineto5_host::{HostReturnFrame, SdBlockDevice, SdMemory, SD_BLOCK_SIZE};
 use nineto5_lang::{
     Machine, MachineOptions, MachineStatus, Memory, MemoryError, ReturnFrame, ReturnStack,
     SyscallFlow, SyscallHandler,
@@ -562,7 +562,7 @@ impl<C: PicoClockService> TimeService for PicoTimeService<C> {
 }
 
 struct PicoSyscallHandler<P: PrintService, R: ReadService, G: GpioService, T: TimeService> {
-    language: BuiltinSyscallHandler<P, R, G, T>,
+    language: HostSyscallHandler<P, R, G, T>,
 }
 
 impl<P: PrintService, R: ReadService, G: GpioService, T: TimeService>
@@ -570,7 +570,7 @@ impl<P: PrintService, R: ReadService, G: GpioService, T: TimeService>
 {
     fn new(print_service: P, read_service: R, gpio: G, time: T) -> Self {
         Self {
-            language: BuiltinSyscallHandlerBuilder::default()
+            language: HostSyscallHandlerBuilder::default()
                 .print_service(print_service)
                 .read_service(read_service)
                 .gpio_service(gpio)
@@ -584,8 +584,8 @@ impl<P: PrintService, R: ReadService, G: GpioService, T: TimeService>
         &self,
         id: nineto5_core::u14,
         argument_count: nineto5_core::u7,
-        machine: &mut Machine<M, F, S>,
-    ) -> Result<Option<SyscallFlow>, nineto5_lang::MachineError> {
+        machine: &mut Machine<M, F, S, I2cServiceError>,
+    ) -> Result<Option<SyscallFlow>, nineto5_lang::MachineError<I2cServiceError>> {
         if let Some(result) = self.dispatch_extra(id, machine)? {
             return Ok(Some(result));
         }
@@ -594,7 +594,7 @@ impl<P: PrintService, R: ReadService, G: GpioService, T: TimeService>
 
     fn report_error<M: Memory, F: ReturnFrame, S: ReturnStack<F> + Default>(
         &self,
-        machine: &Machine<M, F, S>,
+        machine: &Machine<M, F, S, I2cServiceError>,
     ) where
         for<'a> &'a P: core::fmt::Write,
     {
@@ -606,25 +606,25 @@ impl<P: PrintService, R: ReadService, G: GpioService, T: TimeService>
     fn dispatch_extra<M: Memory, F: ReturnFrame, S: ReturnStack<F> + Default>(
         &self,
         _id: nineto5_core::u14,
-        _machine: &mut Machine<M, F, S>,
-    ) -> Result<Option<SyscallFlow>, nineto5_lang::MachineError> {
+        _machine: &mut Machine<M, F, S, I2cServiceError>,
+    ) -> Result<Option<SyscallFlow>, nineto5_lang::MachineError<I2cServiceError>> {
         Ok(None)
     }
 }
 
-impl<P: PrintService, R: ReadService, G: GpioService, T: TimeService> SyscallHandler
+impl<P: PrintService, R: ReadService, G: GpioService, T: TimeService>
+    SyscallHandler<I2cServiceError>
     for PicoSyscallHandler<P, R, G, T>
 {
     fn dispatch<M: Memory, F: ReturnFrame, S: ReturnStack<F> + Default>(
         &self,
         id: nineto5_core::u14,
         argument_count: nineto5_core::u7,
-        machine: &mut Machine<M, F, S>,
-    ) -> Result<Option<SyscallFlow>, nineto5_lang::MachineError> {
+        machine: &mut Machine<M, F, S, I2cServiceError>,
+    ) -> Result<Option<SyscallFlow>, nineto5_lang::MachineError<I2cServiceError>> {
         PicoSyscallHandler::dispatch(self, id, argument_count, machine)
     }
 }
-
 #[hal::entry]
 fn main() -> ! {
     // Initialize the allocator before decoding the embedded package.
@@ -841,7 +841,11 @@ fn main() -> ! {
         memory.copy_to_calendar(&mut calendar).unwrap();
     }
 
-    let mut machine = Machine::from_bytecode_calendar(calendar, MachineOptions);
+    let mut machine =
+        Machine::<_, HostReturnFrame, _, I2cServiceError>::from_bytecode_calendar_with_return_frame(
+            calendar,
+            MachineOptions,
+        );
     machine.start();
 
     loop {

@@ -1,5 +1,5 @@
 use super::calendar_type::CalendarType;
-use crate::{CalendarTypeDescriptor, CalendarValue, MachineError, Memory};
+use crate::{CalendarTypeDescriptor, CalendarValue, Memory, TypedMemory};
 use core::ops::Not;
 
 impl super::calendar_type::CalendarPrimitiveType<nineto5_core::f14> for F14Type {
@@ -9,26 +9,23 @@ impl super::calendar_type::CalendarPrimitiveType<nineto5_core::f14> for F14Type 
         memory: &mut M,
         address: crate::u14,
         value: nineto5_core::f14,
-    ) -> Result<(), MachineError> {
+    ) -> Result<(), crate::MemoryError> {
         let encoded = value.bits();
-        memory
-            .write_ram_bytes(
-                address,
-                &[
-                    (encoded & 0x7f) as crate::u7,
-                    ((encoded >> 7) & 0x7f) as crate::u7,
-                ],
-            )
-            .map_err(MachineError::Memory)
+        memory.write_ram_bytes(
+            address,
+            &[
+                (encoded & 0x7f) as crate::u7,
+                ((encoded >> 7) & 0x7f) as crate::u7,
+            ],
+        )?;
+        Ok(())
     }
 
     fn read_value<M: Memory + ?Sized>(
         memory: &M,
         address: crate::u14,
-    ) -> Result<nineto5_core::f14, MachineError> {
-        let bits = memory
-            .read_ram_word(address)
-            .map_err(MachineError::Memory)?;
+    ) -> Result<nineto5_core::f14, crate::MemoryError> {
+        let bits = memory.read_ram_word(address)?;
         Ok(nineto5_core::f14::from_bits(bits))
     }
 }
@@ -53,12 +50,10 @@ impl super::calendar_type::DecodeCalendarValue for F14Type {
     fn decode_type_from<M: Memory>(
         memory: &M,
         address: crate::u14,
-    ) -> Result<Self::Value, MachineError> {
-        memory
-            .read_primitive_with_type::<super::F14>(
-                address.checked_add(1).ok_or(MachineError::Runtime)?,
-            )
-            .map(F14::from)
+    ) -> Result<Self::Value, crate::MemoryError> {
+        Ok(memory
+            .read_primitive_with_type::<super::F14>(address)
+            .map(F14::from)?)
     }
 
     fn descriptor(&self) -> &CalendarTypeDescriptor {
@@ -69,7 +64,7 @@ impl super::calendar_type::DecodeCalendarValue for F14Type {
         &self,
         memory: &dyn Memory,
         address: crate::u14,
-    ) -> Result<Self::Value, MachineError> {
+    ) -> Result<Self::Value, crate::MemoryError> {
         Ok(
             F14::from(<F14Type as super::calendar_type::CalendarPrimitiveType<
                 nineto5_core::f14,
@@ -79,15 +74,15 @@ impl super::calendar_type::DecodeCalendarValue for F14Type {
 }
 
 impl TryFrom<CalendarTypeDescriptor> for F14Type {
-    type Error = MachineError;
+    type Error = crate::MemoryError;
     fn try_from(value: CalendarTypeDescriptor) -> Result<Self, Self::Error> {
         if value.is_float() {
             Ok(Self)
         } else {
-            Err(MachineError::TypeMismatch {
+            Err(crate::MemoryError::Type(crate::TypeError::Mismatch {
                 expected_type: CalendarTypeDescriptor::F14,
                 actual_type: value,
-            })
+            }))
         }
     }
 }
@@ -115,10 +110,10 @@ impl CalendarValue for F14 {
         &self,
         memory: &mut dyn Memory,
         address: crate::u14,
-    ) -> Result<(), MachineError> {
-        <F14Type as super::calendar_type::CalendarPrimitiveType<nineto5_core::f14>>::write_value(
-            memory, address, self.value,
-        )
+    ) -> Result<(), crate::MemoryError> {
+        Ok(<F14Type as super::calendar_type::CalendarPrimitiveType<
+            nineto5_core::f14,
+        >>::write_value(memory, address, self.value)?)
     }
 }
 

@@ -4,7 +4,7 @@ use crate::types::HostRecordDefinition;
 use nineto5_core::u7;
 use nineto5_lang::{
     CalendarRecordType, CalendarType, CalendarTypeDescriptor, CalendarTypeTag, CalendarValue,
-    DecodeCalendarValue, MachineError, Memory,
+    DecodeCalendarValue, Memory,
 };
 
 /// Stable host tag assigned to the BCD time record.
@@ -53,13 +53,18 @@ impl From<BcdType> for CalendarTypeDescriptor {
 }
 
 impl TryFrom<CalendarTypeDescriptor> for BcdType {
-    type Error = MachineError;
+    type Error = nineto5_lang::MemoryError;
 
     fn try_from(value: CalendarTypeDescriptor) -> Result<Self, Self::Error> {
         if value == Self::DESCRIPTOR {
             Ok(Self)
         } else {
-            Err(MachineError::Runtime)
+            Err(nineto5_lang::MemoryError::Type(
+                nineto5_lang::TypeError::Mismatch {
+                    expected_type: Self::DESCRIPTOR,
+                    actual_type: value,
+                },
+            ))
         }
     }
 }
@@ -75,11 +80,9 @@ impl DecodeCalendarValue for BcdType {
         &self,
         memory: &dyn Memory,
         address: nineto5_core::u14,
-    ) -> Result<Self::Value, MachineError> {
+    ) -> Result<Self::Value, nineto5_lang::MemoryError> {
         let mut fields = [0; 3];
-        memory
-            .read_ram_bytes(address, &mut fields)
-            .map_err(MachineError::Memory)?;
+        memory.read_ram_bytes(address, &mut fields)?;
         Ok(Bcd {
             second: fields[0],
             minute: fields[1],
@@ -111,10 +114,9 @@ impl CalendarValue for Bcd {
         &self,
         memory: &mut dyn Memory,
         address: nineto5_core::u14,
-    ) -> Result<(), MachineError> {
-        memory
-            .write_ram_bytes(address, &[self.second, self.minute, self.hour])
-            .map_err(MachineError::Memory)
+    ) -> Result<(), nineto5_lang::MemoryError> {
+        memory.write_ram_bytes(address, &[self.second, self.minute, self.hour])?;
+        Ok(())
     }
 }
 
@@ -132,9 +134,9 @@ impl nineto5_lang::CalendarCustomTypeRegistry for BcdCustomTypeRegistry {
         tag: CalendarTypeTag,
         memory: &dyn Memory,
         address: nineto5_core::u14,
-    ) -> Result<alloc::boxed::Box<dyn CalendarValue>, MachineError> {
+    ) -> Result<alloc::boxed::Box<dyn CalendarValue>, nineto5_lang::MemoryError> {
         if tag != CalendarTypeTag::from_raw(BCD_TAG) {
-            return Err(MachineError::Runtime);
+            return Err(nineto5_lang::MemoryError::Unavailable);
         }
         Ok(alloc::boxed::Box::new(
             BcdType::TYPE.decode_value_from(memory, address)?,

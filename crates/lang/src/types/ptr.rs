@@ -1,9 +1,7 @@
 use core::fmt::Write as FmtWrite;
 use core::ops::Not;
 
-use crate::{
-    u14, CalendarType, CalendarTypeDescriptor, CalendarValue, MachineError, Memory, SourceMap,
-};
+use crate::{u14, CalendarType, CalendarTypeDescriptor, CalendarValue, Memory, SourceMap};
 
 /// A typed pointer into the VM's RAM address space.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -56,13 +54,8 @@ impl super::calendar_type::DecodeCalendarValue for PtrType {
         &self,
         memory: &dyn Memory,
         address: crate::u14,
-    ) -> Result<Self::Value, MachineError> {
-        Ok(Ptr::new(
-            *self,
-            memory
-                .read_ram_word(address)
-                .map_err(MachineError::Memory)?,
-        ))
+    ) -> Result<Self::Value, crate::MemoryError> {
+        Ok(Ptr::new(*self, memory.read_ram_word(address)?))
     }
 }
 
@@ -78,15 +71,15 @@ impl From<PtrType> for CalendarTypeDescriptor {
 }
 
 impl TryFrom<CalendarTypeDescriptor> for PtrType {
-    type Error = MachineError;
+    type Error = crate::MemoryError;
     fn try_from(descriptor: CalendarTypeDescriptor) -> Result<Self, Self::Error> {
         if descriptor.pointer_target().is_some() {
             Ok(Self { descriptor })
         } else {
-            Err(MachineError::ExpectedTypeCategory {
-                expected: "a pointer type",
+            Err(crate::MemoryError::Type(crate::TypeError::ExpectedTag {
+                expected: crate::CalendarTypeTag::Pointer,
                 actual_type: descriptor,
-            })
+            }))
         }
     }
 }
@@ -152,28 +145,33 @@ impl CalendarValue for Ptr {
             .map_err(|_| core::fmt::Error)
     }
 
-    fn encode_value_to(&self, memory: &mut dyn Memory, address: u14) -> Result<(), MachineError> {
-        let element_type = self.ptr_type.descriptor.pointer_target().ok_or(
-            MachineError::ExpectedTypeCategory {
-                expected: "a pointer type",
-                actual_type: self.ptr_type.descriptor,
-            },
-        )?;
-        let target_type = memory
-            .get_type(element_type)
-            .map_err(MachineError::Memory)?;
+    fn encode_value_to(
+        &self,
+        memory: &mut dyn Memory,
+        address: u14,
+    ) -> Result<(), crate::MemoryError> {
+        let element_type =
+            self.ptr_type
+                .descriptor
+                .pointer_target()
+                .ok_or(crate::MemoryError::Type(crate::TypeError::ExpectedTag {
+                    expected: crate::CalendarTypeTag::Pointer,
+                    actual_type: self.ptr_type.descriptor,
+                }))?;
+        let target_type = memory.get_type(element_type)?;
         if target_type.is_empty() {
-            return Err(MachineError::InvalidTypeIndex(element_type));
+            return Err(crate::MemoryError::Type(crate::TypeError::InvalidIndex(
+                element_type,
+            )));
         }
         let value = self.address;
-        memory
-            .write_ram_bytes(
-                address,
-                &[
-                    (value & 0x7f) as crate::u7,
-                    ((value >> 7) & 0x7f) as crate::u7,
-                ],
-            )
-            .map_err(MachineError::Memory)
+        memory.write_ram_bytes(
+            address,
+            &[
+                (value & 0x7f) as crate::u7,
+                ((value >> 7) & 0x7f) as crate::u7,
+            ],
+        )?;
+        Ok(())
     }
 }

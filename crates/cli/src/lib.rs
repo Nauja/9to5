@@ -18,7 +18,8 @@ pub mod tui;
 #[cfg(feature = "std")]
 use nineto5_core::{u14, working_hour_at};
 #[cfg(feature = "std")]
-use nineto5_lang::{Machine, Package, ReturnFrame, SourceMap, WORK_START};
+use nineto5_host::HostMachine;
+use nineto5_lang::{Package, ReturnFrame, SourceMap, WORK_START};
 
 /// Find the source slot corresponding to an instruction pointer for CLI diagnostics.
 #[cfg(feature = "std")]
@@ -90,8 +91,8 @@ pub fn format_trace(instruction_pointers: &[u14], source_map: &SourceMap) -> Str
 /// Build a human-readable traceback from the CLI's calendar source map.
 /// Runtime memory deliberately exposes no source-text lookup API.
 #[cfg(feature = "std")]
-pub fn stack_trace<F: ReturnFrame>(
-    machine: &Machine<Package, F>,
+pub fn stack_trace(
+    machine: &HostMachine<Package>,
     source_map: &SourceMap,
 ) -> Vec<((u14, u8), Option<String>)> {
     let mut trace = machine

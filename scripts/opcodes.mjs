@@ -446,6 +446,13 @@ const ARITHMETIC_SYSCALLS = [
 /** Built-ins shared with the language server (ID → grammar name → effect). */
 const DISPATCH_SYSCALLS = JSON.parse(readFileSync(join(root, "crates/host/src/syscall/builtin_syscalls.json"), "utf8"));
 
+const SYSCALL_CATEGORY_ORDER = [
+  "System", "Text I/O", "Diagnostic", "Floating point", "GPIO", "I²C", "Timing", "Integer arithmetic",
+];
+const orderedSyscallCategories = () => [...DISPATCH_SYSCALLS].sort(
+  (a, b) => SYSCALL_CATEGORY_ORDER.indexOf(a[0]) - SYSCALL_CATEGORY_ORDER.indexOf(b[0]),
+);
+
 const SYSCALL_STACK_SCHEMAS = {
   div: ["dividend (integer), divisor (integer)", "quotient (u14), remainder (u14; top)"],
   noop: ["—", "—"],
@@ -511,6 +518,9 @@ const SYSCALL_STACK_SCHEMAS = {
   gpioget: ["pin (u7)", "state (bool; low = false; high = true)"],
   gpioset: ["pin (u7), state (bool)", "—"],
   gpiorelease: ["pin (u7)", "—"],
+  i2cselect: ["bus index (u14), device address (u7)", "—"],
+  i2cread: ["—", "byte value (u14; 0 through 255)"],
+  i2cwrite: ["byte value (u14; 0 through 255)", "—"],
   time: ["—", "Bcd record [second / minute / hour; each field BCD u7]"],
   millis: ["—", "low 14 bits (u14), high 14 bits (u14)"],
   iadd: ["X, Y (integer values)", "i14"],
@@ -561,7 +571,7 @@ const SYSCALL_ICON_MARKS = {
   isdown: "↓", ispressed: "↯",
   sound: "♫", silence: "♪×",
   rngseed: "⚄", rngnext: "?",
-  rngrange: "↔", print: "→", println: "↧", brief: "←", peek: "⌕", flush: "⇧", trace: "⋮", type: "T", datatype: "D?", isinstance: "is?", span: "#", length: "#[]", isnumeric: "123", isstring: "S", isbool: "b?", istype: "T?", isfloat: "f?", issigned: "i?", isunsigned: "u?", isint: "#?", ispointer: "*?", isrecord: "{}?", isarray: "[]?", ischar: "c?", islabel: "&?", gpioget: "GPIO?", gpioset: "GPIO!", gpiorelease: "GPIO↥",
+  rngrange: "↔", print: "→", println: "↧", brief: "←", peek: "⌕", flush: "⇧", trace: "⋮", type: "T", datatype: "D?", isinstance: "is?", span: "#", length: "#[]", isnumeric: "123", isstring: "S", isbool: "b?", istype: "T?", isfloat: "f?", issigned: "i?", isunsigned: "u?", isint: "#?", ispointer: "*?", isrecord: "{}?", isarray: "[]?", ischar: "c?", islabel: "&?", gpioget: "GPIO?", gpioset: "GPIO!", gpiorelease: "GPIO↥", i2cselect: "I2C?", i2cread: "I2C↓", i2cwrite: "I2C↑",
   div: "÷r", iadd: "i+", uadd: "u+", isub: "i−", usub: "u−", imul: "i×", umul: "u×",
   idiv: "i÷", udiv: "u÷", neg: "±", abs: "|x|", isqr: "ix²", usqr: "ux²",
   imulshr: "i≫", umulshr: "u≫", max: "↑", min: "↓",
@@ -623,6 +633,9 @@ const SYSCALL_ARGUMENT_DOCS = {
   gpioget: [["u7", "pin", "GPIO pin number to read."]],
   gpioset: [["u7", "pin", "GPIO pin number to update."], ["bool", "state", "High or low output level."]],
   gpiorelease: [["u7", "pin", "GPIO pin to return to input mode."]],
+  i2cselect: [["u14", "bus", "I²C bus index."], ["u7", "device_address", "Seven-bit device address on the selected bus."]],
+  i2cread: [],
+  i2cwrite: [["u14", "value", "Byte value from 0 through 255 to write."]],
   type: [["any", "value", "Value whose runtime type is returned; the value stays on the stack."]],
   isinstance: [["type", "expected", "Type to compare against."], ["type", "value", "Type value whose represented type is checked."]],
   span: [["type", "value", "Type whose storage span is returned."]],
@@ -676,7 +689,7 @@ function writeSyscallIcons() {
   for (const [, calls] of DISPATCH_SYSCALLS) for (const [id, name] of calls) {
     const mark = SYSCALL_ICON_MARKS[name];
     if (!mark) throw new Error(`Missing icon mark for syscall ${name}`);
-    const fontSize = mark.startsWith("GPIO") ? 5 : mark.length > 1 ? 8 : 13;
+    const fontSize = mark.startsWith("GPIO") || mark.startsWith("I2C") ? 5 : mark.length > 1 ? 8 : 13;
     const svgMark = mark.replaceAll("&", "&amp;");
     const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><title>${name}</title><rect x="2" y="2" width="20" height="20" rx="2" fill="#f1ead8" stroke="#212530" stroke-width="1.5"/><path d="M3 6h18" stroke="#b23a20" stroke-width="1.5"/><text x="12" y="16.5" text-anchor="middle" fill="#212530" font-family="Arial, sans-serif" font-size="${fontSize}" font-weight="700">${svgMark}</text><circle cx="19" cy="19" r="2.2" fill="#f2c63d" stroke="#212530" stroke-width=".8"/><text x="19" y="20.3" text-anchor="middle" fill="#212530" font-family="Arial, sans-serif" font-size="3.2" font-weight="700">${id}</text></svg>\n`;
     writeFileSync(join(directory, `${name}.svg`), svg);
@@ -684,9 +697,7 @@ function writeSyscallIcons() {
 }
 
 function renderSyscallTable() {
-  return `${[...DISPATCH_SYSCALLS].sort((a, b) =>
-    Math.min(...a[1].map(([id]) => id)) - Math.min(...b[1].map(([id]) => id)),
-  ).map(([category, calls]) =>
+  return `${orderedSyscallCategories().map(([category, calls]) =>
     `<h2 class="opcode-family" id="syscall-category-${slug(category)}">${escapeHtml(category)}</h2>${syscallDisplayEntries(calls).map(
       ({ ids, names, name, signature, effect }) => {
         const icon = `<span class="syscall-icon${names.length > 1 ? " syscall-icon-pair" : ""}" aria-hidden="true">${names.map((iconName) => `<img src="${escapeHtml(syscallIconPath(iconName))}" alt="">`).join("")}</span>`;
@@ -735,8 +746,8 @@ ${JSON.stringify(entry.before) !== JSON.stringify(entry.after) ? `  <p class="tr
 </section>`;
 const opcodeSections = opcodeFamilies.map(([family, names]) => `<h2 class="opcode-family" id="${slug(family)}">${escapeHtml(family)}</h2>\n${names.map((name) => renderOpcodeSection(cards.find((entry) => entry.name === name))).join("\n")}`).join("\n");
 const opcodeToc = `<nav class="opcode-toc" aria-label="Opcode sections"><table><thead><tr><th>Category</th><th>Opcodes</th></tr></thead><tbody>${opcodeFamilies.map(([family, names]) => `<tr><th scope="row"><a href="#${slug(family)}">${escapeHtml(family)}</a></th><td>${names.map((name) => `<a href="#${slug(name)}">${escapeHtml(name)}</a>`).join("<span class=\"opcode-toc-separator\"> · </span>")}</td></tr>`).join("")}</tbody></table></nav>`;
-const syscallToc = `<nav class="opcode-toc" aria-label="System call categories"><table><thead><tr><th>Category</th><th>System calls</th></tr></thead><tbody>${[...DISPATCH_SYSCALLS].sort((a, b) => Math.min(...a[1].map(([id]) => id)) - Math.min(...b[1].map(([id]) => id))).map(([category, calls]) => `<tr><th scope="row"><a href="#syscall-category-${slug(category)}">${escapeHtml(category)}</a></th><td>${syscallDisplayEntries(calls).map(({ name, signature }) => `<a href="#syscall-${slug(name)}">${escapeHtml(signature)}</a>`).join("<span class=\"opcode-toc-separator\"> · </span>")}</td></tr>`).join("")}</tbody></table></nav>`;
-const documentToc = `<nav class="document-toc" aria-label="Table of contents"><h2>Contents</h2><ol><li><a href="#opcode-map">Opcode map</a></li><li><a href="#tiny-program">A tiny 9to5 program</a></li><li><a href="#data-types">Data types</a></li><li><a href="#address-forms">Address forms</a></li><li><a href="#compare-register">Compare register</a></li><li><a href="#opcodes">Opcodes</a><ol>${opcodeFamilies.map(([family]) => `<li><a href="#${slug(family)}">${escapeHtml(family)}</a></li>`).join("")}</ol></li><li><a href="#system-calls">System calls</a><ol>${[...DISPATCH_SYSCALLS].sort((a, b) => Math.min(...a[1].map(([id]) => id)) - Math.min(...b[1].map(([id]) => id))).map(([category]) => `<li><a href="#syscall-category-${slug(category)}">${escapeHtml(category)}</a></li>`).join("")}</ol></li></ol></nav>`;
+const syscallToc = `<nav class="opcode-toc" aria-label="System call categories"><table><thead><tr><th>Category</th><th>System calls</th></tr></thead><tbody>${orderedSyscallCategories().map(([category, calls]) => `<tr><th scope="row"><a href="#syscall-category-${slug(category)}">${escapeHtml(category)}</a></th><td>${syscallDisplayEntries(calls).map(({ name, signature }) => `<a href="#syscall-${slug(name)}">${escapeHtml(signature)}</a>`).join("<span class=\"opcode-toc-separator\"> · </span>")}</td></tr>`).join("")}</tbody></table></nav>`;
+const documentToc = `<nav class="document-toc" aria-label="Table of contents"><h2>Contents</h2><ol><li><a href="#opcode-map">Opcode map</a></li><li><a href="#tiny-program">A tiny 9to5 program</a></li><li><a href="#data-types">Data types</a></li><li><a href="#address-forms">Address forms</a></li><li><a href="#compare-register">Compare register</a></li><li><a href="#opcodes">Opcodes</a><ol>${opcodeFamilies.map(([family]) => `<li><a href="#${slug(family)}">${escapeHtml(family)}</a></li>`).join("")}</ol></li><li><a href="#system-calls">System calls</a><ol>${orderedSyscallCategories().map(([category]) => `<li><a href="#syscall-category-${slug(category)}">${escapeHtml(category)}</a></li>`).join("")}</ol></li></ol></nav>`;
 
 const generatedDate = new Date().toISOString().slice(0, 10);
 const html = `<!doctype html>
@@ -847,7 +858,7 @@ ${documentToc}
 <section class="intro-section" id="opcodes"><h2>Opcodes</h2></section>
 ${opcodeToc}
 ${opcodeSections}
-<section class="intro-section" id="system-calls"><h2>System calls</h2><p>The runtime provides reserved system, text I/O, diagnostic, GPIO, timing, floating-point, and integer-arithmetic syscalls. A syscall is called with parentheses, for example <code>println('H')</code> or <code>noop()</code>; the runtime shelves inline arguments before host dispatch. GPIO calls require host support.</p>${syscallToc}${renderSyscallTable()}</section>
+<section class="intro-section" id="system-calls"><h2>System calls</h2><p>The runtime provides reserved system, text I/O, diagnostic, GPIO, I²C, timing, floating-point, and integer-arithmetic syscalls. A syscall is called with parentheses, for example <code>println('H')</code> or <code>noop()</code>; the runtime shelves inline arguments before host dispatch. GPIO calls require host support; I²C calls require embedded host support.</p>${syscallToc}${renderSyscallTable()}</section>
 <footer><span>9to5 / Instruction Set</span><time datetime="${generatedDate}">${generatedDate}</time></footer>
 </main></body></html>`;
 

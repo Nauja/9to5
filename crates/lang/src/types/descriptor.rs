@@ -1,5 +1,5 @@
 use super::{CalendarType, DecodeCalendarValue};
-use crate::{u14, u7, CalendarValue, MachineError, Memory, SourceMap, U7_MAX};
+use crate::{u14, u7, CalendarValue, Memory, SourceMap, U7_MAX};
 use core::fmt::Write as FmtWrite;
 
 /// Index of a type in the seven-bit calendar type table.
@@ -251,9 +251,6 @@ impl CalendarTypeDescriptor {
             | CalendarTypeTag::I7 => Some(7),
             _ => None,
         }
-    }
-    pub fn descriptor(self) -> Result<Self, MachineError> {
-        Ok(self)
     }
 }
 
@@ -544,7 +541,7 @@ impl CalendarTypeDescriptor {
         memory: &dyn Memory,
         address: u14,
         custom_types: &dyn super::CalendarCustomTypeRegistry,
-    ) -> Result<alloc::boxed::Box<dyn CalendarValue>, MachineError> {
+    ) -> Result<alloc::boxed::Box<dyn CalendarValue>, crate::MemoryError> {
         use CalendarTypeTag as Tag;
 
         let value: alloc::boxed::Box<dyn CalendarValue> = match self.tag() {
@@ -592,13 +589,5 @@ impl CalendarTypeDescriptor {
             _ => custom_types.decode_value_from(self.tag(), memory, address)?,
         };
         Ok(value)
-    }
-}
-
-impl TryFrom<u7> for CalendarTypeDescriptor {
-    type Error = MachineError;
-    fn try_from(value: u7) -> Result<Self, Self::Error> {
-        let raw = u14::from_le_bytes([value, 0]);
-        Self::from_words(raw, 0, 0, 0).ok_or(MachineError::Runtime)
     }
 }

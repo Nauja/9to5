@@ -57,7 +57,8 @@ host concern, so `nineto5-lang` has no SPI module or embedded SPI feature.
 
 ## 3. Implement host services
 
-`BuiltinSyscallHandlerBuilder` needs print, read, GPIO, and time services.
+`HostSyscallHandlerBuilder` needs print, read, GPIO, and time services. With
+the `embedded` feature, it can also take an `I2cService`.
 Implement the service traits from `nineto5_host::syscall` that match the host's
 capabilities:
 
@@ -76,8 +77,8 @@ capabilities:
 Construct the shared builtin handler with the builder. The builder takes
 owned services, so they do not need to implement `Clone`:
 
-```rust
-let builtins = BuiltinSyscallHandlerBuilder::default()
+```rust,ignore
+let builtins = HostSyscallHandlerBuilder::default()
     .print_service(print_service)
     .read_service(read_service)
     .gpio_service(gpio_service)
@@ -89,6 +90,28 @@ If the host does not support a service, use `NullPrintService`,
 `NullReadService`, `NullGpioService`, or `NullTimeService` as appropriate.
 These keep the service interface explicit while providing the documented
 no-device behavior.
+
+For embedded I²C, provide a fixed array of `embedded-hal` I²C buses through
+`HalI2cService`. The `i2cselect` syscall selects an array index and device
+address in `HostReturnFrame`; subsequent `i2cread` and `i2cwrite` syscalls
+operate on that selection. A host without the `embedded` feature, a selected
+bus, or an available bus reports a runtime error.
+
+```rust,ignore
+let i2c = HalI2cService::new([i2c_bus_0, i2c_bus_1]);
+let builtins = HostSyscallHandlerBuilder::default()
+    .print_service(print_service)
+    .read_service(read_service)
+    .gpio_service(gpio_service)
+    .time_service(time_service)
+    .i2c_service(Box::new(i2c))
+    .build()?;
+
+let mut machine = Machine::<_, HostReturnFrame>::from_bytecode_calendar_with_return_frame(
+    memory,
+    MachineOptions,
+);
+```
 
 ## 4. Add host-specific syscalls when needed
 
@@ -105,7 +128,7 @@ continue to work:
 
 ```rust
 struct HostSyscalls<P, R, G, T> {
-    builtins: BuiltinSyscallHandler<P, R, G, T>,
+    builtins: HostSyscallHandler<P, R, G, T>,
 }
 
 impl<P: PrintService, R: ReadService, G: GpioService, T: TimeService>

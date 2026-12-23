@@ -1,5 +1,5 @@
 use super::calendar_type::CalendarType;
-use crate::{CalendarTypeDescriptor, CalendarValue, MachineError, Memory};
+use crate::{CalendarTypeDescriptor, CalendarValue, Memory, TypedMemory};
 use core::ops::Not;
 use nineto5_core::asciichar;
 
@@ -10,28 +10,29 @@ impl super::calendar_type::CalendarPrimitiveType<crate::u7> for CharType {
         memory: &mut M,
         address: crate::u14,
         value: crate::u7,
-    ) -> Result<(), MachineError> {
+    ) -> Result<(), crate::MemoryError> {
         if value > crate::U7_MAX {
-            return Err(MachineError::InvalidPrimitiveValue {
-                type_tag: crate::types::CalendarTypeTag::Char,
-            });
+            return Err(crate::MemoryError::Type(
+                crate::TypeError::InvalidPrimitiveValue {
+                    type_tag: crate::types::CalendarTypeTag::Char,
+                },
+            ));
         }
-        memory
-            .write_ram_byte(address, value)
-            .map_err(MachineError::Memory)
+        memory.write_ram_byte(address, value)?;
+        Ok(())
     }
 
     fn read_value<M: Memory + ?Sized>(
         memory: &M,
         address: crate::u14,
-    ) -> Result<crate::u7, MachineError> {
-        let value = memory
-            .read_ram_byte(address)
-            .map_err(MachineError::Memory)?;
+    ) -> Result<crate::u7, crate::MemoryError> {
+        let value = memory.read_ram_byte(address)?;
         if value > crate::U7_MAX {
-            return Err(MachineError::InvalidPrimitiveValue {
-                type_tag: crate::types::CalendarTypeTag::Char,
-            });
+            return Err(crate::MemoryError::Type(
+                crate::TypeError::InvalidPrimitiveValue {
+                    type_tag: crate::types::CalendarTypeTag::Char,
+                },
+            ));
         }
         Ok(value)
     }
@@ -57,9 +58,8 @@ impl super::calendar_type::DecodeCalendarValue for CharType {
     fn decode_type_from<M: Memory>(
         memory: &M,
         address: crate::u14,
-    ) -> Result<Self::Value, MachineError> {
-        memory
-            .read_value_with_type::<CharType>(address.checked_add(1).ok_or(MachineError::Runtime)?)
+    ) -> Result<Self::Value, crate::MemoryError> {
+        Ok(memory.read_value_with_type::<CharType>(address)?)
     }
 
     fn descriptor(&self) -> &CalendarTypeDescriptor {
@@ -70,7 +70,7 @@ impl super::calendar_type::DecodeCalendarValue for CharType {
         &self,
         memory: &dyn Memory,
         address: crate::u14,
-    ) -> Result<Self::Value, MachineError> {
+    ) -> Result<Self::Value, crate::MemoryError> {
         Ok(Char {
             value:
                 <CharType as super::calendar_type::CalendarPrimitiveType<crate::u7>>::read_value(
@@ -81,15 +81,15 @@ impl super::calendar_type::DecodeCalendarValue for CharType {
 }
 
 impl TryFrom<CalendarTypeDescriptor> for CharType {
-    type Error = MachineError;
+    type Error = crate::MemoryError;
     fn try_from(value: CalendarTypeDescriptor) -> Result<Self, Self::Error> {
         if value.is_char() {
             Ok(Self)
         } else {
-            Err(MachineError::TypeMismatch {
+            Err(crate::MemoryError::Type(crate::TypeError::Mismatch {
                 expected_type: CalendarTypeDescriptor::Char,
                 actual_type: value,
-            })
+            }))
         }
     }
 }
@@ -117,10 +117,10 @@ impl CalendarValue for Char {
         &self,
         memory: &mut dyn Memory,
         address: crate::u14,
-    ) -> Result<(), MachineError> {
-        <CharType as super::calendar_type::CalendarPrimitiveType<crate::u7>>::write_value(
-            memory, address, self.value,
-        )
+    ) -> Result<(), crate::MemoryError> {
+        Ok(<CharType as super::calendar_type::CalendarPrimitiveType<
+            crate::u7,
+        >>::write_value(memory, address, self.value)?)
     }
 }
 

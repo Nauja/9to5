@@ -1,5 +1,5 @@
 use super::calendar_type::CalendarType;
-use crate::{CalendarTypeDescriptor, CalendarValue, MachineError, Memory};
+use crate::{CalendarTypeDescriptor, CalendarValue, Memory};
 use core::ops::Not;
 use nineto5_core::u14;
 
@@ -10,20 +10,19 @@ impl super::calendar_type::CalendarPrimitiveType<u14> for LabelType {
         memory: &mut M,
         address: u14,
         value: u14,
-    ) -> Result<(), MachineError> {
-        memory
-            .write_ram_bytes(
-                address,
-                &[
-                    (value & 0x7f) as crate::u7,
-                    ((value >> 7) & 0x7f) as crate::u7,
-                ],
-            )
-            .map_err(MachineError::Memory)
+    ) -> Result<(), crate::MemoryError> {
+        memory.write_ram_bytes(
+            address,
+            &[
+                (value & 0x7f) as crate::u7,
+                ((value >> 7) & 0x7f) as crate::u7,
+            ],
+        )?;
+        Ok(())
     }
 
-    fn read_value<M: Memory + ?Sized>(memory: &M, address: u14) -> Result<u14, MachineError> {
-        memory.read_ram_word(address).map_err(MachineError::Memory)
+    fn read_value<M: Memory + ?Sized>(memory: &M, address: u14) -> Result<u14, crate::MemoryError> {
+        Ok(memory.read_ram_word(address)?)
     }
 }
 
@@ -53,7 +52,7 @@ impl super::calendar_type::DecodeCalendarValue for LabelType {
         &self,
         memory: &dyn Memory,
         address: crate::u14,
-    ) -> Result<Self::Value, MachineError> {
+    ) -> Result<Self::Value, crate::MemoryError> {
         Ok(Label {
             value:
                 <LabelType as super::calendar_type::CalendarPrimitiveType<crate::u14>>::read_value(
@@ -64,15 +63,15 @@ impl super::calendar_type::DecodeCalendarValue for LabelType {
 }
 
 impl TryFrom<CalendarTypeDescriptor> for LabelType {
-    type Error = MachineError;
+    type Error = crate::MemoryError;
     fn try_from(value: CalendarTypeDescriptor) -> Result<Self, Self::Error> {
         if value.is_label() {
             Ok(Self)
         } else {
-            Err(MachineError::TypeMismatch {
+            Err(crate::MemoryError::Type(crate::TypeError::Mismatch {
                 expected_type: CalendarTypeDescriptor::Label,
                 actual_type: value,
-            })
+            }))
         }
     }
 }
@@ -158,9 +157,11 @@ impl CalendarValue for Label {
         &self,
         memory: &mut dyn Memory,
         address: crate::u14,
-    ) -> Result<(), MachineError> {
-        <LabelType as super::calendar_type::CalendarPrimitiveType<u14>>::write_value(
-            memory, address, self.value,
+    ) -> Result<(), crate::MemoryError> {
+        Ok(
+            <LabelType as super::calendar_type::CalendarPrimitiveType<u14>>::write_value(
+                memory, address, self.value,
+            )?,
         )
     }
 }

@@ -1,7 +1,7 @@
 use core::fmt::{self, Write as FmtWrite};
 
 use super::calendar_type::CalendarType;
-use crate::{u14, CalendarTypeDescriptor, CalendarValue, MachineError, Memory, SourceMap};
+use crate::{u14, CalendarTypeDescriptor, CalendarValue, Memory, SourceMap};
 
 /// A view over a contiguous array payload in VM RAM.
 pub struct Array {
@@ -21,7 +21,7 @@ impl super::calendar_type::DecodeCalendarValue for ArrayType {
         &self,
         _memory: &dyn Memory,
         address: crate::u14,
-    ) -> Result<Self::Value, MachineError> {
+    ) -> Result<Self::Value, crate::MemoryError> {
         Ok(Array::new(*self, address))
     }
 }
@@ -38,15 +38,15 @@ impl From<ArrayType> for CalendarTypeDescriptor {
 }
 
 impl TryFrom<CalendarTypeDescriptor> for ArrayType {
-    type Error = MachineError;
+    type Error = crate::MemoryError;
     fn try_from(descriptor: CalendarTypeDescriptor) -> Result<Self, Self::Error> {
         if descriptor.array_element().is_some() {
             Ok(Self { descriptor })
         } else {
-            Err(MachineError::ExpectedTypeCategory {
-                expected: "an array type",
+            Err(crate::MemoryError::Type(crate::TypeError::ExpectedTag {
+                expected: crate::CalendarTypeTag::Array,
                 actual_type: descriptor,
-            })
+            }))
         }
     }
 }
@@ -155,13 +155,16 @@ impl CalendarValue for Array {
         output.write_char(']')
     }
 
-    fn encode_value_to(&self, memory: &mut dyn Memory, address: u14) -> Result<(), MachineError> {
-        memory
-            .copy_ram_range(
-                self.address,
-                address,
-                usize::from(self.array_type.descriptor.value_span),
-            )
-            .map_err(MachineError::Memory)
+    fn encode_value_to(
+        &self,
+        memory: &mut dyn Memory,
+        address: u14,
+    ) -> Result<(), crate::MemoryError> {
+        memory.copy_ram_range(
+            self.address,
+            address,
+            usize::from(self.array_type.descriptor.value_span),
+        )?;
+        Ok(())
     }
 }

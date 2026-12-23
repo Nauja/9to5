@@ -3,12 +3,12 @@ use std::fmt::{self, Write as FmtWrite};
 use std::sync::{Arc, Mutex};
 
 use nineto5_host::syscall::{
-    BcdCustomTypeRegistry, BuiltinSyscallHandler, BuiltinSyscallHandlerBuilder, NullGpioService,
+    BcdCustomTypeRegistry, HostSyscallHandler, HostSyscallHandlerBuilder, NullGpioService,
     StdReadService, StdTimeService, WritePrintService, WritePrintServiceBuilder,
 };
 use nineto5_lang::SourceMap;
 
-pub(crate) type CliSyscallHandler<R, W> = BuiltinSyscallHandler<
+pub(crate) type CliSyscallHandler<R, W> = HostSyscallHandler<
     WritePrintService<W, BcdCustomTypeRegistry>,
     StdReadService<R>,
     NullGpioService,
@@ -30,7 +30,7 @@ where
         .source_map(source_map)
         .build()
         .expect("CLI print service has a writer and type registry");
-    BuiltinSyscallHandlerBuilder::default()
+    HostSyscallHandlerBuilder::default()
         .print_service(print_service)
         .read_service(StdReadService::new(reader))
         .gpio_service(NullGpioService)

@@ -1,5 +1,5 @@
 use super::calendar_type::CalendarType;
-use crate::{CalendarTypeDescriptor, CalendarValue, MachineError, Memory};
+use crate::{CalendarTypeDescriptor, CalendarValue, Memory, TypedMemory};
 use core::ops::Not;
 use nineto5_core::{decode_i7, i7};
 
@@ -10,25 +10,23 @@ impl super::calendar_type::CalendarPrimitiveType<crate::i7> for I7Type {
         memory: &mut M,
         address: crate::u14,
         value: crate::i7,
-    ) -> Result<(), MachineError> {
+    ) -> Result<(), crate::MemoryError> {
         if !(-64..=63).contains(&value) {
-            return Err(MachineError::InvalidPrimitiveValue {
-                type_tag: crate::types::CalendarTypeTag::I7,
-            });
+            return Err(crate::MemoryError::Type(
+                crate::TypeError::InvalidPrimitiveValue {
+                    type_tag: crate::types::CalendarTypeTag::I7,
+                },
+            ));
         }
-        memory
-            .write_ram_byte(address, nineto5_core::encode_i7(value))
-            .map_err(MachineError::Memory)
+        memory.write_ram_byte(address, nineto5_core::encode_i7(value))?;
+        Ok(())
     }
 
     fn read_value<M: Memory + ?Sized>(
         memory: &M,
         address: crate::u14,
-    ) -> Result<crate::i7, MachineError> {
-        memory
-            .read_ram_byte(address)
-            .map(decode_i7)
-            .map_err(MachineError::Memory)
+    ) -> Result<crate::i7, crate::MemoryError> {
+        Ok(decode_i7(memory.read_ram_byte(address)?))
     }
 }
 
@@ -52,12 +50,10 @@ impl super::calendar_type::DecodeCalendarValue for I7Type {
     fn decode_type_from<M: Memory>(
         memory: &M,
         address: crate::u14,
-    ) -> Result<Self::Value, MachineError> {
-        memory
-            .read_primitive_with_type::<super::I7>(
-                address.checked_add(1).ok_or(MachineError::Runtime)?,
-            )
-            .map(I7::from)
+    ) -> Result<Self::Value, crate::MemoryError> {
+        Ok(memory
+            .read_primitive_with_type::<super::I7>(address)
+            .map(I7::from)?)
     }
 
     fn descriptor(&self) -> &CalendarTypeDescriptor {
@@ -68,7 +64,7 @@ impl super::calendar_type::DecodeCalendarValue for I7Type {
         &self,
         memory: &dyn Memory,
         address: crate::u14,
-    ) -> Result<Self::Value, MachineError> {
+    ) -> Result<Self::Value, crate::MemoryError> {
         Ok(I7 {
             value: <I7Type as super::calendar_type::CalendarPrimitiveType<crate::i7>>::read_value(
                 memory, address,
@@ -78,15 +74,15 @@ impl super::calendar_type::DecodeCalendarValue for I7Type {
 }
 
 impl TryFrom<CalendarTypeDescriptor> for I7Type {
-    type Error = MachineError;
+    type Error = crate::MemoryError;
     fn try_from(value: CalendarTypeDescriptor) -> Result<Self, Self::Error> {
         if value.is_i7() {
             Ok(Self)
         } else {
-            Err(MachineError::TypeMismatch {
+            Err(crate::MemoryError::Type(crate::TypeError::Mismatch {
                 expected_type: CalendarTypeDescriptor::I7,
                 actual_type: value,
-            })
+            }))
         }
     }
 }
@@ -114,10 +110,10 @@ impl CalendarValue for I7 {
         &self,
         memory: &mut dyn Memory,
         address: crate::u14,
-    ) -> Result<(), MachineError> {
-        <I7Type as super::calendar_type::CalendarPrimitiveType<crate::i7>>::write_value(
-            memory, address, self.value,
-        )
+    ) -> Result<(), crate::MemoryError> {
+        Ok(<I7Type as super::calendar_type::CalendarPrimitiveType<
+            crate::i7,
+        >>::write_value(memory, address, self.value)?)
     }
 }
 

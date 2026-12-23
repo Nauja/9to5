@@ -1,10 +1,11 @@
 use nineto5_host::syscall::{
-    BcdType, BuiltinSyscallHandlerBuilder, NullGpioService, NullPrintService, NullReadService,
+    BcdType, HostSyscallHandlerBuilder, NullGpioService, NullPrintService, NullReadService,
     Syscall, TimeService,
 };
+use nineto5_host::HostMachine;
 use nineto5_lang::{
-    Calendar32k, CalendarRecordType, CalendarTypeDescriptor, Machine, MachineError, MachineOptions,
-    ReturnFrame, Stack, SyscallFlow,
+    Calendar32k, CalendarRecordType, CalendarTypeDescriptor, ExecutionError, MachineError,
+    MachineOptions, ReturnFrame, Stack, SyscallFlow,
 };
 
 fn host_calendar() -> Calendar32k {
@@ -33,11 +34,12 @@ impl TimeService for FixedMillis {
 
 #[test]
 fn datatype_shelves_the_data_pointer_type() {
-    let mut machine = Machine::from_bytecode_calendar(host_calendar(), MachineOptions);
+    let mut machine =
+        HostMachine::from_bytecode_calendar_with_return_frame(host_calendar(), MachineOptions);
     machine
         .frame
         .set_data_pointer_type(CalendarTypeDescriptor::U14);
-    let handler = BuiltinSyscallHandlerBuilder::default()
+    let handler = HostSyscallHandlerBuilder::default()
         .print_service(NullPrintService)
         .read_service(NullReadService)
         .gpio_service(NullGpioService)
@@ -66,8 +68,11 @@ fn millis_returns_low_then_high_and_wraps_at_28_bits() {
         (0x1234567, 0x48d, 0x567),
         ((1 << 28) + 0x4001, 1, 1),
     ] {
-        let mut machine = Machine::from_bytecode_calendar(host_calendar(), MachineOptions);
-        let handler = BuiltinSyscallHandlerBuilder::default()
+        let mut machine = HostMachine::from_bytecode_calendar_with_return_frame(
+            host_calendar(),
+            MachineOptions,
+        );
+        let handler = HostSyscallHandlerBuilder::default()
             .print_service(NullPrintService)
             .read_service(NullReadService)
             .gpio_service(NullGpioService)
@@ -90,8 +95,9 @@ fn millis_returns_low_then_high_and_wraps_at_28_bits() {
         );
     }
 
-    let mut machine = Machine::from_bytecode_calendar(host_calendar(), MachineOptions);
-    let handler = BuiltinSyscallHandlerBuilder::default()
+    let mut machine =
+        HostMachine::from_bytecode_calendar_with_return_frame(host_calendar(), MachineOptions);
+    let handler = HostSyscallHandlerBuilder::default()
         .print_service(NullPrintService)
         .read_service(NullReadService)
         .gpio_service(NullGpioService)
@@ -100,7 +106,7 @@ fn millis_returns_low_then_high_and_wraps_at_28_bits() {
         .unwrap();
     assert!(matches!(
         handler.dispatch(Syscall::Millis.id(), 0, &mut machine),
-        Err(MachineError::Runtime)
+        Err(MachineError::Execution(ExecutionError::Syscall { .. }))
     ));
 }
 
@@ -114,8 +120,9 @@ fn time_pushes_bcd_record_with_second_minute_hour_fields() {
             CalendarTypeDescriptor::Record(CalendarRecordType::Custom(1), 3).with_indices(9, 9),
         )
         .unwrap();
-    let mut machine = Machine::from_bytecode_calendar(calendar, MachineOptions);
-    let handler = BuiltinSyscallHandlerBuilder::default()
+    let mut machine =
+        HostMachine::from_bytecode_calendar_with_return_frame(calendar, MachineOptions);
+    let handler = HostSyscallHandlerBuilder::default()
         .print_service(NullPrintService)
         .read_service(NullReadService)
         .gpio_service(NullGpioService)
@@ -131,7 +138,7 @@ fn time_pushes_bcd_record_with_second_minute_hour_fields() {
     let bcd = machine.peek_value::<BcdType>().unwrap();
     assert_eq!([bcd.second, bcd.minute, bcd.hour], [0x59, 0x45, 0x23]);
 
-    let unavailable = BuiltinSyscallHandlerBuilder::default()
+    let unavailable = HostSyscallHandlerBuilder::default()
         .print_service(NullPrintService)
         .read_service(NullReadService)
         .gpio_service(NullGpioService)
@@ -140,6 +147,6 @@ fn time_pushes_bcd_record_with_second_minute_hour_fields() {
         .unwrap();
     assert!(matches!(
         unavailable.dispatch(Syscall::Time.id(), 0, &mut machine),
-        Err(MachineError::Runtime)
+        Err(MachineError::Execution(ExecutionError::Syscall { .. }))
     ));
 }

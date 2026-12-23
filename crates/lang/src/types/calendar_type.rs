@@ -1,5 +1,8 @@
 use super::descriptor::{CalendarRecordType, CalendarTypeTag};
-use crate::{u14, CalendarTypeDescriptor, CalendarValue, MachineError, Memory, SourceMap};
+use crate::{
+    u14, CalendarTypeDescriptor, CalendarValue, Memory, MemoryError, SourceMap, TypeError,
+    TypedMemory,
+};
 
 /// Type marker used to describe and format calendar values.
 pub trait CalendarType {
@@ -14,7 +17,7 @@ pub trait CalendarType {
 
     /// Convert a calendar value into this type's host value when the value
     /// types define that conversion.
-    fn cast<V>(&self, other: &V) -> Result<Self::Value, MachineError>
+    fn cast<V>(&self, other: &V) -> Result<Self::Value, TypeError>
     where
         Self: Sized,
         V: CalendarValue + Clone,
@@ -169,25 +172,27 @@ pub trait CalendarPrimitiveType<T>:
         memory: &mut M,
         address: u14,
         value: T,
-    ) -> Result<(), MachineError>;
+    ) -> Result<(), crate::MemoryError>;
 
-    fn read_value<M: Memory + ?Sized>(memory: &M, address: u14) -> Result<T, MachineError>;
+    fn read_value<M: Memory + ?Sized>(memory: &M, address: u14) -> Result<T, crate::MemoryError>;
 }
 
 /// Decodes the payload of a concrete calendar type into its host value.
-pub trait DecodeCalendarValue: TryFrom<CalendarTypeDescriptor, Error = MachineError> {
+pub trait DecodeCalendarValue: TryFrom<CalendarTypeDescriptor, Error = MemoryError> {
     type Value: crate::CalendarValue;
 
     fn descriptor(&self) -> &CalendarTypeDescriptor;
 
-    /// Decode a serialized value, including its type-index cell. The memory
-    /// validates the descriptor and dispatches to `decode_value_from`.
-    fn decode_type_from<M: Memory>(memory: &M, address: u14) -> Result<Self::Value, MachineError>
+    /// Decode a value from its payload address. The memory validates the
+    /// type-index cell immediately before the payload.
+    fn decode_type_from<M: Memory>(
+        memory: &M,
+        address: u14,
+    ) -> Result<Self::Value, crate::MemoryError>
     where
         Self: Sized,
     {
-        let payload_address = address.checked_add(1).ok_or(MachineError::Runtime)?;
-        memory.read_value_with_type::<Self>(payload_address)
+        Ok(memory.read_value_with_type::<Self>(address)?)
     }
 
     /// Decode the payload after the type-index cell.
@@ -195,7 +200,7 @@ pub trait DecodeCalendarValue: TryFrom<CalendarTypeDescriptor, Error = MachineEr
         &self,
         memory: &dyn Memory,
         address: u14,
-    ) -> Result<Self::Value, MachineError>;
+    ) -> Result<Self::Value, crate::MemoryError>;
 }
 
 impl<T: DecodeCalendarValue> CalendarType for T {
@@ -244,7 +249,7 @@ pub trait CalendarCustomTypeRegistry {
         tag: CalendarTypeTag,
         memory: &dyn Memory,
         address: u14,
-    ) -> Result<alloc::boxed::Box<dyn crate::CalendarValue>, MachineError>;
+    ) -> Result<alloc::boxed::Box<dyn crate::CalendarValue>, MemoryError>;
 }
 
 /// Registry used when a host has not installed any custom types.
@@ -261,8 +266,8 @@ impl CalendarCustomTypeRegistry for EmptyCalendarCustomTypeRegistry {
         _tag: CalendarTypeTag,
         _memory: &dyn Memory,
         _address: u14,
-    ) -> Result<alloc::boxed::Box<dyn crate::CalendarValue>, MachineError> {
-        Err(MachineError::Runtime)
+    ) -> Result<alloc::boxed::Box<dyn crate::CalendarValue>, MemoryError> {
+        Err(MemoryError::Unavailable)
     }
 }
 

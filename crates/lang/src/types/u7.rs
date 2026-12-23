@@ -1,5 +1,5 @@
 use super::calendar_type::CalendarType;
-use crate::{CalendarTypeDescriptor, CalendarValue, MachineError, Memory};
+use crate::{CalendarTypeDescriptor, CalendarValue, Memory, TypedMemory};
 use core::ops::Not;
 
 impl super::calendar_type::CalendarPrimitiveType<crate::u7> for U7Type {
@@ -9,28 +9,29 @@ impl super::calendar_type::CalendarPrimitiveType<crate::u7> for U7Type {
         memory: &mut M,
         address: crate::u14,
         value: crate::u7,
-    ) -> Result<(), MachineError> {
+    ) -> Result<(), crate::MemoryError> {
         if value > crate::U7_MAX {
-            return Err(MachineError::InvalidPrimitiveValue {
-                type_tag: crate::types::CalendarTypeTag::U7,
-            });
+            return Err(crate::MemoryError::Type(
+                crate::TypeError::InvalidPrimitiveValue {
+                    type_tag: crate::types::CalendarTypeTag::U7,
+                },
+            ));
         }
-        memory
-            .write_ram_byte(address, value)
-            .map_err(MachineError::Memory)
+        memory.write_ram_byte(address, value)?;
+        Ok(())
     }
 
     fn read_value<M: Memory + ?Sized>(
         memory: &M,
         address: crate::u14,
-    ) -> Result<crate::u7, MachineError> {
-        let value = memory
-            .read_ram_byte(address)
-            .map_err(MachineError::Memory)?;
+    ) -> Result<crate::u7, crate::MemoryError> {
+        let value = memory.read_ram_byte(address)?;
         if value > crate::U7_MAX {
-            return Err(MachineError::InvalidPrimitiveValue {
-                type_tag: crate::types::CalendarTypeTag::U7,
-            });
+            return Err(crate::MemoryError::Type(
+                crate::TypeError::InvalidPrimitiveValue {
+                    type_tag: crate::types::CalendarTypeTag::U7,
+                },
+            ));
         }
         Ok(value)
     }
@@ -56,12 +57,10 @@ impl super::calendar_type::DecodeCalendarValue for U7Type {
     fn decode_type_from<M: Memory>(
         memory: &M,
         address: crate::u14,
-    ) -> Result<Self::Value, MachineError> {
-        memory
-            .read_primitive_with_type::<super::U7>(
-                address.checked_add(1).ok_or(MachineError::Runtime)?,
-            )
-            .map(U7::from)
+    ) -> Result<Self::Value, crate::MemoryError> {
+        Ok(memory
+            .read_primitive_with_type::<super::U7>(address)
+            .map(U7::from)?)
     }
 
     fn descriptor(&self) -> &CalendarTypeDescriptor {
@@ -72,7 +71,7 @@ impl super::calendar_type::DecodeCalendarValue for U7Type {
         &self,
         memory: &dyn Memory,
         address: crate::u14,
-    ) -> Result<Self::Value, MachineError> {
+    ) -> Result<Self::Value, crate::MemoryError> {
         Ok(U7 {
             value: <U7Type as super::calendar_type::CalendarPrimitiveType<crate::u7>>::read_value(
                 memory, address,
@@ -82,15 +81,15 @@ impl super::calendar_type::DecodeCalendarValue for U7Type {
 }
 
 impl TryFrom<CalendarTypeDescriptor> for U7Type {
-    type Error = MachineError;
+    type Error = crate::MemoryError;
     fn try_from(value: CalendarTypeDescriptor) -> Result<Self, Self::Error> {
         if value.is_u7() {
             Ok(Self)
         } else {
-            Err(MachineError::TypeMismatch {
+            Err(crate::MemoryError::Type(crate::TypeError::Mismatch {
                 expected_type: CalendarTypeDescriptor::U7,
                 actual_type: value,
-            })
+            }))
         }
     }
 }
@@ -118,12 +117,12 @@ impl CalendarValue for U7 {
         &self,
         memory: &mut dyn Memory,
         address: crate::u14,
-    ) -> Result<(), MachineError> {
-        <U7Type as super::calendar_type::CalendarPrimitiveType<crate::u7>>::write_value(
-            memory,
-            address,
-            self.value as crate::u7,
-        )
+    ) -> Result<(), crate::MemoryError> {
+        Ok(<U7Type as super::calendar_type::CalendarPrimitiveType<
+            crate::u7,
+        >>::write_value(
+            memory, address, self.value as crate::u7
+        )?)
     }
 }
 

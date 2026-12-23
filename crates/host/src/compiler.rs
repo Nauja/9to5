@@ -193,6 +193,14 @@ pub fn builtin_syscall_mapping() -> SyscallMapping {
         vec![consumes(&[T::U7])],
         none,
     );
+    add(
+        "i2cselect",
+        S::I2cSelect,
+        vec![consumes(&[T::U7]), consumes(&[T::U14])],
+        none,
+    );
+    add("i2cread", S::I2cRead, vec![], &[T::U14]);
+    add("i2cwrite", S::I2cWrite, vec![consumes(&[T::U14])], none);
     add("sleep", S::Sleep, vec![consumes(&[T::U14])], none);
     // The syscall contract uses the BCD host tag, not SCK's local record ID.
     add(
@@ -277,6 +285,11 @@ fn document_builtin_inputs(
             ("pin", "Seven-bit GPIO pin number to update."),
         ],
         "gpiorelease" => &[("pin", "Seven-bit GPIO pin to release back to input mode.")],
+        "i2cselect" => &[
+            ("device_address", "Seven-bit I²C device address."),
+            ("bus", "I²C bus index to select."),
+        ],
+        "i2cwrite" => &[("value", "Byte value from 0 through 255 to write.")],
         "sleep" => &[("duration", "Delay duration in milliseconds.")],
         "div" => &[
             ("dividend", "Integer value to divide."),

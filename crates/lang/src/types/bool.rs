@@ -1,5 +1,5 @@
 use super::calendar_type::CalendarType;
-use crate::{CalendarTypeDescriptor, CalendarValue, MachineError, Memory};
+use crate::{CalendarTypeDescriptor, CalendarValue, Memory, TypedMemory};
 use core::ops::Not;
 
 impl super::calendar_type::CalendarPrimitiveType<bool> for BoolType {
@@ -9,25 +9,23 @@ impl super::calendar_type::CalendarPrimitiveType<bool> for BoolType {
         memory: &mut M,
         address: crate::u14,
         value: bool,
-    ) -> Result<(), MachineError> {
-        memory
-            .write_ram_byte(address, crate::u7::from(value))
-            .map_err(MachineError::Memory)
+    ) -> Result<(), crate::MemoryError> {
+        memory.write_ram_byte(address, crate::u7::from(value))?;
+        Ok(())
     }
 
     fn read_value<M: Memory + ?Sized>(
         memory: &M,
         address: crate::u14,
-    ) -> Result<bool, MachineError> {
-        match memory
-            .read_ram_byte(address)
-            .map_err(MachineError::Memory)?
-        {
+    ) -> Result<bool, crate::MemoryError> {
+        match memory.read_ram_byte(address)? {
             0 => Ok(false),
             1 => Ok(true),
-            _ => Err(MachineError::InvalidPrimitiveValue {
-                type_tag: crate::types::CalendarTypeTag::Bool,
-            }),
+            _ => Err(crate::MemoryError::Type(
+                crate::TypeError::InvalidPrimitiveValue {
+                    type_tag: crate::types::CalendarTypeTag::Bool,
+                },
+            )),
         }
     }
 }
@@ -52,12 +50,10 @@ impl super::calendar_type::DecodeCalendarValue for BoolType {
     fn decode_type_from<M: Memory>(
         memory: &M,
         address: crate::u14,
-    ) -> Result<Self::Value, MachineError> {
-        memory
-            .read_primitive_with_type::<super::Bool>(
-                address.checked_add(1).ok_or(MachineError::Runtime)?,
-            )
-            .map(Bool::from)
+    ) -> Result<Self::Value, crate::MemoryError> {
+        Ok(memory
+            .read_primitive_with_type::<super::Bool>(address)
+            .map(Bool::from)?)
     }
 
     fn descriptor(&self) -> &CalendarTypeDescriptor {
@@ -68,7 +64,7 @@ impl super::calendar_type::DecodeCalendarValue for BoolType {
         &self,
         memory: &dyn Memory,
         address: crate::u14,
-    ) -> Result<Self::Value, MachineError> {
+    ) -> Result<Self::Value, crate::MemoryError> {
         Ok(Bool {
             value: <BoolType as super::calendar_type::CalendarPrimitiveType<bool>>::read_value(
                 memory, address,
@@ -78,15 +74,15 @@ impl super::calendar_type::DecodeCalendarValue for BoolType {
 }
 
 impl TryFrom<CalendarTypeDescriptor> for BoolType {
-    type Error = MachineError;
+    type Error = crate::MemoryError;
     fn try_from(value: CalendarTypeDescriptor) -> Result<Self, Self::Error> {
         if value.is_bool() {
             Ok(Self)
         } else {
-            Err(MachineError::TypeMismatch {
+            Err(crate::MemoryError::Type(crate::TypeError::Mismatch {
                 expected_type: CalendarTypeDescriptor::Bool,
                 actual_type: value,
-            })
+            }))
         }
     }
 }
@@ -114,10 +110,10 @@ impl CalendarValue for Bool {
         &self,
         memory: &mut dyn Memory,
         address: crate::u14,
-    ) -> Result<(), MachineError> {
-        <BoolType as super::calendar_type::CalendarPrimitiveType<bool>>::write_value(
-            memory, address, self.value,
-        )
+    ) -> Result<(), crate::MemoryError> {
+        Ok(<BoolType as super::calendar_type::CalendarPrimitiveType<
+            bool,
+        >>::write_value(memory, address, self.value)?)
     }
 }
 

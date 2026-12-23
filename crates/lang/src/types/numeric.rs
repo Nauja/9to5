@@ -3,7 +3,7 @@ use super::{
     BoolType, CalendarPrimitiveValue, CharType, F14Type, I14Type, I7Type, Label, Primitive, Type,
     U14Type, U7Type,
 };
-use crate::{CalendarType, CalendarTypeDescriptor, CalendarValue, MachineError, Memory};
+use crate::{CalendarType, CalendarTypeDescriptor, CalendarValue, Memory};
 use core::ops::{
     Add, AddAssign, BitAnd, BitAndAssign, BitOr, BitOrAssign, BitXor, BitXorAssign, Div, DivAssign,
     Mul, MulAssign, Not, Rem, RemAssign, Shl, Shr, Sub, SubAssign,
@@ -35,7 +35,7 @@ impl From<NumericType> for CalendarTypeDescriptor {
 }
 
 impl TryFrom<CalendarTypeDescriptor> for NumericType {
-    type Error = MachineError;
+    type Error = crate::MemoryError;
 
     fn try_from(value: CalendarTypeDescriptor) -> Result<Self, Self::Error> {
         if matches!(
@@ -51,10 +51,10 @@ impl TryFrom<CalendarTypeDescriptor> for NumericType {
         ) {
             Ok(Self { descriptor: value })
         } else {
-            Err(MachineError::ExpectedTypeCategory {
-                expected: "a numeric type",
+            Err(crate::MemoryError::Type(crate::TypeError::ExpectedTag {
+                expected: crate::CalendarTypeTag::U14,
                 actual_type: value,
-            })
+            }))
         }
     }
 }
@@ -69,7 +69,7 @@ impl super::calendar_type::DecodeCalendarValue for NumericType {
         &self,
         memory: &dyn Memory,
         address: crate::u14,
-    ) -> Result<Self::Value, MachineError> {
+    ) -> Result<Self::Value, crate::MemoryError> {
         let value = match self.descriptor.tag() {
             CalendarTypeTag::Bool => Numeric::Bool(BoolType.decode_value_from(memory, address)?),
             CalendarTypeTag::Char => Numeric::Char(CharType.decode_value_from(memory, address)?),
@@ -82,10 +82,10 @@ impl super::calendar_type::DecodeCalendarValue for NumericType {
             CalendarTypeTag::I14 => Numeric::I14(I14Type.decode_value_from(memory, address)?),
             CalendarTypeTag::F14 => Numeric::F14(F14Type.decode_value_from(memory, address)?),
             _ => {
-                return Err(MachineError::ExpectedTypeCategory {
-                    expected: "a numeric type",
+                return Err(crate::MemoryError::Type(crate::TypeError::ExpectedTag {
+                    expected: crate::CalendarTypeTag::U14,
                     actual_type: self.descriptor,
-                })
+                }))
             }
         };
         Ok(value)
@@ -99,14 +99,14 @@ impl super::calendar_type::CalendarPrimitiveType<u14> for NumericType {
         memory: &mut M,
         address: crate::u14,
         value: u14,
-    ) -> Result<(), MachineError> {
+    ) -> Result<(), crate::MemoryError> {
         U14Type::write_value(memory, address, value)
     }
 
     fn read_value<M: Memory + ?Sized>(
         memory: &M,
         address: crate::u14,
-    ) -> Result<u14, MachineError> {
+    ) -> Result<u14, crate::MemoryError> {
         U14Type::read_value(memory, address)
     }
 }
@@ -210,7 +210,7 @@ impl super::calendar_value::CalendarPrimitiveValue for Numeric {
     type Scalar = u14;
     type Type = NumericType;
 
-    fn cast_to_numeric<C: CalendarType>(self, target: &C) -> Result<Numeric, MachineError> {
+    fn cast_to_numeric<C: CalendarType>(self, target: &C) -> Result<Numeric, crate::TypeError> {
         let source_type = *self.calendar_type().descriptor();
         let destination_type = *target.descriptor();
         if source_type.tag() == destination_type.tag() {
@@ -233,14 +233,14 @@ impl super::calendar_value::CalendarPrimitiveValue for Numeric {
             CalendarTypeTag::Type | CalendarTypeTag::Pointer => {
                 Ok(Self::from(super::U14::from(self)))
             }
-            _ => Err(MachineError::InvalidTypeCast {
+            _ => Err(crate::TypeError::InvalidCast {
                 source_type,
                 destination_type,
             }),
         }
     }
 
-    fn cast_to_primitive<C: CalendarType>(self, target: &C) -> Result<Primitive, MachineError> {
+    fn cast_to_primitive<C: CalendarType>(self, target: &C) -> Result<Primitive, crate::TypeError> {
         self.cast_to_numeric(target).map(Primitive::from)
     }
 }
@@ -502,7 +502,7 @@ impl CalendarValue for Numeric {
         &self,
         memory: &mut dyn Memory,
         address: crate::u14,
-    ) -> Result<(), MachineError> {
+    ) -> Result<(), crate::MemoryError> {
         match self {
             Self::Bool(value) => value.encode_value_to(memory, address),
             Self::Char(value) => value.encode_value_to(memory, address),

@@ -11,11 +11,12 @@ use crate::types::{
     CalendarPrimitiveType, CalendarPrimitiveValue, CalendarType, CalendarTypeTag, CalendarValue,
     DecodeCalendarValue, Numeric, NumericType, Primitive, PrimitiveType, Ptr, PtrType, TypeType,
 };
-use crate::{CalendarTypeDescriptor, CalendarTypeIndex, Memory};
+use crate::{CalendarTypeDescriptor, CalendarTypeIndex, Memory, TypedMemory};
 #[cfg(test)]
 use alloc::string::String;
 use nineto5_core::{decode_i14, f14, u14, u7, CalendarDay, DataPointer, U14_MAX};
-use thiserror::Error;
+
+pub use crate::error::{HostError, MachineError, MachineStatus};
 
 /// A resolved label or record path, always pointing at a whole day.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -133,102 +134,6 @@ fn mask_for_width(width: u8) -> u14 {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum MachineStatus {
-    Running,
-    /// The machine reached a syscall and is waiting for its host to dispatch it.
-    DispatchRequired(u14),
-    /// The machine returned from its root and is waiting for host task handling.
-    TaskRootReturnRequired,
-    Paused,
-    WaitingForInput,
-    Halted,
-    Error(MachineError),
-}
-
-impl MachineStatus {
-    pub const fn error(self) -> Option<MachineError> {
-        match self {
-            Self::Error(error) => Some(error),
-            _ => None,
-        }
-    }
-}
-
-/// Stable, allocation-free errors retained by the machine after execution fails.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Error)]
-pub enum MachineError {
-    #[error("instruction memory ended before a return")]
-    InstructionMemoryEnded,
-    #[error("instruction address overflow")]
-    InstructionAddressOverflow,
-    #[error("stack overflow")]
-    StackOverflow,
-    #[error("return stack overflow")]
-    ReturnStackOverflow,
-    #[error("stack underflow")]
-    StackUnderflow,
-    #[error("type index {type_index} is too large for the available stack in unshelve as")]
-    UnshelveAsTypeTooLargeForStack { type_index: u14 },
-    #[error("syscall {id} failed")]
-    Syscall { id: u14 },
-    #[error("syscall {syscall_id} received invalid argument value {value}")]
-    InvalidSyscallArgument { syscall_id: u14, value: u14 },
-    #[error("unknown syscall {id}")]
-    UnknownSyscall { id: u14 },
-    #[error("syscall {syscall_id} expected {expected_type:?} on the stack, got {actual_type:?}")]
-    ExpectedTypeOnStack {
-        syscall_id: u14,
-        expected_type: CalendarTypeDescriptor,
-        actual_type: CalendarTypeDescriptor,
-    },
-    #[error("expected {expected_type:?}, got {actual_type:?}")]
-    TypeMismatch {
-        expected_type: CalendarTypeDescriptor,
-        actual_type: CalendarTypeDescriptor,
-    },
-    #[error("expected {expected}, got {actual_type:?}")]
-    ExpectedTypeCategory {
-        expected: &'static str,
-        actual_type: CalendarTypeDescriptor,
-    },
-    #[error("invalid {type_tag} value encoding")]
-    InvalidPrimitiveValue { type_tag: CalendarTypeTag },
-    #[error("cannot cast {source_type:?} to {destination_type:?}")]
-    InvalidTypeCast {
-        source_type: CalendarTypeDescriptor,
-        destination_type: CalendarTypeDescriptor,
-    },
-    #[error(transparent)]
-    Memory(MemoryError),
-    #[error("typed value has an invalid size")]
-    InvalidValueSize,
-    #[error("unknown calendar type index {0}")]
-    InvalidTypeIndex(CalendarTypeIndex),
-    #[error("unknown label index {index}")]
-    UnknownLabelIndex { index: u14 },
-    #[error("invalid instruction encoding")]
-    InvalidInstructionEncoding,
-    #[error("invalid record path")]
-    InvalidRecordPath,
-    #[error("array index {index} is outside 0..{length}")]
-    ArrayIndexOutOfBounds { index: i32, length: u14 },
-    #[error("record path address overflow")]
-    RecordPathAddressOverflow,
-    #[error("record path array offset overflow")]
-    RecordPathArrayOffsetOverflow,
-    #[error("record path address is outside memory")]
-    RecordPathAddressOutsideMemory,
-    #[error("control transfer target is not an instruction label")]
-    InvalidControlTransferTarget,
-    #[error("on cannot target a label with instructions")]
-    InvalidDataPointerTarget,
-    #[error("invalid machine execution state")]
-    InvalidExecutionState,
-    #[error("runtime error")]
-    Runtime,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SyscallFlow {
     Advance,
     Keep,
@@ -251,7 +156,9 @@ pub enum CombineOp {
 
 /// State a frame must preserve while a nested call is running. Hosts may add
 /// their own data to a frame, but these accessors are required by the machine.
-pub trait ReturnFrame: Clone + Default {
+/// `Any` lets host-side syscall adapters inspect optional host-specific frame
+/// state without adding device concepts to the language runtime.
+pub trait ReturnFrame: Clone + Default + core::any::Any {
     fn instruction_pointer(&self) -> u14;
     fn set_instruction_pointer(&mut self, value: u14);
 
@@ -343,11 +250,12 @@ pub struct Machine<
     M: Memory,
     F: ReturnFrame = DefaultReturnFrame,
     S: ReturnStack<F> = ReturnStackArray<F, RETURN_STACK_CAPACITY>,
+    E: HostError = core::convert::Infallible,
 > {
     /// Kept private so callers interact with the backend through `Machine`'s
     /// `Memory` implementation.
     memory: M,
-    pub status: MachineStatus,
+    pub status: MachineStatus<E>,
     #[cfg(feature = "source-map")]
     pub steps: u64,
     pub blocked: bool,
@@ -379,7 +287,7 @@ fn initial_frame<F: ReturnFrame>(instruction_pointer: u14) -> F {
     frame
 }
 
-impl<M: Memory, F: ReturnFrame, S: ReturnStack<F> + Default> Machine<M, F, S> {
+impl<M: Memory, F: ReturnFrame, S: ReturnStack<F> + Default, E: HostError> Machine<M, F, S, E> {
     pub fn from_bytecode_calendar_with_return_frame(memory: M, _options: MachineOptions) -> Self {
         let pc = u14::from(memory.start_address());
         let stack_pointer = memory.stack_pointer_start();
@@ -455,7 +363,7 @@ impl<M: Memory>
     }
 }
 
-impl<M: Memory, F: ReturnFrame, S: ReturnStack<F> + Default> Machine<M, F, S> {
+impl<M: Memory, F: ReturnFrame, S: ReturnStack<F> + Default, E: HostError> Machine<M, F, S, E> {
     /// Run until the program blocks, halts, fails, or reaches a host syscall.
     /// A [`MachineStatus::DispatchRequired`] result must be serviced by the
     /// host before execution can continue.
@@ -478,12 +386,14 @@ impl<M: Memory, F: ReturnFrame, S: ReturnStack<F> + Default> Machine<M, F, S> {
 
     /// Enter a label as a nested call, saving the current execution state for `return`.
     /// Hosts use this to run lifecycle callbacks without emitting a call instruction.
-    pub fn consult_label(&mut self, index: u14) -> Result<(), MachineError> {
-        let target = self
-            .get_label(index)
-            .map_err(|_| MachineError::UnknownLabelIndex { index })?;
+    pub fn consult_label(&mut self, index: u14) -> Result<(), MachineError<E>> {
+        let target = self.get_label(index).map_err(|_| {
+            MachineError::<E>::Execution(crate::ExecutionError::UnknownLabelIndex { index })
+        })?;
         if !self.is_label_type(target.kind) {
-            return Err(MachineError::InvalidControlTransferTarget);
+            return Err(MachineError::<E>::Execution(
+                crate::ExecutionError::InvalidControlTransferTarget,
+            ));
         }
         let target_pc = u14::from(target.day);
         let mut frame = self.frame.clone();
@@ -516,9 +426,9 @@ impl<M: Memory, F: ReturnFrame, S: ReturnStack<F> + Default> Machine<M, F, S> {
 
     /// Pop the syscall argument count shelved by a compiled dispatch. The
     /// count includes arguments represented by `unshelve`.
-    pub fn pop_syscall_argument_count(&mut self) -> Result<u7, MachineError> {
+    pub fn pop_syscall_argument_count(&mut self) -> Result<u7, MachineError<E>> {
         let count: u14 = self.pop_numeric()?.into();
-        u7::try_from(count).map_err(|_| MachineError::InvalidInstructionEncoding)
+        u7::try_from(count).map_err(|_| MachineError::Decode(crate::DecodeError::InvalidInstructionEncoding))
     }
 
     /// Apply the host handler's result for the syscall currently pending.
@@ -526,15 +436,17 @@ impl<M: Memory, F: ReturnFrame, S: ReturnStack<F> + Default> Machine<M, F, S> {
     pub fn complete_pending_syscall(
         &mut self,
         id: u14,
-        result: Result<Option<SyscallFlow>, MachineError>,
-    ) -> Result<(), MachineError> {
+        result: Result<Option<SyscallFlow>, MachineError<E>>,
+    ) -> Result<(), MachineError<E>> {
         if self.status != MachineStatus::DispatchRequired(id)
             && !matches!(
                 self.status,
                 MachineStatus::Paused | MachineStatus::WaitingForInput
             )
         {
-            return Err(MachineError::InvalidExecutionState);
+            return Err(MachineError::<E>::Execution(
+                crate::ExecutionError::InvalidExecutionState,
+            ));
         }
         // A builtin may have changed the status while the host handler ran
         // (for example, `break` sets Paused). Clear only the pending marker.
@@ -543,17 +455,16 @@ impl<M: Memory, F: ReturnFrame, S: ReturnStack<F> + Default> Machine<M, F, S> {
         }
         let flow = result
             .map_err(|error| match error {
-                mismatch @ MachineError::StackOverflow => mismatch,
-                mismatch @ MachineError::StackUnderflow => mismatch,
-                mismatch @ MachineError::InvalidSyscallArgument { .. } => mismatch,
-                mismatch @ MachineError::ExpectedTypeOnStack { .. } => mismatch,
-                mismatch @ MachineError::TypeMismatch { .. } => mismatch,
-                mismatch @ MachineError::ExpectedTypeCategory { .. } => mismatch,
-                mismatch @ MachineError::InvalidPrimitiveValue { .. } => mismatch,
-                mismatch @ MachineError::InvalidTypeCast { .. } => mismatch,
-                _ => MachineError::Syscall { id },
+                host @ MachineError::<E>::Host(_) => host,
+                mismatch @ MachineError::<E>::Type(_) => mismatch,
+                mismatch @ MachineError::<E>::Stack(crate::StackError::Type(_)) => mismatch,
+                _ => MachineError::<E>::Execution(crate::ExecutionError::Syscall { id }),
             })
-            .and_then(|flow| flow.ok_or(MachineError::UnknownSyscall { id }));
+            .and_then(|flow| {
+                flow.ok_or(MachineError::<E>::Execution(
+                    crate::ExecutionError::UnknownSyscall { id },
+                ))
+            });
         match flow {
             Ok(SyscallFlow::Advance) => self.commit(),
             Ok(SyscallFlow::Keep) => {
@@ -575,9 +486,11 @@ impl<M: Memory, F: ReturnFrame, S: ReturnStack<F> + Default> Machine<M, F, S> {
 
     /// Finish a host task-root callback. If it did not transfer control, the
     /// program attempted to return without a caller and fails with underflow.
-    pub fn complete_task_root_return(&mut self, handled: bool) -> Result<(), MachineError> {
+    pub fn complete_task_root_return(&mut self, handled: bool) -> Result<(), MachineError<E>> {
         if !self.pending_task_root_return {
-            return Err(MachineError::InvalidExecutionState);
+            return Err(MachineError::<E>::Execution(
+                crate::ExecutionError::InvalidExecutionState,
+            ));
         }
         self.pending_task_root_return = false;
         if handled {
@@ -592,8 +505,10 @@ impl<M: Memory, F: ReturnFrame, S: ReturnStack<F> + Default> Machine<M, F, S> {
                 self.status = MachineStatus::Running;
                 Ok(())
             } else {
-                self.status = MachineStatus::Error(MachineError::StackUnderflow);
-                Err(MachineError::StackUnderflow)
+                self.status = MachineStatus::Error(MachineError::<E>::Stack(
+                    crate::StackError::Underflow(None),
+                ));
+                Err(MachineError::<E>::Stack(crate::StackError::Underflow(None)))
             }
         }
     }
@@ -617,16 +532,16 @@ impl<M: Memory, F: ReturnFrame, S: ReturnStack<F> + Default> Machine<M, F, S> {
         self.frame.set_instruction_pointer(pc);
         self.frame.set_next_instruction_pointer(pc);
     }
-    fn set_next_instruction_pointer(&mut self, cursor: usize) -> Result<(), MachineError> {
+    fn set_next_instruction_pointer(&mut self, cursor: usize) -> Result<(), crate::DecodeError> {
         self.frame.set_next_instruction_pointer(
-            u14::try_from(cursor).map_err(|_| MachineError::InstructionAddressOverflow)?,
+            u14::try_from(cursor).map_err(|_| crate::DecodeError::InstructionAddressOverflow)?,
         );
         Ok(())
     }
     fn halt(&mut self) {
         self.status = MachineStatus::Halted;
     }
-    fn fail_at(&mut self, _instruction_pointer: u14, error: MachineError) {
+    fn fail_at(&mut self, _instruction_pointer: u14, error: MachineError<E>) {
         self.status = MachineStatus::Error(error);
     }
     fn is_running(&self) -> bool {
@@ -642,39 +557,38 @@ impl<M: Memory, F: ReturnFrame, S: ReturnStack<F> + Default> Machine<M, F, S> {
         &mut self,
         address: u14,
         type_index: CalendarTypeIndex,
-    ) -> Result<(), MachineError> {
+    ) -> Result<(), crate::StackError> {
         let descriptor = self
             .get_type(type_index)
-            .map_err(|_| MachineError::InvalidTypeIndex(type_index))?;
+            .map_err(|_| crate::StackError::Type(crate::TypeError::InvalidIndex(type_index)))?;
         let value_span = usize::from(descriptor.value_span());
-        if value_span == 0 {
-            return Err(MachineError::InvalidValueSize);
-        }
         let destination = self.reserve(descriptor.type_span())?;
-        let payload_destination = destination.checked_add(1).ok_or(MachineError::Runtime)?;
-        self.write_ram_byte(destination, type_index)
-            .map_err(MachineError::Memory)?;
-        self.copy_ram_range(address, payload_destination, value_span)
-            .map_err(MachineError::Memory)?;
+        let payload_destination = destination
+            .checked_add(1)
+            .ok_or_else(|| crate::MemoryError::out_of_range(usize::from(destination) + 1))?;
+        self.write_ram_byte(destination, type_index)?;
+        self.copy_ram_range(address, payload_destination, value_span)?;
         self.stack_pointer = payload_destination;
         Ok(())
     }
-    fn aim_data_pointer(&mut self, target: &Resolved) -> Result<(), MachineError> {
+    fn aim_data_pointer(&mut self, target: &Resolved) -> Result<(), MachineError<E>> {
         if target.label_kind.is_label() {
-            return Err(MachineError::InvalidDataPointerTarget);
+            return Err(MachineError::<E>::Execution(
+                crate::ExecutionError::InvalidDataPointerTarget,
+            ));
         }
         self.frame.set_data_pointer(target.day);
         self.frame.set_data_pointer_type(target.label_kind);
         Ok(())
     }
-    fn resolve_target(&self, base: LabelBase) -> Result<Resolved, MachineError> {
+    fn resolve_target(&self, base: LabelBase) -> Result<Resolved, MachineError<E>> {
         let index = base.index();
-        let label = self
-            .get_label(index)
-            .map_err(|_| MachineError::UnknownLabelIndex { index })?;
+        let label = self.get_label(index).map_err(|_| {
+            MachineError::<E>::Execution(crate::ExecutionError::UnknownLabelIndex { index })
+        })?;
         let label_kind = *self
             .get_type(label.kind)
-            .map_err(|_| MachineError::InvalidTypeIndex(label.kind))?;
+            .map_err(|_| MachineError::<E>::Type(crate::TypeError::InvalidIndex(label.kind)))?;
         let address = label.day;
         Ok(Resolved {
             day: address,
@@ -685,13 +599,16 @@ impl<M: Memory, F: ReturnFrame, S: ReturnStack<F> + Default> Machine<M, F, S> {
         })
     }
 
-    pub(crate) fn type_span(&self, type_index: CalendarTypeIndex) -> Result<usize, MachineError> {
+    pub(crate) fn type_span(
+        &self,
+        type_index: CalendarTypeIndex,
+    ) -> Result<usize, MachineError<E>> {
         self.get_type(type_index)
-            .map(|kind| usize::from(kind.value_span().max(1)))
-            .map_err(|_| MachineError::InvalidTypeIndex(type_index))
+            .map(|kind| usize::from(kind.value_span()))
+            .map_err(|_| MachineError::<E>::Type(crate::TypeError::InvalidIndex(type_index)))
     }
 
-    fn read_operand(&self, source: &Resolved) -> Result<Primitive, MachineError> {
+    fn read_operand(&self, source: &Resolved) -> Result<Primitive, MachineError<E>> {
         let value = if let Some(value) = source.resolved_value {
             Primitive::from(value)
         } else if source.reference {
@@ -701,47 +618,46 @@ impl<M: Memory, F: ReturnFrame, S: ReturnStack<F> + Default> Machine<M, F, S> {
         };
         self.cast_to_data_type(value)
     }
-    fn read_data_primitive(&self) -> Result<Primitive, MachineError> {
-        PrimitiveType::try_from(self.data_type())?
-            .decode_value_from(self, self.frame.data_pointer())
+    fn read_data_primitive(&self) -> Result<Primitive, MachineError<E>> {
+        Ok(PrimitiveType::try_from(self.data_type())?
+            .decode_value_from(self, self.frame.data_pointer())?)
     }
-    fn cast_to_data_type(&self, value: Primitive) -> Result<Primitive, MachineError> {
-        self.cast_primitive_to_type(value, self.data_type())
+    fn cast_to_data_type(&self, value: Primitive) -> Result<Primitive, MachineError<E>> {
+        Ok(self.cast_primitive_to_type(value, self.data_type())?)
     }
     fn cast_primitive_to_type(
         &self,
         value: Primitive,
         destination: CalendarTypeDescriptor,
-    ) -> Result<Primitive, MachineError> {
+    ) -> Result<Primitive, crate::MemoryError> {
         let value = Numeric::from(value).cast_to_numeric(&destination)?;
         if destination.is_pointer() || destination.is_type() {
-            PrimitiveType::try_from(destination)?.from_raw(u14::from(value))
+            Ok(PrimitiveType::try_from(destination)?.from_raw(u14::from(value))?)
         } else {
             Ok(Primitive::from(value))
         }
     }
-    fn read_dispatch_id(&self, source: &Resolved) -> Result<u14, MachineError> {
+    fn read_dispatch_id(&self, source: &Resolved) -> Result<u14, MachineError<E>> {
         Ok(u14::from(self.read_operand(source)?) & U14_MAX)
     }
 
-    fn store_book_result(&mut self, value: u14) -> Result<(), MachineError> {
+    fn store_book_result(&mut self, value: u14) -> Result<(), MachineError<E>> {
         let kind = self.data_type();
         let start = self.frame.data_pointer();
         let span = self.type_span(self.data_type_index())?;
-        self.clear_ram_range(start, span)
-            .map_err(MachineError::Memory)?;
+        self.clear_ram_range(start, span)?;
         let value = PrimitiveType::try_from(kind)?.from_raw(value)?;
-        self.write_value(start, &value)
+        Ok(self.write_value(start, &value)?)
     }
 
-    fn book_not(&mut self, value: Primitive) -> Result<(), MachineError> {
+    fn book_not(&mut self, value: Primitive) -> Result<(), MachineError<E>> {
         self.store_book_result(u14::from(!value))
     }
-    fn book_flip(&mut self, value: Primitive) -> Result<(), MachineError> {
+    fn book_flip(&mut self, value: Primitive) -> Result<(), MachineError<E>> {
         let width = self.int_width();
         self.store_book_result(!u14::from(value) & mask_for_width(width))
     }
-    fn arith_book(&mut self, value: Primitive, add: bool) -> Result<(), MachineError> {
+    fn arith_book(&mut self, value: Primitive, add: bool) -> Result<(), MachineError<E>> {
         let value = self.cast_to_data_type(value)?;
         let current = self.read_data_primitive()?;
         let result = if add {
@@ -749,37 +665,41 @@ impl<M: Memory, F: ReturnFrame, S: ReturnStack<F> + Default> Machine<M, F, S> {
         } else {
             current - value
         };
-        self.write_value(self.frame.data_pointer(), &result)
+        Ok(self.write_value(self.frame.data_pointer(), &result)?)
     }
-    fn arith_book_from_addr(&mut self, address: LabelBase, add: bool) -> Result<(), MachineError> {
+    fn arith_book_from_addr(
+        &mut self,
+        address: LabelBase,
+        add: bool,
+    ) -> Result<(), MachineError<E>> {
         let source = self.resolve_target(address)?;
         let value = self.read_operand(&source)?;
         self.arith_book(value, add)
     }
-    fn inc_from_addr(&mut self, address: LabelBase) -> Result<(), MachineError> {
+    fn inc_from_addr(&mut self, address: LabelBase) -> Result<(), MachineError<E>> {
         let target = self.resolve_target(address)?;
         let current =
             PrimitiveType::try_from(target.label_kind)?.decode_value_from(self, target.day)?;
         let kind = *current.calendar_type().descriptor();
         let one = self.cast_primitive_to_type(Primitive::from(Numeric::from(1u16)), kind)?;
         let result = current + one;
-        self.write_value(target.day, &result)
+        Ok(self.write_value(target.day, &result)?)
     }
-    fn dec_from_addr(&mut self, address: LabelBase) -> Result<(), MachineError> {
+    fn dec_from_addr(&mut self, address: LabelBase) -> Result<(), MachineError<E>> {
         let target = self.resolve_target(address)?;
         let current =
             PrimitiveType::try_from(target.label_kind)?.decode_value_from(self, target.day)?;
         let kind = *current.calendar_type().descriptor();
         let one = self.cast_primitive_to_type(Primitive::from(Numeric::from(1u16)), kind)?;
         let result = current - one;
-        self.write_value(target.day, &result)
+        Ok(self.write_value(target.day, &result)?)
     }
 
-    fn transfer(&mut self, address: LabelBase, _move: bool) -> Result<(), MachineError> {
+    fn transfer(&mut self, address: LabelBase, _move: bool) -> Result<(), MachineError<E>> {
         let source = self.resolve_target(address)?;
         self.transfer_targets(source, false)
     }
-    fn transfer_targets(&mut self, source: Resolved, _move: bool) -> Result<(), MachineError> {
+    fn transfer_targets(&mut self, source: Resolved, _move: bool) -> Result<(), MachineError<E>> {
         let destination_kind = self.data_type();
         if source.reference {
             let value = self.cast_primitive_to_type(
@@ -787,43 +707,40 @@ impl<M: Memory, F: ReturnFrame, S: ReturnStack<F> + Default> Machine<M, F, S> {
                 destination_kind,
             )?;
             let span = self.type_span(self.data_type_index())?;
-            self.clear_ram_range(self.frame.data_pointer(), span)
-                .map_err(MachineError::Memory)?;
-            return self.write_value(self.frame.data_pointer(), &value);
+            self.clear_ram_range(self.frame.data_pointer(), span)?;
+            return Ok(self.write_value(self.frame.data_pointer(), &value)?);
         }
         let source_declared = source.label_kind;
         if source_declared.is_composite() && destination_kind.is_composite() {
             if source_declared != destination_kind {
-                return Err(MachineError::TypeMismatch {
+                return Err(MachineError::<E>::Type(crate::TypeError::Mismatch {
                     expected_type: destination_kind,
                     actual_type: source_declared,
-                });
+                }));
             }
             let span = self.type_span(self.data_type_index())?;
-            return self
-                .copy_ram_range(source.day, self.frame.data_pointer(), span)
-                .map_err(MachineError::Memory);
+            self.copy_ram_range(source.day, self.frame.data_pointer(), span)?;
+            return Ok(());
         }
         if source_declared.is_record() || destination_kind.is_record() {
-            return Err(MachineError::TypeMismatch {
+            return Err(MachineError::<E>::Type(crate::TypeError::Mismatch {
                 expected_type: destination_kind,
                 actual_type: source_declared,
-            });
+            }));
         }
 
         let value =
             PrimitiveType::try_from(source.label_kind)?.decode_value_from(self, source.day)?;
         let value = self.cast_primitive_to_type(value, destination_kind)?;
         let span = self.type_span(self.data_type_index())?;
-        self.clear_ram_range(self.frame.data_pointer(), span)
-            .map_err(MachineError::Memory)?;
-        self.write_value(self.frame.data_pointer(), &value)
+        self.clear_ram_range(self.frame.data_pointer(), span)?;
+        Ok(self.write_value(self.frame.data_pointer(), &value)?)
     }
-    fn combine(&mut self, op: CombineOp, address: LabelBase) -> Result<(), MachineError> {
+    fn combine(&mut self, op: CombineOp, address: LabelBase) -> Result<(), MachineError<E>> {
         let source = self.resolve_target(address)?;
         self.combine_targets(op, source)
     }
-    fn combine_targets(&mut self, op: CombineOp, source: Resolved) -> Result<(), MachineError> {
+    fn combine_targets(&mut self, op: CombineOp, source: Resolved) -> Result<(), MachineError<E>> {
         let left = self.read_data_primitive()?;
         let right = self.read_operand(&source)?;
         let value = match op {
@@ -831,13 +748,13 @@ impl<M: Memory, F: ReturnFrame, S: ReturnStack<F> + Default> Machine<M, F, S> {
             CombineOp::Xor => left ^ right,
             CombineOp::Intersect => left & right,
         };
-        self.write_value(self.frame.data_pointer(), &value)
+        Ok(self.write_value(self.frame.data_pointer(), &value)?)
     }
-    fn swap(&mut self, address: LabelBase) -> Result<(), MachineError> {
+    fn swap(&mut self, address: LabelBase) -> Result<(), MachineError<E>> {
         let source = self.resolve_target(address)?;
         self.swap_targets(source)
     }
-    fn swap_targets(&mut self, a: Resolved) -> Result<(), MachineError> {
+    fn swap_targets(&mut self, a: Resolved) -> Result<(), MachineError<E>> {
         let kind_a = a.label_kind;
         let kind_b = self.data_type();
         let va = PrimitiveType::try_from(kind_a)?.decode_value_from(self, a.day)?;
@@ -845,9 +762,9 @@ impl<M: Memory, F: ReturnFrame, S: ReturnStack<F> + Default> Machine<M, F, S> {
         let value_a = self.cast_primitive_to_type(vb, kind_a)?;
         let value_b = self.cast_primitive_to_type(va, kind_b)?;
         self.write_value(a.day, &value_a)?;
-        self.write_value(self.frame.data_pointer(), &value_b)
+        Ok(self.write_value(self.frame.data_pointer(), &value_b)?)
     }
-    fn shift_events_hours(&mut self, shift: Primitive, roll: bool) -> Result<(), MachineError> {
+    fn shift_events_hours(&mut self, shift: Primitive, roll: bool) -> Result<(), MachineError<E>> {
         let width = self.int_width();
         let shift = signed_by_width(u14::from(shift), width);
         let bits = usize::from(width);
@@ -866,13 +783,13 @@ impl<M: Memory, F: ReturnFrame, S: ReturnStack<F> + Default> Machine<M, F, S> {
         } else {
             value >> count
         };
-        self.write_value(self.frame.data_pointer(), &result)
+        Ok(self.write_value(self.frame.data_pointer(), &result)?)
     }
     fn record_path_target(
         &self,
         base_address: u14,
         cursor: &mut usize,
-    ) -> Result<Resolved, MachineError> {
+    ) -> Result<Resolved, MachineError<E>> {
         const MAX_RECORD_PATH_ITEMS: usize = 256;
         // The SCK resolves the label and folds any leading static offset into
         // this RAM address, so record paths need no runtime label lookup.
@@ -881,34 +798,48 @@ impl<M: Memory, F: ReturnFrame, S: ReturnStack<F> + Default> Machine<M, F, S> {
         let mut resolved_value = None;
         let final_type = 'path: {
             for _ in 0..MAX_RECORD_PATH_ITEMS {
-                let word = read_program_word(self, cursor)
-                    .ok_or(MachineError::InvalidInstructionEncoding)?;
+                let word = read_program_word(self, cursor).ok_or(MachineError::<E>::Decode(
+                    crate::DecodeError::InvalidInstructionEncoding,
+                ))?;
                 if let Some(type_index) = decode_record_path_type(word) {
                     break 'path type_index;
                 }
-                let step = decode_record_path_step(word)
-                    .ok_or(MachineError::InvalidInstructionEncoding)?;
+                let step = decode_record_path_step(word).ok_or(MachineError::<E>::Decode(
+                    crate::DecodeError::InvalidInstructionEncoding,
+                ))?;
                 match step {
                     RecordPathStep::Offset => {
-                        let offset = read_program_word(self, cursor)
-                            .ok_or(MachineError::InvalidInstructionEncoding)?;
-                        address = address
-                            .checked_add(i32::from(offset))
-                            .ok_or(MachineError::RecordPathAddressOverflow)?;
+                        let offset =
+                            read_program_word(self, cursor).ok_or(MachineError::<E>::Decode(
+                                crate::DecodeError::InvalidInstructionEncoding,
+                            ))?;
+                        address = address.checked_add(i32::from(offset)).ok_or(
+                            MachineError::<E>::Decode(
+                                crate::DecodeError::RecordPathAddressOverflow,
+                            ),
+                        )?;
                     }
                     RecordPathStep::IndexLabel => {
-                        let label_index = read_program_word(self, cursor)
-                            .ok_or(MachineError::InvalidInstructionEncoding)?;
-                        let stride = read_program_word(self, cursor)
-                            .ok_or(MachineError::InvalidInstructionEncoding)?;
-                        let limit = read_program_word(self, cursor)
-                            .ok_or(MachineError::InvalidInstructionEncoding)?;
-                        let target = self
-                            .get_label(label_index)
-                            .map_err(|_| MachineError::UnknownLabelIndex { index: label_index })?;
-                        let index_kind = self
-                            .get_type(target.kind)
-                            .map_err(|_| MachineError::InvalidTypeIndex(target.kind))?;
+                        let label_index =
+                            read_program_word(self, cursor).ok_or(MachineError::<E>::Decode(
+                                crate::DecodeError::InvalidInstructionEncoding,
+                            ))?;
+                        let stride =
+                            read_program_word(self, cursor).ok_or(MachineError::<E>::Decode(
+                                crate::DecodeError::InvalidInstructionEncoding,
+                            ))?;
+                        let limit =
+                            read_program_word(self, cursor).ok_or(MachineError::<E>::Decode(
+                                crate::DecodeError::InvalidInstructionEncoding,
+                            ))?;
+                        let target = self.get_label(label_index).map_err(|_| {
+                            MachineError::<E>::Execution(crate::ExecutionError::UnknownLabelIndex {
+                                index: label_index,
+                            })
+                        })?;
+                        let index_kind = self.get_type(target.kind).map_err(|_| {
+                            MachineError::<E>::Type(crate::TypeError::InvalidIndex(target.kind))
+                        })?;
                         if !matches!(
                             index_kind.tag(),
                             CalendarTypeTag::U7
@@ -916,10 +847,10 @@ impl<M: Memory, F: ReturnFrame, S: ReturnStack<F> + Default> Machine<M, F, S> {
                                 | CalendarTypeTag::U14
                                 | CalendarTypeTag::I14
                         ) {
-                            return Err(MachineError::ExpectedTypeCategory {
-                                expected: "a valid integer index",
+                            return Err(MachineError::<E>::Type(crate::TypeError::ExpectedTag {
+                                expected: crate::CalendarTypeTag::U14,
                                 actual_type: *index_kind,
-                            });
+                            }));
                         }
                         let width = index_kind.width_bits().unwrap_or(14);
                         let index_value = NumericType::try_from(*index_kind)?
@@ -931,57 +862,74 @@ impl<M: Memory, F: ReturnFrame, S: ReturnStack<F> + Default> Machine<M, F, S> {
                             raw as i32
                         };
                         if value < 0 || value >= i32::from(limit) {
-                            return Err(MachineError::ArrayIndexOutOfBounds {
-                                index: value,
-                                length: limit,
-                            });
+                            return Err(MachineError::<E>::Decode(
+                                crate::DecodeError::ArrayIndexOutOfBounds {
+                                    index: value,
+                                    length: limit,
+                                },
+                            ));
                         }
-                        let displacement = value
-                            .checked_mul(i32::from(stride))
-                            .ok_or(MachineError::RecordPathArrayOffsetOverflow)?;
-                        address = address
-                            .checked_add(displacement)
-                            .ok_or(MachineError::RecordPathAddressOverflow)?;
+                        let displacement = value.checked_mul(i32::from(stride)).ok_or(
+                            MachineError::<E>::Decode(
+                                crate::DecodeError::RecordPathArrayOffsetOverflow,
+                            ),
+                        )?;
+                        address =
+                            address
+                                .checked_add(displacement)
+                                .ok_or(MachineError::<E>::Decode(
+                                    crate::DecodeError::RecordPathAddressOverflow,
+                                ))?;
                     }
                     RecordPathStep::Dereference => {
-                        let pointer_address = u14::try_from(address)
-                            .map_err(|_| MachineError::RecordPathAddressOutsideMemory)?;
+                        let pointer_address = u14::try_from(address).map_err(|_| {
+                            MachineError::<E>::Decode(
+                                crate::DecodeError::RecordPathAddressOutsideMemory,
+                            )
+                        })?;
                         // Pointer fields contain only the address payload. Their
                         // surrounding record layout does not store a type-index
                         // cell before each field.
-                        address = i32::from(
-                            self.read_ram_word(pointer_address)
-                                .map_err(MachineError::Memory)?,
-                        );
+                        address = i32::from(self.read_ram_word(pointer_address)?);
                     }
                     RecordPathStep::Reference => referenced = true,
                     RecordPathStep::Length => {
-                        let length = read_program_word(self, cursor)
-                            .ok_or(MachineError::InvalidInstructionEncoding)?;
+                        let length =
+                            read_program_word(self, cursor).ok_or(MachineError::<E>::Decode(
+                                crate::DecodeError::InvalidInstructionEncoding,
+                            ))?;
                         resolved_value = Some(Numeric::from(length));
                         break 'path CalendarTypeDescriptor::U14.type_index;
                     }
                     RecordPathStep::Stop => {
                         break 'path CalendarTypeIndex::try_from(
-                            read_program_word(self, cursor)
-                                .ok_or(MachineError::InvalidInstructionEncoding)?,
+                            read_program_word(self, cursor).ok_or(MachineError::<E>::Decode(
+                                crate::DecodeError::InvalidInstructionEncoding,
+                            ))?,
                         )
-                        .map_err(|_| MachineError::InvalidInstructionEncoding)?;
+                        .map_err(|_| {
+                            MachineError::<E>::Decode(
+                                crate::DecodeError::InvalidInstructionEncoding,
+                            )
+                        })?;
                     }
                 }
             }
-            return Err(MachineError::InvalidRecordPath);
+            return Err(MachineError::<E>::Decode(
+                crate::DecodeError::InvalidRecordPath,
+            ));
         };
-        let address =
-            u14::try_from(address).map_err(|_| MachineError::RecordPathAddressOutsideMemory)?;
+        let address = u14::try_from(address).map_err(|_| {
+            MachineError::<E>::Decode(crate::DecodeError::RecordPathAddressOutsideMemory)
+        })?;
         let kind = self
             .get_type(final_type)
-            .map_err(|_| MachineError::InvalidTypeIndex(final_type))?;
+            .map_err(|_| MachineError::<E>::Type(crate::TypeError::InvalidIndex(final_type)))?;
         if referenced && !kind.is_pointer() {
-            return Err(MachineError::ExpectedTypeCategory {
-                expected: "a pointer type",
+            return Err(MachineError::<E>::Type(crate::TypeError::ExpectedTag {
+                expected: crate::CalendarTypeTag::Pointer,
                 actual_type: *kind,
-            });
+            }));
         }
         Ok(Resolved {
             day: address,
@@ -998,7 +946,7 @@ impl<M: Memory, F: ReturnFrame, S: ReturnStack<F> + Default> Machine<M, F, S> {
         branch: BranchCond,
         consult: bool,
         here: u14,
-    ) -> Result<(), MachineError> {
+    ) -> Result<(), MachineError<E>> {
         let taken = match branch {
             BranchCond::Always => true,
             BranchCond::If(condition) => self.branch_condition_taken(condition)?,
@@ -1009,7 +957,9 @@ impl<M: Memory, F: ReturnFrame, S: ReturnStack<F> + Default> Machine<M, F, S> {
         }
         let day = target.day;
         if !target.label_kind.is_label() {
-            return Err(MachineError::InvalidControlTransferTarget);
+            return Err(MachineError::<E>::Execution(
+                crate::ExecutionError::InvalidControlTransferTarget,
+            ));
         }
         let target_pc = u14::from(day);
         if consult {
@@ -1029,13 +979,13 @@ fn read_runtime_instruction<M: Memory>(
     cursor: &mut usize,
 ) -> Result<RuntimeInstruction, MachineError> {
     let opcode_word =
-        read_program_word(memory, cursor).ok_or(MachineError::InstructionMemoryEnded)?;
+        read_program_word(memory, cursor).ok_or(MachineError::Decode(crate::DecodeError::InstructionMemoryEnded))?;
     let bytecode =
-        Bytecode::from_opcode_word(opcode_word).ok_or(MachineError::InvalidInstructionEncoding)?;
+        Bytecode::from_opcode_word(opcode_word).ok_or(MachineError::Decode(crate::DecodeError::InvalidInstructionEncoding))?;
     let mut slot = RuntimeInstruction::new(bytecode);
     if slot.has_operand() {
         slot.operand =
-            Some(read_program_word(memory, cursor).ok_or(MachineError::InstructionMemoryEnded)?);
+            Some(read_program_word(memory, cursor).ok_or(MachineError::Decode(crate::DecodeError::InstructionMemoryEnded))?);
     }
     Ok(slot)
 }
@@ -1061,23 +1011,25 @@ fn read_branch_expression<M: Memory>(memory: &M, cursor: &mut usize) -> Option<B
     decode_branch_expression(&words[..operand_words + 1]).map(|(expression, _)| expression)
 }
 
-impl<M: Memory, F: ReturnFrame, S: ReturnStack<F> + Default> Machine<M, F, S> {
-    pub(crate) fn stack_value_type_index(&self) -> Result<CalendarTypeIndex, MachineError> {
+impl<M: Memory, F: ReturnFrame, S: ReturnStack<F> + Default, E: HostError> Machine<M, F, S, E> {
+    pub(crate) fn stack_value_type_index(&self) -> Result<CalendarTypeIndex, crate::StackError> {
         if self.is_empty() {
-            return Err(MachineError::StackUnderflow);
+            return Err(crate::StackError::Underflow(None));
         }
         let header = self
             .stack_pointer
             .checked_sub(1)
-            .ok_or(MachineError::StackUnderflow)?;
-        let type_index = self.read_ram_byte(header).map_err(MachineError::Memory)?;
+            .ok_or(crate::StackError::Underflow(None))?;
+        let type_index = self.read_ram_byte(header)?;
         self.get_type(type_index)
-            .map_err(|_| MachineError::InvalidTypeIndex(type_index))?;
+            .map_err(|_| crate::StackError::Type(crate::TypeError::InvalidIndex(type_index)))?;
         Ok(type_index)
     }
 }
 
-impl<M: Memory, F: ReturnFrame, S: ReturnStack<F> + Default> Memory for Machine<M, F, S> {
+impl<M: Memory, F: ReturnFrame, S: ReturnStack<F> + Default, E: HostError> Memory
+    for Machine<M, F, S, E>
+{
     fn start_address(&self) -> u14 {
         self.memory.start_address()
     }
@@ -1139,8 +1091,8 @@ impl<M: Memory, F: ReturnFrame, S: ReturnStack<F> + Default> Memory for Machine<
     }
 }
 
-impl<M: Memory, F: ReturnFrame, S: ReturnStack<F> + Default> crate::stack::Stack
-    for Machine<M, F, S>
+impl<M: Memory, F: ReturnFrame, S: ReturnStack<F> + Default, E: HostError> crate::stack::Stack
+    for Machine<M, F, S, E>
 {
     fn is_empty(&self) -> bool {
         self.stack_pointer == self.stack_pointer_start()
@@ -1150,32 +1102,32 @@ impl<M: Memory, F: ReturnFrame, S: ReturnStack<F> + Default> crate::stack::Stack
         self.stack_pointer
     }
 
-    fn reserve(&self, encoded_len: u14) -> Result<u14, MachineError> {
+    fn reserve(&self, encoded_len: u14) -> Result<u14, crate::StackError> {
         let top = usize::from(self.stack_pointer);
         let encoded_len = usize::from(encoded_len);
         let previous_header_gap = usize::from(!self.is_empty());
         let required = encoded_len
             .checked_add(previous_header_gap)
-            .ok_or(MachineError::StackOverflow)?;
+            .ok_or(crate::StackError::Overflow)?;
         if encoded_len == 0 || required > top {
-            return Err(MachineError::StackOverflow);
+            return Err(crate::StackError::Overflow);
         }
         let new_top = top - required;
-        let destination = u14::try_from(new_top).map_err(|_| MachineError::StackOverflow)?;
+        let destination = u14::try_from(new_top).map_err(|_| crate::StackError::Overflow)?;
         Ok(destination)
     }
 
-    fn advance(&mut self, encoded_len: u14) -> Result<(), MachineError> {
+    fn advance(&mut self, encoded_len: u14) -> Result<(), crate::StackError> {
         let next = usize::from(self.stack_pointer)
             .checked_add(usize::from(encoded_len))
-            .ok_or(MachineError::StackOverflow)?;
+            .ok_or(crate::StackError::Overflow)?;
         let end = usize::from(self.stack_pointer_start());
         let next = if next == end + 1 {
             end
         } else if next <= end {
             next
         } else {
-            return Err(MachineError::StackOverflow);
+            return Err(crate::StackError::Overflow);
         };
         self.stack_pointer = next as u14;
         Ok(())
@@ -1185,12 +1137,9 @@ impl<M: Memory, F: ReturnFrame, S: ReturnStack<F> + Default> crate::stack::Stack
         &mut self,
         address: u14,
         calendar_type: &C,
-    ) -> Result<(), MachineError> {
-        if calendar_type.value_span() == 0 {
-            return Err(MachineError::InvalidValueSize);
-        }
+    ) -> Result<(), crate::StackError> {
         let type_index = calendar_type.descriptor().type_index;
-        self.push_bytes_with_type_index(address, type_index)
+        Ok(self.push_bytes_with_type_index(address, type_index)?)
     }
 
     fn pop_bytes_into(
@@ -1198,90 +1147,86 @@ impl<M: Memory, F: ReturnFrame, S: ReturnStack<F> + Default> crate::stack::Stack
         destination: u14,
         destination_type: CalendarTypeIndex,
         source_type_override: Option<CalendarTypeIndex>,
-    ) -> Result<(), MachineError> {
+    ) -> Result<(), crate::StackError> {
         if self.is_empty() {
-            return Err(MachineError::StackUnderflow);
+            return Err(crate::StackError::Underflow(None));
         }
         let source = self.stack_pointer;
-        let source_header = source.checked_sub(1).ok_or(MachineError::StackUnderflow)?;
+        let source_header = source
+            .checked_sub(1)
+            .ok_or(crate::StackError::Underflow(None))?;
         if let Some(source_type) = source_type_override {
             let top = usize::from(source);
             let stack_end = usize::from(self.stack_pointer_start());
             let available = stack_end.saturating_sub(top);
-            if usize::from(
-                self.get_type(source_type)
-                    .map_err(MachineError::Memory)?
-                    .value_span(),
-            ) > available
-            {
-                return Err(MachineError::UnshelveAsTypeTooLargeForStack {
-                    type_index: u14::from(source_type),
-                });
+            let source_descriptor = *self.get_type(source_type)?;
+            if usize::from(source_descriptor.value_span()) > available {
+                return Err(crate::StackError::Underflow(Some(source_descriptor)));
             }
         }
-        let encoded_len = (|| -> Result<usize, MachineError> {
+        let encoded_len = (|| -> Result<usize, crate::StackError> {
             let source_type = match source_type_override {
                 Some(source_type) => source_type,
-                None => self
-                    .read_ram_byte(source_header)
-                    .map_err(MachineError::Memory)?,
+                None => self.read_ram_byte(source_header)?,
             };
-            let source_kind = *self
-                .get_type(source_type)
-                .map_err(|_| MachineError::InvalidTypeIndex(source_type))?;
-            let destination_kind = *self
-                .get_type(destination_type)
-                .map_err(|_| MachineError::InvalidTypeIndex(destination_type))?;
-            let source_len = self.type_span(source_type)?;
+            let source_kind = *self.get_type(source_type).map_err(|_| {
+                crate::StackError::Type(crate::TypeError::InvalidIndex(source_type))
+            })?;
+            let destination_kind = *self.get_type(destination_type).map_err(|_| {
+                crate::StackError::Type(crate::TypeError::InvalidIndex(destination_type))
+            })?;
+            let source_len = usize::from(source_kind.value_span());
             if source_kind.is_composite() || destination_kind.is_composite() {
                 if source_type != destination_type || !destination_kind.is_composite() {
-                    return Err(MachineError::InvalidValueSize);
+                    return Err(crate::StackError::Type(crate::TypeError::InvalidCast {
+                        source_type: source_kind,
+                        destination_type: destination_kind,
+                    }));
                 }
-                let destination_len = self.type_span(destination_type)?;
-                if source_len != destination_len {
-                    return Err(MachineError::InvalidValueSize);
-                }
-                self.copy_ram_range(source, destination, destination_len)
-                    .map_err(MachineError::Memory)?;
+                let destination_len = usize::from(destination_kind.value_span());
+                self.copy_ram_range(source, destination, destination_len)?;
                 return Ok(source_len + 1);
             }
             if source_kind == destination_kind {
-                self.copy_ram_range(source, destination, source_len)
-                    .map_err(MachineError::Memory)?;
+                self.copy_ram_range(source, destination, source_len)?;
                 return Ok(source_len + 1);
             }
             let source_payload = source;
-            let primitive_type =
-                <PrimitiveType as TryFrom<CalendarTypeDescriptor>>::try_from(source_kind)
-                    .map_err(|_| MachineError::InvalidValueSize)?;
+            let primitive_type = <PrimitiveType as TryFrom<CalendarTypeDescriptor>>::try_from(
+                source_kind,
+            )
+            .map_err(|_| {
+                crate::StackError::Type(crate::TypeError::InvalidCast {
+                    source_type: source_kind,
+                    destination_type: destination_kind,
+                })
+            })?;
             let primitive = primitive_type.decode_value_from(self, source_payload)?;
             let converted = self.cast_primitive_to_type(primitive, destination_kind)?;
             converted.encode_value_to(self, destination)?;
             Ok(source_len + 1)
         })()?;
-        self.advance(u14::try_from(encoded_len).map_err(|_| MachineError::StackOverflow)?)
+        self.advance(u14::try_from(encoded_len).map_err(|_| crate::StackError::Overflow)?)
     }
 
-    fn pop_bytes(&mut self, address: u14) -> Result<CalendarTypeDescriptor, MachineError> {
+    fn pop_bytes(&mut self, address: u14) -> Result<CalendarTypeDescriptor, crate::StackError> {
         if self.is_empty() {
-            return Err(MachineError::StackUnderflow);
+            return Err(crate::StackError::Underflow(None));
         }
 
         let type_index = self.stack_value_type_index()?;
-        let descriptor = *self.get_type(type_index).map_err(MachineError::Memory)?;
+        let descriptor = *self.get_type(type_index)?;
         let value_span = usize::from(descriptor.value_span());
-        if value_span == 0 {
-            return Err(MachineError::InvalidValueSize);
-        }
 
-        self.copy_ram_range(self.stack_pointer, address, value_span)
-            .map_err(MachineError::Memory)?;
+        self.copy_ram_range(self.stack_pointer, address, value_span)?;
         self.advance(descriptor.type_span())?;
         Ok(descriptor)
     }
 
-    fn pop_discard(&mut self) -> Result<CalendarTypeDescriptor, MachineError> {
-        let descriptor = self.peek_type()?.ok_or(MachineError::StackUnderflow)?;
+    fn pop_discard(&mut self) -> Result<CalendarTypeDescriptor, crate::StackError> {
+        let descriptor = self
+            .peek_type()?
+            .ok_or(crate::StackError::Underflow(None))?;
         self.advance(descriptor.type_span())?;
         Ok(descriptor)
     }
@@ -1289,38 +1234,42 @@ impl<M: Memory, F: ReturnFrame, S: ReturnStack<F> + Default> crate::stack::Stack
     fn push_primitive<V: CalendarPrimitiveValue>(
         &mut self,
         value: impl Into<V::Scalar>,
-    ) -> Result<(), MachineError> {
+    ) -> Result<(), crate::StackError> {
         let value: V::Scalar = value.into();
         let span = <V::Type as CalendarPrimitiveType<V::Scalar>>::TYPE_SPAN;
         if span == 0 {
-            return Err(MachineError::InvalidValueSize);
+            return Ok(());
         }
         let destination = self.reserve(span)?;
-        let payload = destination.checked_add(1).ok_or(MachineError::Runtime)?;
+        let payload = destination
+            .checked_add(1)
+            .ok_or(crate::StackError::Underflow(None))?;
         self.write_primitive_with_type::<V>(payload, value)?;
         self.stack_pointer = payload;
         Ok(())
     }
 
-    fn peek_type(&self) -> Result<Option<CalendarTypeDescriptor>, MachineError> {
+    fn peek_type(&self) -> Result<Option<CalendarTypeDescriptor>, crate::StackError> {
         if self.is_empty() {
             return Ok(None);
         }
         let type_index = self.read_type(self.stack_pointer)?;
         let descriptor = *self
             .get_type(type_index)
-            .map_err(|_| MachineError::InvalidTypeIndex(type_index))?;
+            .map_err(|_| crate::StackError::Type(crate::TypeError::InvalidIndex(type_index)))?;
         Ok(Some(descriptor))
     }
 
-    fn push_value<V: CalendarValue>(&mut self, value: &V) -> Result<(), MachineError> {
+    fn push_value<V: CalendarValue>(&mut self, value: &V) -> Result<(), crate::StackError> {
         let kind = *value.calendar_type().descriptor();
         let span = kind.type_span();
         if span == 0 {
-            return Err(MachineError::InvalidValueSize);
+            return Ok(());
         }
         let destination = self.reserve(span)?;
-        let payload = destination.checked_add(1).ok_or(MachineError::Runtime)?;
+        let payload = destination
+            .checked_add(1)
+            .ok_or(crate::StackError::Underflow(None))?;
         self.write_value_with_type(payload, value)?;
         self.stack_pointer = payload;
         Ok(())
@@ -1328,7 +1277,7 @@ impl<M: Memory, F: ReturnFrame, S: ReturnStack<F> + Default> crate::stack::Stack
 
     fn pop_value<T: crate::types::DecodeCalendarValue>(
         &mut self,
-    ) -> Result<T::Value, MachineError> {
+    ) -> Result<T::Value, crate::StackError> {
         let value = self.peek_value::<T>()?;
         let span = value.calendar_type().type_span();
         self.advance(span)?;
@@ -1337,37 +1286,42 @@ impl<M: Memory, F: ReturnFrame, S: ReturnStack<F> + Default> crate::stack::Stack
 
     fn peek_value<T: crate::types::DecodeCalendarValue>(
         &mut self,
-    ) -> Result<T::Value, MachineError> {
+    ) -> Result<T::Value, crate::StackError> {
         if self.is_empty() {
-            return Err(MachineError::StackUnderflow);
+            return Err(crate::StackError::Underflow(None));
         }
-        self.read_value_with_type::<T>(self.stack_pointer)
+        Ok(self.read_value_with_type::<T>(self.stack_pointer)?)
     }
 
-    fn pop_primitive<V: CalendarPrimitiveValue>(&mut self) -> Result<V::Scalar, MachineError> {
+    fn pop_primitive<V: CalendarPrimitiveValue>(&mut self) -> Result<V::Scalar, crate::StackError> {
         let value = self.peek_primitive::<V>()?;
         self.advance(<V::Type as CalendarPrimitiveType<V::Scalar>>::TYPE_SPAN)?;
         Ok(value)
     }
 
-    fn peek_primitive<V: CalendarPrimitiveValue>(&mut self) -> Result<V::Scalar, MachineError> {
+    fn peek_primitive<V: CalendarPrimitiveValue>(
+        &mut self,
+    ) -> Result<V::Scalar, crate::StackError> {
         if self.is_empty() {
-            return Err(MachineError::StackUnderflow);
+            return Err(crate::StackError::Underflow(None));
         }
-        self.read_value_with_type::<V::Type>(self.stack_pointer)
-            .map(Into::into)
+        Ok(self
+            .read_value_with_type::<V::Type>(self.stack_pointer)?
+            .into())
     }
 
-    fn pop_numeric(&mut self) -> Result<crate::Numeric, MachineError> {
+    fn pop_numeric(&mut self) -> Result<crate::Numeric, crate::StackError> {
         self.pop_value::<crate::types::NumericType>()
     }
 
-    fn peek_numeric(&mut self) -> Result<crate::Numeric, MachineError> {
+    fn peek_numeric(&mut self) -> Result<crate::Numeric, crate::StackError> {
         self.peek_value::<crate::types::NumericType>()
     }
 }
 
-impl<M: Memory, F: ReturnFrame, S: ReturnStack<F> + Default> ReturnStack<F> for Machine<M, F, S> {
+impl<M: Memory, F: ReturnFrame, S: ReturnStack<F> + Default, E: HostError> ReturnStack<F>
+    for Machine<M, F, S, E>
+{
     fn frames(&self) -> &[F] {
         self.return_stack.frames()
     }
@@ -1376,7 +1330,7 @@ impl<M: Memory, F: ReturnFrame, S: ReturnStack<F> + Default> ReturnStack<F> for 
         self.return_stack.size()
     }
 
-    fn push_frame(&mut self, frame: F) -> Result<(), MachineError> {
+    fn push_frame(&mut self, frame: F) -> Result<(), crate::ReturnStackError> {
         self.return_stack.push_frame(frame)
     }
 
@@ -1389,33 +1343,33 @@ impl<M: Memory, F: ReturnFrame, S: ReturnStack<F> + Default> ReturnStack<F> for 
     }
 }
 
-impl<M: Memory, F: ReturnFrame, S: ReturnStack<F> + Default> Machine<M, F, S> {
-    fn recur(&mut self, value: Primitive) -> Result<(), MachineError> {
+impl<M: Memory, F: ReturnFrame, S: ReturnStack<F> + Default, E: HostError> Machine<M, F, S, E> {
+    fn recur(&mut self, value: Primitive) -> Result<(), MachineError<E>> {
         let value = self.cast_to_data_type(value)?;
         let current = self.read_data_primitive()?;
         let product = current * value;
-        self.write_value(self.frame.data_pointer(), &product)
+        Ok(self.write_value(self.frame.data_pointer(), &product)?)
     }
-    fn recur_from_addr(&mut self, address: LabelBase) -> Result<(), MachineError> {
+    fn recur_from_addr(&mut self, address: LabelBase) -> Result<(), MachineError<E>> {
         let source = self.resolve_target(address)?;
         let factor = self.read_operand(&source)?;
         self.recur(factor)
     }
-    fn settle(&mut self) -> Result<(), MachineError> {
+    fn settle(&mut self) -> Result<(), MachineError<E>> {
         let value = u14::from(self.read_data_primitive()?);
         let width = self.int_width();
         let signed = signed_by_width(value, width);
         let result = (signed.unsigned_abs() as u14) & mask_for_width(width);
         self.store_book_result(result)
     }
-    fn settle_from_addr(&mut self, address: LabelBase) -> Result<(), MachineError> {
+    fn settle_from_addr(&mut self, address: LabelBase) -> Result<(), MachineError<E>> {
         let source = self.resolve_target(address)?;
         let value = u14::from(self.read_operand(&source)?);
         let width = self.int_width();
         let result = (signed_by_width(value, width).unsigned_abs() as u14) & mask_for_width(width);
         self.store_book_result(result)
     }
-    fn compare_from_addr(&mut self, address: LabelBase) -> Result<(), MachineError> {
+    fn compare_from_addr(&mut self, address: LabelBase) -> Result<(), MachineError<E>> {
         let src = self.resolve_target(address)?;
         let kind = src.label_kind;
         let value = NumericType::try_from(kind)?.decode_value_from(self, src.day)?;
@@ -1423,7 +1377,7 @@ impl<M: Memory, F: ReturnFrame, S: ReturnStack<F> + Default> Machine<M, F, S> {
         Ok(())
     }
 
-    fn branch_condition_taken(&self, condition: BranchCondition) -> Result<bool, MachineError> {
+    fn branch_condition_taken(&self, condition: BranchCondition) -> Result<bool, MachineError<E>> {
         use BranchCondition::*;
         if condition == Always {
             return Ok(true);
@@ -1438,7 +1392,9 @@ impl<M: Memory, F: ReturnFrame, S: ReturnStack<F> + Default> Machine<M, F, S> {
             CompareTrue => return Ok(u14::from(Primitive::from(lhs)) != 0),
             CompareFalse => return Ok(u14::from(Primitive::from(lhs)) == 0),
             CompareExpr => {
-                return Err(MachineError::InvalidInstructionEncoding);
+                return Err(MachineError::<E>::Decode(
+                    crate::DecodeError::InvalidInstructionEncoding,
+                ));
             }
             _ => {}
         }
@@ -1449,7 +1405,7 @@ impl<M: Memory, F: ReturnFrame, S: ReturnStack<F> + Default> Machine<M, F, S> {
             CompareTrue | CompareFalse => unreachable!(),
             CompareExpr => unreachable!("expression conditions use the program operand"),
             Always => unreachable!(),
-            _ => return Err(MachineError::InvalidInstructionEncoding),
+            _ => return Err(MachineError::Decode(crate::DecodeError::InvalidInstructionEncoding)),
         };
         Ok(match relation {
             CompareEq => lhs == rhs,
@@ -1466,7 +1422,7 @@ impl<M: Memory, F: ReturnFrame, S: ReturnStack<F> + Default> Machine<M, F, S> {
         &mut self,
         expression: BranchExpression,
         branch_record_target: Option<Resolved>,
-    ) -> Result<bool, MachineError> {
+    ) -> Result<bool, MachineError<E>> {
         let (relation, immediate, label, record_field) = match expression {
             BranchExpression::Equal(value) => {
                 (BranchCondition::CompareEq, Some(value), None, false)
@@ -1528,7 +1484,9 @@ impl<M: Memory, F: ReturnFrame, S: ReturnStack<F> + Default> Machine<M, F, S> {
         } else {
             let base = label.expect("label expression has a label operand");
             let target = if record_field {
-                branch_record_target.ok_or(MachineError::InvalidInstructionEncoding)?
+                branch_record_target.ok_or(MachineError::<E>::Decode(
+                    crate::DecodeError::InvalidInstructionEncoding,
+                ))?
             } else {
                 self.resolve_target(base)?
             };
@@ -1555,31 +1513,28 @@ impl<M: Memory, F: ReturnFrame, S: ReturnStack<F> + Default> Machine<M, F, S> {
         })
     }
 
-    fn free_mask(&mut self, mask: Primitive) -> Result<(), MachineError> {
+    fn free_mask(&mut self, mask: Primitive) -> Result<(), MachineError<E>> {
         let kind = self.data_type();
-        let width = kind
-            .width_bits()
-            .ok_or(MachineError::ExpectedTypeCategory {
-                expected: "a numeric type",
-                actual_type: kind,
-            })?;
+        let width =
+            kind.width_bits()
+                .ok_or(MachineError::<E>::Type(crate::TypeError::ExpectedTag {
+                    expected: crate::CalendarTypeTag::U14,
+                    actual_type: kind,
+                }))?;
         let mask = u14::from(mask) & mask_for_width(width);
         let digits = [mask as u7 & 0x7f, (mask >> 7) as u7 & 0x7f];
-        let byte_count = usize::from(kind.value_span());
-        if byte_count == 0 || byte_count > digits.len() {
-            return Err(MachineError::InvalidValueSize);
-        }
-        self.clear_ram_bits(self.frame.data_pointer(), &digits[..byte_count])
-            .map_err(MachineError::Memory)
+        let byte_count = usize::from(width.saturating_add(6) / 7);
+        self.clear_ram_bits(self.frame.data_pointer(), &digits[..byte_count])?;
+        Ok(())
     }
-    fn free_from_addr(&mut self, address: LabelBase) -> Result<(), MachineError> {
+    fn free_from_addr(&mut self, address: LabelBase) -> Result<(), MachineError<E>> {
         let src = self.resolve_target(address)?;
         let span = self.type_span(src.type_index)?;
-        self.clear_ram_range(src.day, span)
-            .map_err(MachineError::Memory)
+        self.clear_ram_range(src.day, span)?;
+        Ok(())
     }
 
-    fn shelve_from_addr(&mut self, address: LabelBase) -> Result<(), MachineError> {
+    fn shelve_from_addr(&mut self, address: LabelBase) -> Result<(), MachineError<E>> {
         let target = self.resolve_target(address)?;
         let kind = target.label_kind;
         if target.reference {
@@ -1587,11 +1542,11 @@ impl<M: Memory, F: ReturnFrame, S: ReturnStack<F> + Default> Machine<M, F, S> {
                 <PtrType as TryFrom<CalendarTypeDescriptor>>::try_from(kind)?,
                 target.day,
             );
-            return self.push_value(&value);
+            return Ok(self.push_value(&value)?);
         }
-        self.push_bytes_with_type_index(target.day, target.type_index)
+        Ok(self.push_bytes_with_type_index(target.day, target.type_index)?)
     }
-    fn unshelve_from_addr(&mut self, address: LabelBase) -> Result<(), MachineError> {
+    fn unshelve_from_addr(&mut self, address: LabelBase) -> Result<(), MachineError<E>> {
         let target = self.resolve_target(address)?;
         let destination_kind = target.label_kind;
         let destination_type = target.type_index;
@@ -1599,29 +1554,26 @@ impl<M: Memory, F: ReturnFrame, S: ReturnStack<F> + Default> Machine<M, F, S> {
             self.pop_bytes(target.day)?;
             return Ok(());
         }
-        self.pop_bytes_into(target.day, destination_type, None)
+        Ok(self.pop_bytes_into(target.day, destination_type, None)?)
     }
 
-    fn unshelve_as_type_index(&mut self, source_type: u14) -> Result<(), MachineError> {
+    fn unshelve_as_type_index(&mut self, source_type: u14) -> Result<(), MachineError<E>> {
         let destination_type = self.data_type_index();
-        let source_type = CalendarTypeIndex::try_from(source_type).map_err(|_| {
-            MachineError::UnshelveAsTypeTooLargeForStack {
-                type_index: source_type,
-            }
-        })?;
-        self.pop_bytes_into(
+        let source_type = CalendarTypeIndex::try_from(source_type)
+            .map_err(|_| MachineError::<E>::Stack(crate::StackError::Underflow(None)))?;
+        Ok(self.pop_bytes_into(
             self.frame.data_pointer(),
             destination_type,
             Some(source_type),
-        )
+        )?)
     }
-    fn unshelve_as_type_value(&mut self, source: &Resolved) -> Result<(), MachineError> {
+    fn unshelve_as_type_value(&mut self, source: &Resolved) -> Result<(), MachineError<E>> {
         let type_kind = source.label_kind;
         if !type_kind.is_type() {
-            return Err(MachineError::ExpectedTypeCategory {
-                expected: "a type descriptor",
+            return Err(MachineError::<E>::Type(crate::TypeError::ExpectedTag {
+                expected: crate::CalendarTypeTag::Type,
                 actual_type: type_kind,
-            });
+            }));
         }
         let source_type = TypeType::try_from(type_kind)?
             .decode_value_from(self, source.day)?
@@ -1632,7 +1584,7 @@ impl<M: Memory, F: ReturnFrame, S: ReturnStack<F> + Default> Machine<M, F, S> {
         &mut self,
         address: LabelBase,
         roll: bool,
-    ) -> Result<(), MachineError> {
+    ) -> Result<(), MachineError<E>> {
         let target = self.resolve_target(address)?;
         let value = self.read_operand(&target)?;
         self.shift_events_hours(value, roll)
@@ -1643,18 +1595,20 @@ impl<M: Memory, F: ReturnFrame, S: ReturnStack<F> + Default> Machine<M, F, S> {
         slot: RuntimeInstruction,
         here: u14,
         cursor: &mut usize,
-    ) -> Result<(), MachineError> {
+    ) -> Result<(), MachineError<E>> {
         let opcode = slot.bytecode;
         let base = slot.label_base().expect("record opcode has base operand");
         let source = self.record_path_target(base.get(), cursor)?;
 
         if slot.has_branch_expression {
             let expression = read_branch_expression(self, cursor)
-                .ok_or(MachineError::InvalidInstructionEncoding)?;
+                .ok_or(MachineError::<E>::Decode(crate::DecodeError::InvalidInstructionEncoding))?;
             let branch_record_target = if expression.has_record_field() {
                 let base = expression
                     .record_field_base()
-                    .ok_or(MachineError::InvalidInstructionEncoding)?;
+                    .ok_or(MachineError::<E>::Decode(
+                        crate::DecodeError::InvalidInstructionEncoding,
+                    ))?;
                 Some(self.record_path_target(base.get(), cursor)?)
             } else {
                 None
@@ -1703,8 +1657,7 @@ impl<M: Memory, F: ReturnFrame, S: ReturnStack<F> + Default> Machine<M, F, S> {
                 } else if source.reference {
                     let kind = self.data_type();
                     let span = self.type_span(self.data_type_index())?;
-                    self.clear_ram_range(self.frame.data_pointer(), span)
-                        .map_err(MachineError::Memory)?;
+                    self.clear_ram_range(self.frame.data_pointer(), span)?;
                     let value = self
                         .cast_primitive_to_type(Primitive::from(Numeric::from(source.day)), kind)?;
                     self.write_value(self.frame.data_pointer(), &value)?;
@@ -1791,23 +1744,26 @@ impl<M: Memory, F: ReturnFrame, S: ReturnStack<F> + Default> Machine<M, F, S> {
                 return Ok(());
             }
             _ => {
-                return Err(MachineError::InvalidInstructionEncoding);
+                return Err(MachineError::<E>::Decode(
+                    crate::DecodeError::InvalidInstructionEncoding,
+                ));
             }
         }
         self.commit();
         Ok(())
     }
 
-    fn dispatch_syscall(&mut self, id: u14) -> Result<(), MachineError> {
+    fn dispatch_syscall(&mut self, id: u14) -> Result<(), MachineError<E>> {
         self.status = MachineStatus::DispatchRequired(id);
         Ok(())
     }
 
-    fn execute_syscall_arguments(&mut self, cursor: &mut usize) -> Result<(), MachineError> {
+    fn execute_syscall_arguments(&mut self, cursor: &mut usize) -> Result<(), MachineError<E>> {
         use Bytecode as B;
-        let call_site = self.instruction_pointer;
+        let call_site = self.frame.instruction_pointer();
         loop {
-            let argument = read_runtime_instruction(self, cursor)?;
+            let argument = read_runtime_instruction(self, cursor)
+                .map_err(MachineError::<E>::from_standard)?;
             if argument.bytecode.opcode_id() == 0 {
                 self.set_next_instruction_pointer(*cursor)?;
                 break;
@@ -1823,11 +1779,13 @@ impl<M: Memory, F: ReturnFrame, S: ReturnStack<F> + Default> Machine<M, F, S> {
                     | B::ShelveLabel(_)
                     | B::ShelveExtended(ExtendedArgKind::RecordField)
             ) {
-                return Err(MachineError::InvalidInstructionEncoding);
+                return Err(MachineError::<E>::Decode(
+                    crate::DecodeError::InvalidInstructionEncoding,
+                ));
             }
             self.set_next_instruction_pointer(*cursor)?;
             self.execute_inner(argument, call_site, cursor)?;
-            self.instruction_pointer = call_site;
+            self.frame.set_instruction_pointer(call_site);
         }
         Ok(())
     }
@@ -1837,7 +1795,7 @@ impl<M: Memory, F: ReturnFrame, S: ReturnStack<F> + Default> Machine<M, F, S> {
         slot: RuntimeInstruction,
         here: u14,
         cursor: &mut usize,
-    ) -> Result<(), MachineError> {
+    ) -> Result<(), MachineError<E>> {
         use Bytecode as B;
         let mut opcode = slot.bytecode;
         let kind = slot.extended_kind;
@@ -1848,11 +1806,13 @@ impl<M: Memory, F: ReturnFrame, S: ReturnStack<F> + Default> Machine<M, F, S> {
 
         if slot.has_branch_expression {
             let expression = read_branch_expression(self, cursor)
-                .ok_or(MachineError::InvalidInstructionEncoding)?;
+                .ok_or(MachineError::<E>::Decode(crate::DecodeError::InvalidInstructionEncoding))?;
             let branch_record_target = if expression.has_record_field() {
                 let base = expression
                     .record_field_base()
-                    .ok_or(MachineError::InvalidInstructionEncoding)?;
+                    .ok_or(MachineError::<E>::Decode(
+                        crate::DecodeError::InvalidInstructionEncoding,
+                    ))?;
                 Some(self.record_path_target(base.get(), cursor)?)
             } else {
                 None
@@ -1980,7 +1940,9 @@ impl<M: Memory, F: ReturnFrame, S: ReturnStack<F> + Default> Machine<M, F, S> {
                     return self.dispatch_syscall(id);
                 }
                 _ => {
-                    return Err(MachineError::InvalidInstructionEncoding);
+                    return Err(MachineError::<E>::Decode(
+                        crate::DecodeError::InvalidInstructionEncoding,
+                    ));
                 }
             }
             self.commit();
@@ -1999,9 +1961,9 @@ impl<M: Memory, F: ReturnFrame, S: ReturnStack<F> + Default> Machine<M, F, S> {
                             self.status = MachineStatus::TaskRootReturnRequired;
                             return Ok(());
                         }
-                        let frame = self
-                            .pop_frame()
-                            .ok_or_else(|| MachineError::StackUnderflow)?;
+                        let frame = self.pop_frame().ok_or_else(|| {
+                            MachineError::<E>::Stack(crate::StackError::Underflow(None))
+                        })?;
                         self.frame = frame;
                         self.commit_pc(self.frame.instruction_pointer());
                     }
@@ -2011,7 +1973,7 @@ impl<M: Memory, F: ReturnFrame, S: ReturnStack<F> + Default> Machine<M, F, S> {
             }
             B::BookData => {
                 let d = self.frame.data_pointer();
-                self.or_ram_byte(d, 1).map_err(MachineError::Memory)?;
+                self.or_ram_byte(d, 1)?;
                 self.commit();
             }
             B::BookNotData | B::BookFlipData => {
@@ -2052,14 +2014,14 @@ impl<M: Memory, F: ReturnFrame, S: ReturnStack<F> + Default> Machine<M, F, S> {
                 return self.dispatch_syscall(u14::from(id));
             }
             B::DispatchWord(_) => {
-                let id = operand.ok_or(MachineError::InvalidInstructionEncoding)?;
+                let id = operand.ok_or(MachineError::Decode(crate::DecodeError::InvalidInstructionEncoding))?;
                 self.execute_syscall_arguments(cursor)?;
                 return self.dispatch_syscall(id);
             }
             B::DispatchLabel(_) => {
                 let base = slot
                     .label_base()
-                    .ok_or(MachineError::InvalidInstructionEncoding)?;
+                    .ok_or(MachineError::Decode(crate::DecodeError::InvalidInstructionEncoding))?;
                 let target = self.resolve_target(base)?;
                 let id = self.read_dispatch_id(&target)?;
                 self.execute_syscall_arguments(cursor)?;
@@ -2089,8 +2051,7 @@ impl<M: Memory, F: ReturnFrame, S: ReturnStack<F> + Default> Machine<M, F, S> {
                     ) => {
                         let dest = self.data_type();
                         let span = self.type_span(self.data_type_index())?;
-                        self.clear_ram_range(self.frame.data_pointer(), span)
-                            .map_err(MachineError::Memory)?;
+                        self.clear_ram_range(self.frame.data_pointer(), span)?;
                         let source_value = if let Some(value) = value {
                             Primitive::from(value)
                         } else {
@@ -2105,7 +2066,7 @@ impl<M: Memory, F: ReturnFrame, S: ReturnStack<F> + Default> Machine<M, F, S> {
                     | B::BookNotBool(_)
                     | B::BookNotWord(WordArgKind::U14 | WordArgKind::I14 | WordArgKind::F14) => {
                         self.book_not(Primitive::from(
-                            value.ok_or(MachineError::InvalidInstructionEncoding)?,
+                            value.ok_or(MachineError::Decode(crate::DecodeError::InvalidInstructionEncoding))?,
                         ))?
                     }
                     B::BookFlipChar(_)
@@ -2114,7 +2075,7 @@ impl<M: Memory, F: ReturnFrame, S: ReturnStack<F> + Default> Machine<M, F, S> {
                     | B::BookFlipBool(_)
                     | B::BookFlipWord(WordArgKind::U14 | WordArgKind::I14 | WordArgKind::F14) => {
                         self.book_flip(Primitive::from(
-                            value.ok_or(MachineError::InvalidInstructionEncoding)?,
+                            value.ok_or(MachineError::Decode(crate::DecodeError::InvalidInstructionEncoding))?,
                         ))?
                     }
                     B::FreeChar(v) => {
@@ -2126,18 +2087,18 @@ impl<M: Memory, F: ReturnFrame, S: ReturnStack<F> + Default> Machine<M, F, S> {
                         self.free_mask(mask)?;
                     }
                     B::FreeU7(_) => self.free_mask(Primitive::from(
-                        value.ok_or(MachineError::InvalidInstructionEncoding)?,
+                        value.ok_or(MachineError::Decode(crate::DecodeError::InvalidInstructionEncoding))?,
                     ))?,
                     B::FreeBool(_) => self.free_mask(Primitive::from(
-                        value.ok_or(MachineError::InvalidInstructionEncoding)?,
+                        value.ok_or(MachineError::Decode(crate::DecodeError::InvalidInstructionEncoding))?,
                     ))?,
                     B::FreeWord(WordArgKind::U14 | WordArgKind::I14 | WordArgKind::F14) => self
                         .free_mask(Primitive::from(
-                            value.ok_or(MachineError::InvalidInstructionEncoding)?,
+                            value.ok_or(MachineError::Decode(crate::DecodeError::InvalidInstructionEncoding))?,
                         ))?,
                     B::Merge(kind) if !kind.is_label() && !kind.is_record_field() => {
                         let rhs = self.cast_to_data_type(Primitive::from(
-                            value.ok_or(MachineError::InvalidInstructionEncoding)?,
+                            value.ok_or(MachineError::Decode(crate::DecodeError::InvalidInstructionEncoding))?,
                         ))?;
                         let lhs = self.read_data_primitive()?;
                         let B::Merge(kind) = opcode else {
@@ -2157,7 +2118,7 @@ impl<M: Memory, F: ReturnFrame, S: ReturnStack<F> + Default> Machine<M, F, S> {
                     | B::OverbookBool(_)
                     | B::OverbookWord(WordArgKind::U14 | WordArgKind::I14 | WordArgKind::F14) => {
                         self.arith_book(
-                            Primitive::from(value.ok_or(MachineError::InvalidInstructionEncoding)?),
+                            Primitive::from(value.ok_or(MachineError::Decode(crate::DecodeError::InvalidInstructionEncoding))?),
                             true,
                         )?
                     }
@@ -2167,7 +2128,7 @@ impl<M: Memory, F: ReturnFrame, S: ReturnStack<F> + Default> Machine<M, F, S> {
                     | B::UnderbookBool(_)
                     | B::UnderbookWord(WordArgKind::U14 | WordArgKind::I14 | WordArgKind::F14) => {
                         self.arith_book(
-                            Primitive::from(value.ok_or(MachineError::InvalidInstructionEncoding)?),
+                            Primitive::from(value.ok_or(MachineError::Decode(crate::DecodeError::InvalidInstructionEncoding))?),
                             false,
                         )?
                     }
@@ -2177,7 +2138,7 @@ impl<M: Memory, F: ReturnFrame, S: ReturnStack<F> + Default> Machine<M, F, S> {
                     | B::RecurBool(_)
                     | B::RecurWord(WordArgKind::U14 | WordArgKind::I14 | WordArgKind::F14) => self
                         .recur(Primitive::from(
-                            value.ok_or(MachineError::InvalidInstructionEncoding)?,
+                            value.ok_or(MachineError::Decode(crate::DecodeError::InvalidInstructionEncoding))?,
                         ))?,
                     B::ShiftChar(_)
                     | B::ShiftU7(_)
@@ -2191,7 +2152,7 @@ impl<M: Memory, F: ReturnFrame, S: ReturnStack<F> + Default> Machine<M, F, S> {
                     | B::ShiftRollWord(WordArgKind::U14 | WordArgKind::I14 | WordArgKind::F14) => {
                         self.shift_events_hours(
                             self.cast_to_data_type(Primitive::from(
-                                value.ok_or(MachineError::InvalidInstructionEncoding)?,
+                                value.ok_or(MachineError::Decode(crate::DecodeError::InvalidInstructionEncoding))?,
                             ))?,
                             matches!(
                                 opcode,
@@ -2229,11 +2190,15 @@ impl<M: Memory, F: ReturnFrame, S: ReturnStack<F> + Default> Machine<M, F, S> {
                         } else if value_type.is_type() {
                             self.push_value(&crate::types::Type { value: raw as u14 })?;
                         } else {
-                            return Err(MachineError::InvalidInstructionEncoding);
+                            return Err(MachineError::<E>::Decode(
+                                crate::DecodeError::InvalidInstructionEncoding,
+                            ));
                         }
                     }
                     _ => {
-                        return Err(MachineError::InvalidInstructionEncoding);
+                        return Err(MachineError::<E>::Decode(
+                            crate::DecodeError::InvalidInstructionEncoding,
+                        ));
                     }
                 }
                 self.commit();
@@ -2245,8 +2210,8 @@ impl<M: Memory, F: ReturnFrame, S: ReturnStack<F> + Default> Machine<M, F, S> {
 }
 
 /// Read and execute one instruction directly from the program at the current PC.
-fn step_machine<M: Memory, F: ReturnFrame, S: ReturnStack<F> + Default>(
-    machine: &mut Machine<M, F, S>,
+fn step_machine<M: Memory, F: ReturnFrame, S: ReturnStack<F> + Default, E: HostError>(
+    machine: &mut Machine<M, F, S, E>,
 ) {
     if !machine.is_running() {
         return;
@@ -2261,19 +2226,23 @@ fn step_machine<M: Memory, F: ReturnFrame, S: ReturnStack<F> + Default>(
             return;
         }
         Err(error) => {
-            machine.status = MachineStatus::Error(MachineError::Memory(error));
+            machine.status = MachineStatus::Error(MachineError::<E>::Memory(error));
             return;
         }
     };
     let mut cursor = usize::from(pc) + 1;
     let Some(bytecode) = Bytecode::from_opcode_word(opcode_word) else {
-        machine.status = MachineStatus::Error(MachineError::InstructionMemoryEnded);
+        machine.status = MachineStatus::Error(MachineError::<E>::Decode(
+            crate::DecodeError::InstructionMemoryEnded,
+        ));
         return;
     };
     let mut slot = RuntimeInstruction::new(bytecode);
     let operand = if slot.has_operand() {
         let Some(operand) = read_program_word(machine, &mut cursor) else {
-            machine.status = MachineStatus::Error(MachineError::InstructionMemoryEnded);
+            machine.status = MachineStatus::Error(MachineError::<E>::Decode(
+                crate::DecodeError::InstructionMemoryEnded,
+            ));
             return;
         };
         Some(operand)
@@ -2286,7 +2255,7 @@ fn step_machine<M: Memory, F: ReturnFrame, S: ReturnStack<F> + Default>(
         machine.steps = machine.steps.saturating_add(1);
     }
     if let Err(error) = machine.set_next_instruction_pointer(cursor) {
-        machine.status = MachineStatus::Error(error);
+        machine.status = MachineStatus::Error(MachineError::<E>::Decode(error));
         return;
     }
     if let Err(error) = machine.execute_inner(slot, pc, &mut cursor) {
@@ -2337,18 +2306,25 @@ mod calendar_clear_tests {
         machine.push_primitive::<crate::types::U7>(5 as u7).unwrap();
         assert_eq!(
             machine.pop_bytes_into(0, 5, Some(5)),
-            Err(MachineError::UnshelveAsTypeTooLargeForStack { type_index: 5 })
+            Err(MachineError::Stack(crate::StackError::Underflow(Some(
+                CalendarTypeDescriptor::U14,
+            ))))
         );
         assert_eq!(
             {
                 let mut message = String::new();
                 let _ = crate::diagnostic::write_machine_error(
                     &mut message,
-                    MachineError::UnshelveAsTypeTooLargeForStack { type_index: 5 },
+                    MachineError::Stack(crate::StackError::Underflow(Some(
+                        CalendarTypeDescriptor::U14,
+                    ))),
                 );
                 message
             },
-            "type index 5 is too large for the available stack in unshelve as"
+            alloc::format!(
+                "stack underflow while expecting {:?}",
+                CalendarTypeDescriptor::U14
+            )
         );
 
         let mut machine = Machine::from_bytecode_calendar(stack_test_calendar(), MachineOptions);

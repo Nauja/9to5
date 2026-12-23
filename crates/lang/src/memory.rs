@@ -1,49 +1,14 @@
 //! Primitive runtime memory interface used by the bytecode machine.
 
 use crate::calendar::Label;
-use crate::std::string::String;
 use crate::types::{
     CalendarPrimitiveType, CalendarPrimitiveValue, CalendarType, DecodeCalendarValue, Numeric,
     NumericType,
 };
-use crate::{CalendarTypeDescriptor, CalendarTypeIndex, MachineError};
-use core::fmt::Write as _;
+use crate::{CalendarTypeDescriptor, CalendarTypeIndex};
 use nineto5_core::{u14, u7, U14_MAX};
-use thiserror::Error;
 
-/// A memory access rejected because the address is outside the calendar range.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Error)]
-pub enum MemoryError {
-    #[error("memory backend is unavailable")]
-    Unavailable,
-    #[error("memory access at address {address:#06X} is out of range")]
-    OutOfRange { address: u32 },
-}
-
-impl MemoryError {
-    /// Build an out-of-range error for the first inaccessible logical address.
-    /// The extra range lets callers report the byte immediately past the
-    /// 14-bit address space (16,384) when a multi-byte access crosses its end.
-    pub fn out_of_range(address: usize) -> Self {
-        Self::OutOfRange {
-            address: u32::try_from(address).unwrap_or(u32::MAX),
-        }
-    }
-
-    pub fn message(self) -> String {
-        match self {
-            Self::Unavailable => "memory backend is unavailable".into(),
-            Self::OutOfRange { address } => {
-                let mut message = String::new();
-                let _ = write!(
-                    message,
-                    "memory access at address 0x{address:04X} is out of range"
-                );
-                message
-            }
-        }
-    }
-}
+pub use crate::error::MemoryError;
 
 /// Primitive memory access required by the interpreter.
 ///
@@ -74,13 +39,6 @@ pub trait Memory {
     fn read_ram_byte(&self, address: u14) -> Result<u7, MemoryError>;
     /// Write one byte to the dedicated RAM address space.
     fn write_ram_byte(&mut self, address: u14, value: u7) -> Result<(), MemoryError>;
-
-    /// Read the stack type-table index stored immediately before its payload.
-    fn read_type(&self, address: u14) -> Result<CalendarTypeIndex, MachineError> {
-        let type_address = address.checked_sub(1).ok_or(MachineError::Runtime)?;
-        self.read_ram_byte(type_address)
-            .map_err(MachineError::Memory)
-    }
 
     /// Set the bits selected by `mask` in one RAM byte, preserving all others.
     fn or_ram_byte(&mut self, address: u14, mask: u7) -> Result<(), MemoryError> {
@@ -131,7 +89,6 @@ pub trait Memory {
         }
         Ok(())
     }
-
     /// Clear the bits selected by each mask in a contiguous RAM range. A zero
     /// mask leaves its corresponding byte unchanged. Backends may override
     /// this to apply masks more efficiently in their storage.
@@ -159,7 +116,6 @@ pub trait Memory {
         }
         Ok(())
     }
-
     /// Copy a non-overlapping range within this memory's RAM address space.
     /// Backends may override this to optimize copies in their own storage.
     fn copy_ram_range(
@@ -210,12 +166,24 @@ pub trait Memory {
         }
         Ok(())
     }
+}
+
+/// Typed encoding and decoding operations layered on top of raw [`Memory`].
+/// These may fail with type or value errors in addition to memory access errors.
+pub trait TypedMemory: Memory {
+    /// Read the stack type-table index stored immediately before its payload.
+    fn read_type(&self, address: u14) -> Result<CalendarTypeIndex, MemoryError> {
+        let type_address = address
+            .checked_sub(1)
+            .ok_or_else(|| MemoryError::out_of_range(usize::from(address)))?;
+        Ok(self.read_ram_byte(type_address)?)
+    }
 
     /// Read a primitive Rust value from its payload.
     fn read_primitive<V: CalendarPrimitiveValue>(
         &self,
         address: u14,
-    ) -> Result<V::Scalar, MachineError>
+    ) -> Result<V::Scalar, MemoryError>
     where
         Self: Sized,
     {
@@ -227,18 +195,18 @@ pub trait Memory {
     fn read_primitive_with_type<V: CalendarPrimitiveValue>(
         &self,
         address: u14,
-    ) -> Result<V::Scalar, MachineError>
+    ) -> Result<V::Scalar, MemoryError>
     where
         Self: Sized,
     {
         let type_index = self.read_type(address)?;
-        let actual_type = self.get_type(type_index).map_err(MachineError::Memory)?;
+        let actual_type = self.get_type(type_index)?;
         let expected_type = <V::Type as CalendarPrimitiveType<V::Scalar>>::DESCRIPTOR;
         if *actual_type != expected_type {
-            return Err(MachineError::TypeMismatch {
+            return Err(MemoryError::Type(crate::TypeError::Mismatch {
                 expected_type,
                 actual_type: *actual_type,
-            });
+            }));
         }
         <V::Type as CalendarPrimitiveType<V::Scalar>>::read_value(self, address)
     }
@@ -248,7 +216,7 @@ pub trait Memory {
         &mut self,
         address: u14,
         value: impl Into<V::Scalar>,
-    ) -> Result<(), MachineError>
+    ) -> Result<(), MemoryError>
     where
         Self: Sized,
     {
@@ -261,14 +229,15 @@ pub trait Memory {
         &mut self,
         address: u14,
         value: impl Into<V::Scalar>,
-    ) -> Result<(), MachineError>
+    ) -> Result<(), MemoryError>
     where
         Self: Sized,
     {
         let type_index = <V::Type as CalendarPrimitiveType<V::Scalar>>::DESCRIPTOR.type_index;
-        let type_address = address.checked_sub(1).ok_or(MachineError::Runtime)?;
-        self.write_ram_byte(type_address, type_index)
-            .map_err(MachineError::Memory)?;
+        let type_address = address
+            .checked_sub(1)
+            .ok_or_else(|| MemoryError::out_of_range(usize::from(address)))?;
+        self.write_ram_byte(type_address, type_index)?;
         <V::Type as CalendarPrimitiveType<V::Scalar>>::write_value(self, address, value.into())
     }
 
@@ -278,7 +247,7 @@ pub trait Memory {
         &self,
         address: u14,
         decoder: &T,
-    ) -> Result<T::Value, MachineError>
+    ) -> Result<T::Value, MemoryError>
     where
         Self: Sized,
     {
@@ -290,26 +259,26 @@ pub trait Memory {
     fn read_value_with_type<T: DecodeCalendarValue>(
         &self,
         address: u14,
-    ) -> Result<T::Value, MachineError>
+    ) -> Result<T::Value, MemoryError>
     where
         Self: Sized,
     {
         let type_index = self.read_type(address)?;
-        let actual_type = self.get_type(type_index).map_err(MachineError::Memory)?;
+        let actual_type = self.get_type(type_index)?;
         let decoder = T::try_from(*actual_type)?;
         decoder.decode_value_from(self, address)
     }
 
     /// Read a built-in numeric value while preserving its type and signedness.
-    fn read_numeric_with_type(&self, address: u14) -> Result<Numeric, MachineError>
+    fn read_numeric_with_type(&self, address: u14) -> Result<Numeric, MemoryError>
     where
         Self: Sized,
     {
-        Memory::read_value_with_type::<NumericType>(self, address)
+        self.read_value_with_type::<NumericType>(address)
     }
 
     /// Read a built-in numeric value and convert it to the requested type.
-    fn read_numeric_with_type_into<T>(&self, address: u14) -> Result<T, MachineError>
+    fn read_numeric_with_type_into<T>(&self, address: u14) -> Result<T, MemoryError>
     where
         Self: Sized,
         T: From<Numeric>,
@@ -323,14 +292,15 @@ pub trait Memory {
         &mut self,
         address: u14,
         value: &V,
-    ) -> Result<(), MachineError>
+    ) -> Result<(), MemoryError>
     where
         Self: Sized,
     {
         let type_index = value.calendar_type().descriptor().type_index;
-        let type_address = address.checked_sub(1).ok_or(MachineError::Runtime)?;
-        self.write_ram_byte(type_address, type_index)
-            .map_err(MachineError::Memory)?;
+        let type_address = address
+            .checked_sub(1)
+            .ok_or_else(|| MemoryError::out_of_range(usize::from(address)))?;
+        self.write_ram_byte(type_address, type_index)?;
         self.write_value(address, value)
     }
 
@@ -339,10 +309,12 @@ pub trait Memory {
         &mut self,
         address: u14,
         value: &V,
-    ) -> Result<(), MachineError>
+    ) -> Result<(), MemoryError>
     where
         Self: Sized,
     {
         value.encode_value_to(self, address)
     }
 }
+
+impl<M: Memory + ?Sized> TypedMemory for M {}

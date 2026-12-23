@@ -60,7 +60,7 @@ the resulting value is stored in the compiled program.
 ## Builtin host syscalls
 
 The following names and behaviors are provided by the shared host mapping and
-`BuiltinSyscallHandler` from `nineto5-host`. Other hosts can use that
+`HostSyscallHandler` from `nineto5-host`. Other hosts can use that
 handler or provide compatible behavior with matching IDs and stack contracts.
 To register and implement host-specific calls when embedding SCK, see
 [Add custom syscalls](adding-syscalls.md).
@@ -76,6 +76,13 @@ To register and implement host-specific calls when embedding SCK, see
   `bool` state followed by a `u7` pin; `gpiorelease` pops a `u7` pin and returns
   it to input mode, releasing the output driver. A host without GPIO support
   reads low and ignores writes and releases.
+- **I²C:** `i2cselect` pops a `u7` device address, then a `u14` bus index, and
+  stores the selection in the current host return frame. `i2cread` reads one
+  byte from that device and pushes it as `u14`; `i2cwrite` pops a `u14` value
+  from 0 through 255 and writes it as one byte. These syscalls require the
+  host's `embedded` feature, an I²C service, and a machine using
+  `HostReturnFrame`. Missing support, selection, bus, or device I/O produces a
+  runtime error.
 - **Timing:** `sleep` pops a `u14` duration in milliseconds. The host may
   provide its own sleep implementation. `time` takes no arguments and shelves
   one `Bcd` record with `u7` fields `second`, `minute`, and `hour`, in that

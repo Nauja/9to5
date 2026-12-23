@@ -2,9 +2,10 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use nineto5_host::syscall::{
-    BuiltinSyscallHandlerBuilder, GpioService, NullPrintService, NullReadService, TimeService,
+    GpioService, HostSyscallHandlerBuilder, NullPrintService, NullReadService, TimeService,
 };
-use nineto5_lang::{Machine, MachineOptions, MachineStatus, ReturnFrame};
+use nineto5_host::HostMachine;
+use nineto5_lang::{MachineOptions, MachineStatus, ReturnFrame};
 
 struct Clock(u32);
 impl TimeService for Clock {
@@ -90,8 +91,9 @@ fn pico_time_sends_bcd_hours_and_minutes_to_tm1637() {
         (23 * 3600 + 45 * 60 + 59, [91, 79, 102, 109]),
     ] {
         let display = Rc::new(RefCell::new(Display::default()));
-        let mut machine = Machine::from_bytecode_calendar(package.clone(), MachineOptions);
-        let handler = BuiltinSyscallHandlerBuilder::default()
+        let mut machine =
+            HostMachine::from_bytecode_calendar_with_return_frame(package.clone(), MachineOptions);
+        let handler = HostSyscallHandlerBuilder::default()
             .print_service(NullPrintService)
             .read_service(NullReadService)
             .gpio_service(Gpio(display.clone()))

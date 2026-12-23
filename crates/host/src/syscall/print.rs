@@ -106,9 +106,13 @@ impl<W: FmtWrite, C: CalendarCustomTypeRegistry> PrintService for WritePrintServ
                 self.source_map_ref(),
                 &self.custom_type_registry,
             )
-            .map_err(|_| MachineError::Runtime)?;
+            .map_err(|_| {
+                MachineError::Execution(nineto5_lang::ExecutionError::InvalidExecutionState)
+            })?;
         if newline {
-            output.write_char('\n').map_err(|_| MachineError::Runtime)?;
+            output.write_char('\n').map_err(|_| {
+                MachineError::Execution(nineto5_lang::ExecutionError::InvalidExecutionState)
+            })?;
         }
         Ok(())
     }
@@ -128,14 +132,14 @@ impl<W: FmtWrite, C: CalendarCustomTypeRegistry> PrintService for WritePrintServ
         self.writer
             .borrow_mut()
             .write_char(' ')
-            .map_err(|_| MachineError::Runtime)
+            .map_err(|_| MachineError::Execution(nineto5_lang::ExecutionError::InvalidExecutionState))
     }
 
     fn print_newline(&self) -> Result<(), MachineError> {
         self.writer
             .borrow_mut()
             .write_char('\n')
-            .map_err(|_| MachineError::Runtime)
+            .map_err(|_| MachineError::Execution(nineto5_lang::ExecutionError::InvalidExecutionState))
     }
 }
 

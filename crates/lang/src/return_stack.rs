@@ -1,6 +1,6 @@
 //! Storage and host-facing access to nested return frames.
 
-use crate::{machine::ReturnFrame, MachineError};
+use crate::{machine::ReturnFrame, ReturnStackError};
 
 /// Operations for inspecting and updating a return stack.
 pub trait ReturnStack<F: ReturnFrame> {
@@ -10,8 +10,8 @@ pub trait ReturnStack<F: ReturnFrame> {
     /// Return the number of active return frames.
     fn size(&self) -> usize;
 
-    /// Push a frame, returning `ReturnStackOverflow` when full.
-    fn push_frame(&mut self, frame: F) -> Result<(), MachineError>;
+    /// Push a frame, returning `Overflow` when full.
+    fn push_frame(&mut self, frame: F) -> Result<(), ReturnStackError>;
 
     /// Pop and return the newest frame, or `None` when the return stack is empty.
     fn pop_frame(&mut self) -> Option<F>;
@@ -45,9 +45,9 @@ impl<F: ReturnFrame, const N: usize> ReturnStack<F> for ReturnStackArray<F, N> {
         self.len
     }
 
-    fn push_frame(&mut self, frame: F) -> Result<(), MachineError> {
+    fn push_frame(&mut self, frame: F) -> Result<(), ReturnStackError> {
         if self.len == N {
-            return Err(MachineError::ReturnStackOverflow);
+            return Err(ReturnStackError::Overflow);
         }
         self.frames[self.len] = frame;
         self.len += 1;

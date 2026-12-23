@@ -5,7 +5,7 @@ use crate::{
         CalendarPrimitiveType, CalendarPrimitiveValue, CalendarType, DecodeCalendarValue,
         Primitive, PrimitiveType,
     },
-    u14, CalendarTypeDescriptor, CalendarTypeIndex, CalendarValue, MachineError, Numeric,
+    u14, CalendarTypeDescriptor, CalendarTypeIndex, CalendarValue, Numeric, StackError,
 };
 use core::ops::{Add, Div, Mul, Sub};
 
@@ -20,10 +20,10 @@ pub trait Stack {
     fn position(&self) -> u14;
 
     /// Reserve `encoded_len` bytes below the current stack pointer.
-    fn reserve(&self, encoded_len: u14) -> Result<u14, MachineError>;
+    fn reserve(&self, encoded_len: u14) -> Result<u14, StackError>;
 
     /// Advance the stack pointer after consuming `encoded_len` bytes.
-    fn advance(&mut self, encoded_len: u14) -> Result<(), MachineError>;
+    fn advance(&mut self, encoded_len: u14) -> Result<(), StackError>;
 
     /// Copy a typed payload from `memory` at `address` and push it onto the
     /// stack. `address` points to the first payload byte; the stack value gets
@@ -32,12 +32,12 @@ pub trait Stack {
         &mut self,
         address: u14,
         calendar_type: &C,
-    ) -> Result<(), MachineError>;
+    ) -> Result<(), StackError>;
 
     /// Pop a typed value and copy its payload bytes to `memory` at `address`.
     /// The destination receives `value_span` bytes; the stack's type-index
     /// header is consumed but is not copied. Returns the popped descriptor.
-    fn pop_bytes(&mut self, address: u14) -> Result<CalendarTypeDescriptor, MachineError>;
+    fn pop_bytes(&mut self, address: u14) -> Result<CalendarTypeDescriptor, StackError>;
 
     /// Pop a serialized stack value into RAM at `address`, converting it to
     /// `destination_type` when possible. If `source_type_override` is present,
@@ -47,55 +47,55 @@ pub trait Stack {
         address: u14,
         destination_type: CalendarTypeIndex,
         source_type_override: Option<CalendarTypeIndex>,
-    ) -> Result<(), MachineError>;
+    ) -> Result<(), StackError>;
 
     /// Discard the top typed value without clearing its former RAM bytes.
-    fn pop_discard(&mut self) -> Result<CalendarTypeDescriptor, MachineError>;
+    fn pop_discard(&mut self) -> Result<CalendarTypeDescriptor, StackError>;
 
     /// Encode and push a host value onto the machine stack.
-    fn push_value<V: CalendarValue>(&mut self, value: &V) -> Result<(), MachineError>;
+    fn push_value<V: CalendarValue>(&mut self, value: &V) -> Result<(), StackError>;
 
     /// Encode and push a primitive Rust value using its language type marker.
     fn push_primitive<V: CalendarPrimitiveValue>(
         &mut self,
         value: impl Into<V::Scalar>,
-    ) -> Result<(), MachineError>
+    ) -> Result<(), StackError>
     where
         Self: Sized;
 
     /// Decode and pop a CalendarValue using the provided type marker.
     ///
     /// The stack is left unchanged if the type check or decoding fails.
-    fn pop_value<T: DecodeCalendarValue>(&mut self) -> Result<T::Value, MachineError>;
+    fn pop_value<T: DecodeCalendarValue>(&mut self) -> Result<T::Value, StackError>;
 
     /// Decode the top stack value without consuming it.
-    fn peek_value<T: DecodeCalendarValue>(&mut self) -> Result<T::Value, MachineError>
+    fn peek_value<T: DecodeCalendarValue>(&mut self) -> Result<T::Value, StackError>
     where
         Self: Sized;
 
     /// Decode and pop a primitive Rust value using its language type marker.
-    fn pop_primitive<V: CalendarPrimitiveValue>(&mut self) -> Result<V::Scalar, MachineError>
+    fn pop_primitive<V: CalendarPrimitiveValue>(&mut self) -> Result<V::Scalar, StackError>
     where
         Self: Sized;
 
     /// Decode the top stack value as a primitive without consuming it.
-    fn peek_primitive<V: CalendarPrimitiveValue>(&mut self) -> Result<V::Scalar, MachineError>
+    fn peek_primitive<V: CalendarPrimitiveValue>(&mut self) -> Result<V::Scalar, StackError>
     where
         Self: Sized;
 
     /// Return the type of the top stack value without consuming it.
-    fn peek_type(&self) -> Result<Option<CalendarTypeDescriptor>, MachineError>;
+    fn peek_type(&self) -> Result<Option<CalendarTypeDescriptor>, StackError>;
 
     /// Pop a built-in numeric value while preserving its type and signedness.
-    fn pop_numeric(&mut self) -> Result<Numeric, MachineError>;
+    fn pop_numeric(&mut self) -> Result<Numeric, StackError>;
 
     /// Read a built-in numeric value without consuming it, preserving its type and signedness.
-    fn peek_numeric(&mut self) -> Result<Numeric, MachineError>
+    fn peek_numeric(&mut self) -> Result<Numeric, StackError>
     where
         Self: Sized;
 
     /// Pop a built-in numeric value and convert it to the requested type.
-    fn pop_numeric_into<T>(&mut self) -> Result<T, MachineError>
+    fn pop_numeric_into<T>(&mut self) -> Result<T, StackError>
     where
         T: From<Numeric>,
     {
@@ -103,7 +103,7 @@ pub trait Stack {
     }
 
     /// Pop a primitive value and convert it to the requested host value.
-    fn pop_primitive_into<T>(&mut self) -> Result<T, MachineError>
+    fn pop_primitive_into<T>(&mut self) -> Result<T, StackError>
     where
         T: From<Primitive>,
     {
@@ -111,7 +111,7 @@ pub trait Stack {
     }
 
     /// Pop two numeric values as `T`, add them, and push the result.
-    fn pop_add_into<T>(&mut self) -> Result<(), MachineError>
+    fn pop_add_into<T>(&mut self) -> Result<(), StackError>
     where
         T: CalendarPrimitiveValue + From<Primitive> + Add<T, Output = T>,
     {
@@ -122,7 +122,7 @@ pub trait Stack {
 
     /// Pop two numeric values as `T`, subtract the top value from the next,
     /// and push the result.
-    fn pop_sub_into<T>(&mut self) -> Result<(), MachineError>
+    fn pop_sub_into<T>(&mut self) -> Result<(), StackError>
     where
         T: CalendarPrimitiveValue + From<Primitive> + Sub<T, Output = T>,
     {
@@ -132,7 +132,7 @@ pub trait Stack {
     }
 
     /// Pop two numeric values as `T`, multiply them, and push the result.
-    fn pop_mul_into<T>(&mut self) -> Result<(), MachineError>
+    fn pop_mul_into<T>(&mut self) -> Result<(), StackError>
     where
         T: CalendarPrimitiveValue + From<Primitive> + Mul<T, Output = T>,
     {
@@ -143,7 +143,7 @@ pub trait Stack {
 
     /// Pop two numeric values as `T`, divide the next value by the top value,
     /// and push the result.
-    fn pop_div_into<T>(&mut self) -> Result<(), MachineError>
+    fn pop_div_into<T>(&mut self) -> Result<(), StackError>
     where
         T: CalendarPrimitiveValue + From<Primitive> + Div<T, Output = T>,
     {
@@ -154,7 +154,7 @@ pub trait Stack {
 
     /// Pop two primitive values as `T`, compare the next value with the top
     /// value, and push -1, 0, or 1 as an `I14`.
-    fn pop_compare_into<T>(&mut self) -> Result<(), MachineError>
+    fn pop_compare_into<T>(&mut self) -> Result<(), StackError>
     where
         Self: Sized,
         T: CalendarPrimitiveValue + From<Primitive> + PartialOrd,
@@ -171,7 +171,7 @@ pub trait Stack {
 
     /// Pop the top primitive value, cast it to `destination`, and push the
     /// converted primitive.
-    fn cast_primitive<C: CalendarType>(&mut self, destination: &C) -> Result<(), MachineError>
+    fn cast_primitive<C: CalendarType>(&mut self, destination: &C) -> Result<(), StackError>
     where
         Self: Sized,
     {
@@ -180,7 +180,7 @@ pub trait Stack {
 
     /// Pop a primitive decoded by the source marker `S`, cast it to
     /// `destination`, and push the converted primitive.
-    fn cast_primitive_from<S, T, C>(&mut self, destination: &C) -> Result<(), MachineError>
+    fn cast_primitive_from<S, T, C>(&mut self, destination: &C) -> Result<(), StackError>
     where
         Self: Sized,
         S: CalendarPrimitiveType<T>,

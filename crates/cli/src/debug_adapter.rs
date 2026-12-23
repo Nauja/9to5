@@ -5,10 +5,10 @@ use crate::{
 };
 use anyhow::{anyhow, bail, Context, Result};
 use nineto5_core::CalendarDay;
-use nineto5_host::value_format::format_value_at;
+use nineto5_host::syscall::I2cServiceError;
+use nineto5_host::{value_format::format_value_at, HostMachine};
 use nineto5_lang::{
-    CalendarType, Machine, MachineOptions, MachineStatus, Memory, Package, ReturnFrame, SourceMap,
-    Stack,
+    CalendarType, MachineOptions, MachineStatus, Memory, Package, ReturnFrame, SourceMap, Stack,
 };
 use nineto5_sck::{packer_from_path_with_home, unpack_path};
 use serde_json::{json, Value};
@@ -20,7 +20,7 @@ use std::{
     sync::{mpsc, Arc, Mutex},
 };
 
-fn machine_error_message(error: nineto5_lang::MachineError) -> String {
+fn machine_error_message(error: nineto5_lang::MachineError<I2cServiceError>) -> String {
     let mut message = String::new();
     let _ = nineto5_lang::write_machine_error_with(&mut message, error, |output, descriptor| {
         write!(output, "{descriptor:?}")
@@ -100,7 +100,7 @@ struct Session {
     program: PathBuf,
     package_source: Option<String>,
     source_map: SourceMap,
-    machine: Machine<Package>,
+    machine: HostMachine<Package>,
     handler: crate::host_services::CliSyscallHandler<CliReader, CliWriter>,
     output: Arc<Mutex<Vec<String>>>,
     executable_lines: HashSet<u64>,
@@ -186,7 +186,7 @@ impl Session {
             program,
             package_source,
             source_map,
-            machine: Machine::from_bytecode_calendar(package, MachineOptions),
+            machine: HostMachine::from_bytecode_calendar_with_return_frame(package, MachineOptions),
             handler,
             output,
             executable_lines,
@@ -407,7 +407,12 @@ impl Session {
         match format_value_at(address, type_index, &self.machine, &source_map.record_types) {
             Ok(value) if is_text => format!("{value:?}"),
             Ok(value) => value,
-            Err(error) => format!("<{}>", machine_error_message(error)),
+            Err(error) => format!(
+                "<{}>",
+                machine_error_message(
+                    nineto5_lang::MachineError::<I2cServiceError>::from_standard(error)
+                )
+            ),
         }
     }
 

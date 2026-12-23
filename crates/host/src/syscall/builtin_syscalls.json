@@ -9,6 +9,11 @@
     [39, "gpioset", "Pop state as a bool high/low value, then pin as u7, and set that host GPIO pin; hosts without GPIO support ignore the write."],
     [45, "gpiorelease", "Pop pin as u7 and return that GPIO pin to input mode, releasing the output driver; hosts without GPIO support ignore the request."]
   ]],
+  ["I²C", [
+    [46, "i2cselect", "Pop a u7 device address, then a u14 bus index, to select the I²C target for this execution frame. Requires the host's embedded feature and an available bus."],
+    [47, "i2cread", "Read one byte from the selected I²C device and push it as u14. Requires a previous i2cselect and the host's embedded feature."],
+    [48, "i2cwrite", "Pop a u14 value from 0 through 255 and write it as one byte to the selected I²C device. Requires a previous i2cselect and the host's embedded feature."]
+  ]],
   ["Timing", [
     [40, "sleep", "Pop duration as u14 milliseconds and ask the host to wait that long. Hosts without delay support continue immediately."],
     [41, "time", "Push one Bcd record (host tag 12) with u7 fields second, minute, and hour in that layout order, each encoded as packed BCD. The fields come from the host's local wall clock; browser and standard OS hosts use the user's local timezone. Embedded hosts return their device clock value. For 23:45:59 the fields are 0x59, 0x45, and 0x23. A host without a wall clock raises a runtime error."],

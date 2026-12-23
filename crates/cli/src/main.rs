@@ -7,11 +7,12 @@ use nineto5_cli::{format_source_slot, source_day_for_slot, stack_trace};
 #[cfg(feature = "sck")]
 use nineto5_host::compiler::builtin_syscall_mapping;
 use nineto5_host::syscall::{
-    BcdCustomTypeRegistry, BuiltinSyscallHandlerBuilder, NullGpioService, StdReadService,
-    StdTimeService, StdoutWriter, WritePrintServiceBuilder,
+    BcdCustomTypeRegistry, HostSyscallHandlerBuilder, I2cServiceError, NullGpioService,
+    StdReadService, StdTimeService, StdoutWriter, WritePrintServiceBuilder,
 };
+use nineto5_host::HostMachine;
 use nineto5_lang::{
-    Calendar, CalendarType, Machine, MachineError, MachineOptions, MachineStatus, Memory, Package,
+    Calendar, CalendarType, MachineError, MachineOptions, MachineStatus, Memory, Package,
 };
 #[cfg(feature = "sck")]
 use nineto5_sck::unpack_path;
@@ -127,14 +128,15 @@ fn load_calendar(schedule: &Path, home: Option<&Path>) -> Result<Package> {
 
 fn run(schedule: &Path, home: Option<&Path>, max_steps: u64) -> Result<()> {
     let package = load_calendar(schedule, home)?;
-    let mut machine = Machine::from_bytecode_calendar(package.clone(), MachineOptions);
+    let mut machine =
+        HostMachine::from_bytecode_calendar_with_return_frame(package.clone(), MachineOptions);
     let print_service = WritePrintServiceBuilder::default()
         .writer(StdoutWriter)
         .custom_type_registry(BcdCustomTypeRegistry)
         .source_map(Some(package.source_map.clone()))
         .build()
         .expect("CLI print service has a writer and type registry");
-    let handler = BuiltinSyscallHandlerBuilder::default()
+    let handler = HostSyscallHandlerBuilder::default()
         .print_service(print_service)
         .read_service(StdReadService::new(io::stdin()))
         .gpio_service(NullGpioService)
@@ -201,16 +203,7 @@ fn run(schedule: &Path, home: Option<&Path>, max_steps: u64) -> Result<()> {
     }
 }
 
-fn runtime_error_message(error: MachineError, package: &Package) -> String {
-    if let MachineError::UnshelveAsTypeTooLargeForStack { type_index } = error {
-        let name = nineto5_lang::CalendarTypeIndex::try_from(type_index)
-            .map(|index| calendar_type_name(package, index, 0))
-            .unwrap_or_else(|_| format!("type#{type_index}"));
-        return format!(
-            "{} is too large for the available stack in unshelve as",
-            name
-        );
-    }
+fn runtime_error_message(error: MachineError<I2cServiceError>, package: &Package) -> String {
     let mut message = String::new();
     let _ = nineto5_lang::write_machine_error_with(&mut message, error, |output, descriptor| {
         let index = package
@@ -345,33 +338,4 @@ fn main() -> ExitCode {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn runtime_errors_include_readable_type_names() {
-        let package = Package::default();
-        let mut package = package;
-        let descriptor = nineto5_lang::CalendarTypeDescriptor::Record(
-            nineto5_lang::CalendarRecordType::Generic,
-            0,
-        );
-        package.set_type(9, descriptor).unwrap();
-        package
-            .source_map
-            .record_types
-            .push(nineto5_lang::RecordType {
-                name: "Point".into(),
-                type_index: Some(9),
-                schedule: "main".into(),
-                host_tag: None,
-                fields: Vec::new(),
-                span: 2,
-            });
-        assert_eq!(
-            runtime_error_message(
-                MachineError::UnshelveAsTypeTooLargeForStack { type_index: 9 },
-                &package
-            ),
-            "Point is too large for the available stack in unshelve as"
-        );
-    }
 }

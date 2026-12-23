@@ -15,6 +15,8 @@ pub mod calendar;
 #[cfg(feature = "alloc")]
 pub mod diagnostic;
 #[cfg(feature = "alloc")]
+pub mod error;
+#[cfg(feature = "alloc")]
 pub mod machine;
 #[cfg(feature = "alloc")]
 pub mod memory;
@@ -25,11 +27,12 @@ pub mod return_stack;
 #[cfg(feature = "alloc")]
 pub mod schedule;
 #[cfg(feature = "alloc")]
+pub mod syscall;
+#[cfg(feature = "alloc")]
 pub mod source_map;
 #[cfg(feature = "alloc")]
 pub mod stack;
 #[cfg(feature = "alloc")]
-pub mod syscall;
 #[cfg(feature = "alloc")]
 pub mod types;
 
@@ -74,7 +77,14 @@ pub use calendar::{
     CalendarRam8k, CalendarRecordIndex, CalendarRom, CalendarRomRam, Label,
 };
 #[cfg(feature = "alloc")]
-pub use memory::{Memory, MemoryError};
+pub use error::{
+    DecodeError, ExecutionError, HostError, MachineError, MachineStatus, ReturnStackError,
+    StackError, TypeError,
+};
+#[cfg(feature = "alloc")]
+pub use syscall::SyscallHandler;
+#[cfg(feature = "alloc")]
+pub use memory::{Memory, MemoryError, TypedMemory};
 #[cfg(feature = "alloc")]
 pub use package::{MemoryType, Package, PackageDecodeError};
 #[cfg(feature = "alloc")]
@@ -104,8 +114,6 @@ pub use diagnostic::{
 };
 #[cfg(feature = "alloc")]
 pub use machine::{
-    BranchCond, CombineOp, DefaultReturnFrame, Machine, MachineError, MachineOptions,
-    MachineStatus, ReturnFrame, SyscallFlow, RETURN_STACK_CAPACITY,
+    BranchCond, CombineOp, DefaultReturnFrame, Machine, MachineOptions, ReturnFrame, SyscallFlow,
+    RETURN_STACK_CAPACITY,
 };
-#[cfg(feature = "alloc")]
-pub use syscall::SyscallHandler;

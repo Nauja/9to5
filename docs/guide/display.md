@@ -26,7 +26,7 @@ platform-specific service adapters. `nineto5-lang` only defines the dispatch
 contract. SCK accepts syscall names, IDs, and stack contracts from its host.
 The host crate provides a mapping for its shared builtins through
 `nineto5_host::compiler::builtin_syscall_mapping()`. A host that adds syscall IDs can wrap
-`BuiltinSyscallHandler`: try the host's IDs first, then delegate unrecognized
+`HostSyscallHandler`: try the host's IDs first, then delegate unrecognized
 IDs to the builtin handler. The compile-time mapping and runtime dispatcher
 must agree on IDs and stack behavior. The host can provide `GpioService` for
 the GPIO instructions and `TimeService` for clock and delay behavior. For a custom

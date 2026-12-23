@@ -8,12 +8,13 @@ use std::time::Instant;
 
 use crate::host_services::{BriefQueue, CliReader, CliWriter};
 use nineto5_core::u14;
-use nineto5_lang::{CalendarType, Machine, MachineOptions, MachineStatus, Memory, ReturnFrame};
+use nineto5_host::HostMachine;
+use nineto5_lang::{CalendarType, MachineOptions, MachineStatus, Memory, ReturnFrame};
 use nineto5_lang::{Package, SourceMap, WORK_START};
 #[cfg(feature = "sck")]
 use nineto5_sck::SourcePacker;
 
-type CliMachine = Machine<Package>;
+type CliMachine = HostMachine<Package>;
 type CliHandler = crate::host_services::CliSyscallHandler<CliReader, CliWriter>;
 
 #[derive(Debug)]
@@ -599,7 +600,8 @@ impl Runtime {
             writer,
             Some(source_map.clone()),
         );
-        let machine = Machine::from_bytecode_calendar(calendar, MachineOptions);
+        let machine =
+            HostMachine::from_bytecode_calendar_with_return_frame(calendar, MachineOptions);
         let loaded = self.loaded.as_mut().unwrap();
         loaded.machine = Some(machine);
         loaded.handler = Some(handler);

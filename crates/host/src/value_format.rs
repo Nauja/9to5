@@ -20,9 +20,13 @@ pub fn format_value_at(
     memory: &dyn Memory,
     records: &[RecordType],
 ) -> Result<String, MachineError> {
-    let kind = get_kind(type_index, memory).ok_or_else(|| MachineError::Runtime)?;
+    let kind = get_kind(type_index, memory).ok_or(MachineError::Type(
+        nineto5_lang::TypeError::InvalidIndex(type_index),
+    ))?;
     let span = kind.type_span();
-    let payload_start = day.checked_add(1).ok_or_else(|| MachineError::Runtime)?;
+    let payload_start = day
+        .checked_add(1)
+        .ok_or_else(|| nineto5_lang::MemoryError::out_of_range(usize::from(day) + 1))?;
     let bytes = read_bytes(payload_start, span, memory)?;
     Ok(format_value(type_index, &bytes, memory, records, 0))
 }
@@ -33,9 +37,7 @@ fn get_kind(index: CalendarTypeIndex, memory: &dyn Memory) -> Option<CalendarTyp
 
 fn read_bytes(day: u14, span: u14, memory: &dyn Memory) -> Result<Vec<u8>, MachineError> {
     let mut bytes = vec![0; usize::from(span)];
-    memory
-        .read_ram_bytes(day, &mut bytes)
-        .map_err(|_| MachineError::Runtime)?;
+    memory.read_ram_bytes(day, &mut bytes)?;
     Ok(bytes)
 }
 

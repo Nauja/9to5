@@ -53,6 +53,9 @@ pub enum Syscall {
     DataType,
     Div,
     GpioRelease,
+    I2cSelect,
+    I2cRead,
+    I2cWrite,
 }
 
 impl Syscall {
