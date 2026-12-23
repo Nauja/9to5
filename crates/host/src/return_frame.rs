@@ -4,15 +4,16 @@ use nineto5_core::{u14, u7};
 use nineto5_lang::types::CalendarTypeDescriptor;
 use nineto5_lang::{DataPointer, DefaultReturnFrame, Numeric, ReturnFrame};
 
-/// Return frame used by hosts that keep an I²C selection across syscalls.
+/// Return frame used by hosts that keep I²C and SPI selections across syscalls.
 ///
-/// The selected bus and device address are cloned into nested calls and
-/// restored by `return`, along with the language execution state.
+/// Device selections are cloned into nested calls and restored by `return`,
+/// along with the language execution state.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct HostReturnFrame {
     inner: DefaultReturnFrame,
     i2c_bus: Option<u14>,
     i2c_device_address: Option<u7>,
+    spi_device: Option<u14>,
 }
 
 impl HostReturnFrame {
@@ -36,6 +37,14 @@ impl HostReturnFrame {
     pub fn clear_i2c_device(&mut self) {
         self.i2c_bus = None;
         self.i2c_device_address = None;
+    }
+
+    pub const fn spi_device(&self) -> Option<u14> {
+        self.spi_device
+    }
+
+    pub fn select_spi_device(&mut self, device: u14) {
+        self.spi_device = Some(device);
     }
 }
 

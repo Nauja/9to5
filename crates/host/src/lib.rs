@@ -30,9 +30,11 @@ pub type HostMachine<M> = nineto5_lang::Machine<
         HostReturnFrame,
         { nineto5_lang::machine::RETURN_STACK_CAPACITY },
     >,
-    syscall::I2cServiceError,
+    syscall::HostServiceError,
 >;
 #[cfg(feature = "embedded")]
 pub use spi::{SdBlockDevice, SdMemory, SpiMemory, SpiZeroMemory, SD_BLOCK_SIZE};
 #[cfg(feature = "embedded")]
 pub use syscall::HalI2cService;
+#[cfg(feature = "embedded")]
+pub use syscall::HalSpiService;

@@ -28,8 +28,8 @@ use hal::spi::Spi;
 use hal::uart::{DataBits, StopBits, UartConfig, UartPeripheral};
 use nineto5_core::u7;
 use nineto5_host::syscall::{
-    EmbeddedReadService, EmptyCalendarCustomTypeRegistry, GpioService, HostSyscallHandler,
-    HostSyscallHandlerBuilder, I2cServiceError, PrintService, ReadService, TimeService,
+    EmbeddedReadService, EmptyCalendarCustomTypeRegistry, GpioService, HostServiceError,
+    HostSyscallHandler, HostSyscallHandlerBuilder, PrintService, ReadService, TimeService,
     WritePrintServiceBuilder,
 };
 use nineto5_host::{HostReturnFrame, SdBlockDevice, SdMemory, SD_BLOCK_SIZE};
@@ -584,8 +584,8 @@ impl<P: PrintService, R: ReadService, G: GpioService, T: TimeService>
         &self,
         id: nineto5_core::u14,
         argument_count: nineto5_core::u7,
-        machine: &mut Machine<M, F, S, I2cServiceError>,
-    ) -> Result<Option<SyscallFlow>, nineto5_lang::MachineError<I2cServiceError>> {
+        machine: &mut Machine<M, F, S, HostServiceError>,
+    ) -> Result<Option<SyscallFlow>, nineto5_lang::MachineError<HostServiceError>> {
         if let Some(result) = self.dispatch_extra(id, machine)? {
             return Ok(Some(result));
         }
@@ -594,7 +594,7 @@ impl<P: PrintService, R: ReadService, G: GpioService, T: TimeService>
 
     fn report_error<M: Memory, F: ReturnFrame, S: ReturnStack<F> + Default>(
         &self,
-        machine: &Machine<M, F, S, I2cServiceError>,
+        machine: &Machine<M, F, S, HostServiceError>,
     ) where
         for<'a> &'a P: core::fmt::Write,
     {
@@ -606,22 +606,22 @@ impl<P: PrintService, R: ReadService, G: GpioService, T: TimeService>
     fn dispatch_extra<M: Memory, F: ReturnFrame, S: ReturnStack<F> + Default>(
         &self,
         _id: nineto5_core::u14,
-        _machine: &mut Machine<M, F, S, I2cServiceError>,
-    ) -> Result<Option<SyscallFlow>, nineto5_lang::MachineError<I2cServiceError>> {
+        _machine: &mut Machine<M, F, S, HostServiceError>,
+    ) -> Result<Option<SyscallFlow>, nineto5_lang::MachineError<HostServiceError>> {
         Ok(None)
     }
 }
 
 impl<P: PrintService, R: ReadService, G: GpioService, T: TimeService>
-    SyscallHandler<I2cServiceError>
+    SyscallHandler<HostServiceError>
     for PicoSyscallHandler<P, R, G, T>
 {
     fn dispatch<M: Memory, F: ReturnFrame, S: ReturnStack<F> + Default>(
         &self,
         id: nineto5_core::u14,
         argument_count: nineto5_core::u7,
-        machine: &mut Machine<M, F, S, I2cServiceError>,
-    ) -> Result<Option<SyscallFlow>, nineto5_lang::MachineError<I2cServiceError>> {
+        machine: &mut Machine<M, F, S, HostServiceError>,
+    ) -> Result<Option<SyscallFlow>, nineto5_lang::MachineError<HostServiceError>> {
         PicoSyscallHandler::dispatch(self, id, argument_count, machine)
     }
 }
@@ -842,7 +842,7 @@ fn main() -> ! {
     }
 
     let mut machine =
-        Machine::<_, HostReturnFrame, _, I2cServiceError>::from_bytecode_calendar_with_return_frame(
+        Machine::<_, HostReturnFrame, _, HostServiceError>::from_bytecode_calendar_with_return_frame(
             calendar,
             MachineOptions,
         );

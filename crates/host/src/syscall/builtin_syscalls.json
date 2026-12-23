@@ -14,6 +14,10 @@
     [47, "i2cread", "Read one byte from the selected I²C device and push it as u14. Requires a previous i2cselect and the host's embedded feature."],
     [48, "i2cwrite", "Pop a u14 value from 0 through 255 and write it as one byte to the selected I²C device. Requires a previous i2cselect and the host's embedded feature."]
   ]],
+  ["SPI", [
+    [49, "spiselect", "Pop a u14 configured device index and select that SPI device for this execution frame. Device configuration (bus, chip select, mode, and frequency) is provided by the host."],
+    [50, "spitransfer", "Read a pointer to an array of u14 byte values (0–255), perform one full-duplex SPI transaction, write received bytes back into the array, and pop the pointer. The selected device must be configured by the host."]
+  ]],
   ["Timing", [
     [40, "sleep", "Pop duration as u14 milliseconds and ask the host to wait that long. Hosts without delay support continue immediately."],
     [41, "time", "Push one Bcd record (host tag 12) with u7 fields second, minute, and hour in that layout order, each encoded as packed BCD. The fields come from the host's local wall clock; browser and standard OS hosts use the user's local timezone. Embedded hosts return their device clock value. For 23:45:59 the fields are 0x59, 0x45, and 0x23. A host without a wall clock raises a runtime error."],

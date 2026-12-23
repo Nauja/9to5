@@ -9,7 +9,7 @@
 
 use nineto5_core::{u14, u7};
 use nineto5_host::syscall::{
-    BcdCustomTypeRegistry, HostSyscallHandler, HostSyscallHandlerBuilder, I2cServiceError,
+    BcdCustomTypeRegistry, HostServiceError, HostSyscallHandler, HostSyscallHandlerBuilder,
     IoReadError, NullGpioService, PrintService, ReadService, Syscall, TimeService,
 };
 use nineto5_host::HostMachine;
@@ -56,7 +56,7 @@ fn err_js(message: impl Into<String>) -> JsValue {
     .unwrap_or_else(|e| e)
 }
 
-fn machine_error_message(error: MachineError<I2cServiceError>) -> String {
+fn machine_error_message(error: MachineError<HostServiceError>) -> String {
     let mut message = String::new();
     let _ = nineto5_lang::write_machine_error(&mut message, error);
     message
@@ -238,8 +238,8 @@ impl BrowserSyscallHandler {
         &self,
         id: nineto5_core::u14,
         argument_count: u7,
-        machine: &mut Machine<M, F, S, I2cServiceError>,
-    ) -> Result<Option<SyscallFlow>, MachineError<I2cServiceError>> {
+        machine: &mut Machine<M, F, S, HostServiceError>,
+    ) -> Result<Option<SyscallFlow>, MachineError<HostServiceError>> {
         if let Some(result) = self.dispatch_extra(id, machine)? {
             return Ok(Some(result));
         }
@@ -249,19 +249,19 @@ impl BrowserSyscallHandler {
     fn dispatch_extra<M: Memory, F: ReturnFrame, S: ReturnStack<F> + Default>(
         &self,
         _id: nineto5_core::u14,
-        _machine: &mut Machine<M, F, S, I2cServiceError>,
-    ) -> Result<Option<SyscallFlow>, MachineError<I2cServiceError>> {
+        _machine: &mut Machine<M, F, S, HostServiceError>,
+    ) -> Result<Option<SyscallFlow>, MachineError<HostServiceError>> {
         Ok(None)
     }
 }
 
-impl SyscallHandler<I2cServiceError> for BrowserSyscallHandler {
+impl SyscallHandler<HostServiceError> for BrowserSyscallHandler {
     fn dispatch<M: Memory, F: ReturnFrame, S: ReturnStack<F> + Default>(
         &self,
         id: nineto5_core::u14,
         argument_count: u7,
-        machine: &mut Machine<M, F, S, I2cServiceError>,
-    ) -> Result<Option<SyscallFlow>, MachineError<I2cServiceError>> {
+        machine: &mut Machine<M, F, S, HostServiceError>,
+    ) -> Result<Option<SyscallFlow>, MachineError<HostServiceError>> {
         BrowserSyscallHandler::dispatch(self, id, argument_count, machine)
     }
 }
@@ -426,21 +426,21 @@ impl WasmMachine {
                     .machine
                     .peek_numeric()
                     .map_err(|error| {
-                        err_js(machine_error_message(MachineError::<I2cServiceError>::Stack(
+                        err_js(machine_error_message(MachineError::<HostServiceError>::Stack(
                             error,
                         )))
                     })?
                     .cast_to_numeric(&CalendarTypeDescriptor::U14)
                     .map(|value| u32::from(u14::from(value)))
                     .map_err(|error| {
-                        err_js(machine_error_message(MachineError::<I2cServiceError>::Type(
+                        err_js(machine_error_message(MachineError::<HostServiceError>::Type(
                             error,
                         )))
                     })?;
                 self.machine
                     .push_primitive::<nineto5_lang::types::U7>(argument_count)
                     .map_err(|error| {
-                        err_js(machine_error_message(MachineError::<I2cServiceError>::Stack(
+                        err_js(machine_error_message(MachineError::<HostServiceError>::Stack(
                             error,
                         )))
                     })?;

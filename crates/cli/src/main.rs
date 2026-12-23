@@ -7,7 +7,7 @@ use nineto5_cli::{format_source_slot, source_day_for_slot, stack_trace};
 #[cfg(feature = "sck")]
 use nineto5_host::compiler::builtin_syscall_mapping;
 use nineto5_host::syscall::{
-    BcdCustomTypeRegistry, HostSyscallHandlerBuilder, I2cServiceError, NullGpioService,
+    BcdCustomTypeRegistry, HostServiceError, HostSyscallHandlerBuilder, NullGpioService,
     StdReadService, StdTimeService, StdoutWriter, WritePrintServiceBuilder,
 };
 use nineto5_host::HostMachine;
@@ -203,7 +203,7 @@ fn run(schedule: &Path, home: Option<&Path>, max_steps: u64) -> Result<()> {
     }
 }
 
-fn runtime_error_message(error: MachineError<I2cServiceError>, package: &Package) -> String {
+fn runtime_error_message(error: MachineError<HostServiceError>, package: &Package) -> String {
     let mut message = String::new();
     let _ = nineto5_lang::write_machine_error_with(&mut message, error, |output, descriptor| {
         let index = package

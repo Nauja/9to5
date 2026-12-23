@@ -56,6 +56,8 @@ pub enum Syscall {
     I2cSelect,
     I2cRead,
     I2cWrite,
+    SpiSelect,
+    SpiTransfer,
 }
 
 impl Syscall {

@@ -83,6 +83,12 @@ To register and implement host-specific calls when embedding SCK, see
   host's `embedded` feature, an I²C service, and a machine using
   `HostReturnFrame`. Missing support, selection, bus, or device I/O produces a
   runtime error.
+- **SPI:** `spiselect` selects a configured SPI device by its `u14` device
+  index. `spitransfer` takes a pointer to an array of `u14` byte values,
+  transmits those bytes in one full-duplex transaction, writes the received
+  bytes back into the array, and removes the pointer from the stack. The host
+  supplies device configuration and an SPI service; both selections are kept
+  in the current `HostReturnFrame`.
 - **Timing:** `sleep` pops a `u14` duration in milliseconds. The host may
   provide its own sleep implementation. `time` takes no arguments and shelves
   one `Bcd` record with `u7` fields `second`, `minute`, and `hour`, in that

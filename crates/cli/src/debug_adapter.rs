@@ -5,7 +5,7 @@ use crate::{
 };
 use anyhow::{anyhow, bail, Context, Result};
 use nineto5_core::CalendarDay;
-use nineto5_host::syscall::I2cServiceError;
+use nineto5_host::syscall::HostServiceError;
 use nineto5_host::{value_format::format_value_at, HostMachine};
 use nineto5_lang::{
     CalendarType, MachineOptions, MachineStatus, Memory, Package, ReturnFrame, SourceMap, Stack,
@@ -20,7 +20,7 @@ use std::{
     sync::{mpsc, Arc, Mutex},
 };
 
-fn machine_error_message(error: nineto5_lang::MachineError<I2cServiceError>) -> String {
+fn machine_error_message(error: nineto5_lang::MachineError<HostServiceError>) -> String {
     let mut message = String::new();
     let _ = nineto5_lang::write_machine_error_with(&mut message, error, |output, descriptor| {
         write!(output, "{descriptor:?}")
@@ -410,7 +410,7 @@ impl Session {
             Err(error) => format!(
                 "<{}>",
                 machine_error_message(
-                    nineto5_lang::MachineError::<I2cServiceError>::from_standard(error)
+                    nineto5_lang::MachineError::<HostServiceError>::from_standard(error)
                 )
             ),
         }

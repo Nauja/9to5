@@ -2,19 +2,20 @@
 
 use super::bcd::Bcd;
 use super::gpio::{GpioService, NullGpioService};
-use super::i2c::{I2cService, I2cServiceError};
+use super::i2c::I2cService;
 use super::id::Syscall;
 use super::print::{DefaultPrintService, PrintService};
 use super::read::{DefaultReadService, IoReadError, ReadService};
+use super::service_error::HostServiceError;
+use super::spi::SpiService;
 use super::time::{DefaultTimeService, TimeService};
-#[cfg(feature = "embedded")]
 use crate::HostReturnFrame;
 use alloc::boxed::Box;
-#[cfg(feature = "embedded")]
+use alloc::vec::Vec;
 use core::any::Any;
 use nineto5_core::{u14, u7};
 use nineto5_lang::machine::{MachineStatus, RETURN_STACK_CAPACITY};
-use nineto5_lang::types::{CalendarType, CalendarTypeDescriptor, Type, TypeType, F14};
+use nineto5_lang::types::{CalendarType, CalendarTypeDescriptor, PtrType, Type, TypeType, F14};
 use nineto5_lang::{
     CalendarTypeIndex, Machine, MachineError, Memory, ReturnFrame, ReturnStack, Stack, SyscallFlow,
     TypedMemory,
@@ -36,6 +37,8 @@ pub struct HostSyscallHandler<
     time_service: T,
     #[builder(default)]
     i2c_service: Option<Box<dyn I2cService>>,
+    #[builder(default)]
+    spi_service: Option<Box<dyn SpiService>>,
 }
 
 impl<P: PrintService, R: ReadService, G: GpioService, T: TimeService>
@@ -49,8 +52,8 @@ impl<P: PrintService, R: ReadService, G: GpioService, T: TimeService>
         &self,
         id: u14,
         argument_count: u7,
-        machine: &mut Machine<M, F, S, I2cServiceError>,
-    ) -> Result<Option<SyscallFlow>, MachineError<I2cServiceError>> {
+        machine: &mut Machine<M, F, S, HostServiceError>,
+    ) -> Result<Option<SyscallFlow>, MachineError<HostServiceError>> {
         let syscall = Syscall::try_from(id);
         if syscall.is_err() {
             return Ok(None);
@@ -64,25 +67,25 @@ impl<P: PrintService, R: ReadService, G: GpioService, T: TimeService>
             Ok(syscall @ (Syscall::Print | Syscall::Println)) => {
                 for index in 0..usize::from(argument_count) {
                     let calendar_type = machine.peek_type()?.ok_or(
-                        MachineError::<I2cServiceError>::Stack(
+                        MachineError::<HostServiceError>::Stack(
                             nineto5_lang::StackError::Underflow(None),
                         ),
                     )?;
                     let value_address = machine.position();
                     self.print_service
                         .print_value(value_address, machine, calendar_type, false)
-                        .map_err(MachineError::<I2cServiceError>::from_standard)?;
+                        .map_err(MachineError::<HostServiceError>::from_standard)?;
                     machine.pop_discard()?;
                     if index + 1 < usize::from(argument_count) {
                         self.print_service
                             .print_space()
-                            .map_err(MachineError::<I2cServiceError>::from_standard)?;
+                            .map_err(MachineError::<HostServiceError>::from_standard)?;
                     }
                 }
                 if syscall == Syscall::Println {
                     self.print_service
                         .print_newline()
-                        .map_err(MachineError::<I2cServiceError>::from_standard)?;
+                        .map_err(MachineError::<HostServiceError>::from_standard)?;
                 }
                 Ok(Some(SyscallFlow::Advance))
             }
@@ -104,11 +107,11 @@ impl<P: PrintService, R: ReadService, G: GpioService, T: TimeService>
                     machine.push_primitive::<nineto5_lang::types::Char>(character as u7)?;
                     Ok(Some(SyscallFlow::Advance))
                 }
-                Ok(_) => Err(MachineError::<I2cServiceError>::Execution(
+                Ok(_) => Err(MachineError::<HostServiceError>::Execution(
                     nineto5_lang::ExecutionError::Syscall { id },
                 )),
                 Err(IoReadError::NoInput) => Ok(Some(SyscallFlow::WaitForInput)),
-                Err(IoReadError::Eof) => Err(MachineError::<I2cServiceError>::Execution(
+                Err(IoReadError::Eof) => Err(MachineError::<HostServiceError>::Execution(
                     nineto5_lang::ExecutionError::Syscall { id },
                 )),
             },
@@ -120,12 +123,12 @@ impl<P: PrintService, R: ReadService, G: GpioService, T: TimeService>
                 }
                 Ok(character) => {
                     self.read_service.unread(character);
-                    Err(MachineError::<I2cServiceError>::Execution(
+                    Err(MachineError::<HostServiceError>::Execution(
                         nineto5_lang::ExecutionError::Syscall { id },
                     ))
                 }
                 Err(IoReadError::NoInput) => Ok(Some(SyscallFlow::WaitForInput)),
-                Err(IoReadError::Eof) => Err(MachineError::<I2cServiceError>::Execution(
+                Err(IoReadError::Eof) => Err(MachineError::<HostServiceError>::Execution(
                     nineto5_lang::ExecutionError::Syscall { id },
                 )),
             },
@@ -142,7 +145,7 @@ impl<P: PrintService, R: ReadService, G: GpioService, T: TimeService>
                 let seconds = self
                     .time_service
                     .local_seconds_since_midnight()
-                    .ok_or(MachineError::<I2cServiceError>::Execution(
+                    .ok_or(MachineError::<HostServiceError>::Execution(
                         nineto5_lang::ExecutionError::Syscall { id },
                     ))?
                         % 86_400;
@@ -157,7 +160,7 @@ impl<P: PrintService, R: ReadService, G: GpioService, T: TimeService>
             }
             Ok(Syscall::Millis) => {
                 let millis = self.time_service.monotonic_millis().ok_or(MachineError::<
-                    I2cServiceError,
+                    HostServiceError,
                 >::Execution(
                     nineto5_lang::ExecutionError::Syscall { id },
                 ))?;
@@ -169,7 +172,7 @@ impl<P: PrintService, R: ReadService, G: GpioService, T: TimeService>
             Ok(Syscall::Type) => {
                 let type_index = machine
                     .peek_type()?
-                    .ok_or(MachineError::<I2cServiceError>::Stack(
+                    .ok_or(MachineError::<HostServiceError>::Stack(
                         nineto5_lang::StackError::Underflow(None),
                     ))?
                     .type_index;
@@ -188,7 +191,7 @@ impl<P: PrintService, R: ReadService, G: GpioService, T: TimeService>
                 let syscall = Syscall::try_from(id).expect("matched syscall id");
                 let type_index = stack_type_argument(machine)?;
                 let kind = machine.get_type(type_index).map_err(|_| {
-                    MachineError::<I2cServiceError>::Execution(
+                    MachineError::<HostServiceError>::Execution(
                         nineto5_lang::ExecutionError::Syscall { id },
                     )
                 })?;
@@ -200,7 +203,7 @@ impl<P: PrintService, R: ReadService, G: GpioService, T: TimeService>
                         let stride = machine
                             .get_type(element)
                             .map_err(|_| {
-                                MachineError::<I2cServiceError>::Execution(
+                                MachineError::<HostServiceError>::Execution(
                                     nineto5_lang::ExecutionError::Syscall { id },
                                 )
                             })?
@@ -267,17 +270,17 @@ impl<P: PrintService, R: ReadService, G: GpioService, T: TimeService>
                 let requested_index = stack_type_argument(machine)?;
                 let value_type_index = machine
                     .peek_type()?
-                    .ok_or(MachineError::<I2cServiceError>::Stack(
+                    .ok_or(MachineError::<HostServiceError>::Stack(
                         nineto5_lang::StackError::Underflow(None),
                     ))?
                     .type_index;
                 let value_kind = machine.get_type(value_type_index).map_err(|_| {
-                    MachineError::<I2cServiceError>::Execution(
+                    MachineError::<HostServiceError>::Execution(
                         nineto5_lang::ExecutionError::Syscall { id },
                     )
                 })?;
                 if !value_kind.is_type() {
-                    return Err(MachineError::<I2cServiceError>::Stack(
+                    return Err(MachineError::<HostServiceError>::Stack(
                         nineto5_lang::StackError::Type(nineto5_lang::TypeError::Mismatch {
                             expected_type: CalendarTypeDescriptor::Type,
                             actual_type: *value_kind,
@@ -419,18 +422,18 @@ impl<P: PrintService, R: ReadService, G: GpioService, T: TimeService>
                     if !self
                         .i2c_service
                         .as_deref()
-                        .ok_or(MachineError::<I2cServiceError>::Execution(
+                        .ok_or(MachineError::<HostServiceError>::Execution(
                             nineto5_lang::ExecutionError::Syscall { id },
                         ))?
                         .has_bus(bus)
                     {
-                        return Err(MachineError::<I2cServiceError>::Execution(
+                        return Err(MachineError::<HostServiceError>::Execution(
                             nineto5_lang::ExecutionError::Syscall { id },
                         ));
                     }
                     let frame = (&mut machine.frame as &mut dyn Any)
                         .downcast_mut::<HostReturnFrame>()
-                        .ok_or(MachineError::<I2cServiceError>::Execution(
+                        .ok_or(MachineError::<HostServiceError>::Execution(
                             nineto5_lang::ExecutionError::Syscall { id },
                         ))?;
                     frame.select_i2c_device(bus, device_address);
@@ -440,7 +443,7 @@ impl<P: PrintService, R: ReadService, G: GpioService, T: TimeService>
                 {
                     let _ = machine;
                     let _ = &self.i2c_service;
-                    Err(MachineError::<I2cServiceError>::Execution(
+                    Err(MachineError::<HostServiceError>::Execution(
                         nineto5_lang::ExecutionError::Syscall { id },
                     ))
                 }
@@ -452,11 +455,11 @@ impl<P: PrintService, R: ReadService, G: GpioService, T: TimeService>
                     let value = self
                         .i2c_service
                         .as_deref()
-                        .ok_or(MachineError::<I2cServiceError>::Execution(
+                        .ok_or(MachineError::<HostServiceError>::Execution(
                             nineto5_lang::ExecutionError::Syscall { id },
                         ))?
                         .read_byte(bus, device_address)
-                        .map_err(MachineError::<I2cServiceError>::Host)?;
+                        .map_err(|error| MachineError::<HostServiceError>::Host(error.into()))?;
                     machine.push_primitive::<nineto5_lang::types::U14>(u14::from(value))?;
                     Ok(Some(SyscallFlow::Advance))
                 }
@@ -464,7 +467,7 @@ impl<P: PrintService, R: ReadService, G: GpioService, T: TimeService>
                 {
                     let _ = machine;
                     let _ = &self.i2c_service;
-                    Err(MachineError::<I2cServiceError>::Execution(
+                    Err(MachineError::<HostServiceError>::Execution(
                         nineto5_lang::ExecutionError::Syscall { id },
                     ))
                 }
@@ -474,28 +477,125 @@ impl<P: PrintService, R: ReadService, G: GpioService, T: TimeService>
                 {
                     let value = machine.pop_primitive::<nineto5_lang::types::U14>()?;
                     let value = u8::try_from(value).map_err(|_| {
-                        MachineError::<I2cServiceError>::Execution(
+                        MachineError::<HostServiceError>::Execution(
                             nineto5_lang::ExecutionError::Syscall { id },
                         )
                     })?;
                     let (bus, device_address) = i2c_selection(&machine.frame)?;
                     self.i2c_service
                         .as_deref()
-                        .ok_or(MachineError::<I2cServiceError>::Execution(
+                        .ok_or(MachineError::<HostServiceError>::Execution(
                             nineto5_lang::ExecutionError::Syscall { id },
                         ))?
                         .write_byte(bus, device_address, value)
-                        .map_err(MachineError::<I2cServiceError>::Host)?;
+                        .map_err(|error| MachineError::<HostServiceError>::Host(error.into()))?;
                     Ok(Some(SyscallFlow::Advance))
                 }
                 #[cfg(not(feature = "embedded"))]
                 {
                     let _ = machine;
                     let _ = &self.i2c_service;
-                    Err(MachineError::<I2cServiceError>::Execution(
+                    Err(MachineError::<HostServiceError>::Execution(
                         nineto5_lang::ExecutionError::Syscall { id },
                     ))
                 }
+            }
+            Ok(Syscall::SpiSelect) => {
+                let device = machine.pop_primitive::<nineto5_lang::types::U14>()?;
+                if !self
+                    .spi_service
+                    .as_deref()
+                    .is_some_and(|service| service.has_device(device))
+                {
+                    return Err(MachineError::<HostServiceError>::Execution(
+                        nineto5_lang::ExecutionError::Syscall { id },
+                    ));
+                }
+                let frame = (&mut machine.frame as &mut dyn Any)
+                    .downcast_mut::<HostReturnFrame>()
+                    .ok_or(MachineError::<HostServiceError>::Execution(
+                        nineto5_lang::ExecutionError::Syscall { id },
+                    ))?;
+                frame.select_spi_device(device);
+                Ok(Some(SyscallFlow::Advance))
+            }
+            Ok(Syscall::SpiTransfer) => {
+                let pointer = machine.peek_value::<PtrType>()?;
+                let array_index =
+                    pointer
+                        .ptr_type
+                        .descriptor
+                        .pointer_target()
+                        .ok_or(MachineError::<HostServiceError>::Execution(
+                            nineto5_lang::ExecutionError::Syscall { id },
+                        ))?;
+                let array_type = *machine.get_type(array_index)?;
+                let element_index = array_type.array_element().ok_or(MachineError::<
+                    HostServiceError,
+                >::Execution(
+                    nineto5_lang::ExecutionError::Syscall { id },
+                ))?;
+                let element_type = *machine.get_type(element_index)?;
+                if !array_type.is_array() || !element_type.is_u14() {
+                    return Err(MachineError::<HostServiceError>::Execution(
+                        nineto5_lang::ExecutionError::Syscall { id },
+                    ));
+                }
+                let element_span = usize::from(element_type.value_span());
+                let total_span = usize::from(array_type.value_span());
+                if element_span == 0 || total_span % element_span != 0 {
+                    return Err(MachineError::<HostServiceError>::Execution(
+                        nineto5_lang::ExecutionError::Syscall { id },
+                    ));
+                }
+                let count = total_span / element_span;
+                let mut bytes = Vec::with_capacity(count);
+                for offset in 0..count {
+                    let raw_address = usize::from(pointer.address) + offset * element_span;
+                    let address = u14::try_from(raw_address).map_err(|_| {
+                        MachineError::<HostServiceError>::Memory(
+                            nineto5_lang::MemoryError::out_of_range(raw_address),
+                        )
+                    })?;
+                    let value = machine.read_ram_word(address)?;
+                    bytes.push(u8::try_from(value).map_err(|_| {
+                        MachineError::<HostServiceError>::Execution(
+                            nineto5_lang::ExecutionError::Syscall { id },
+                        )
+                    })?);
+                }
+                let frame = (&machine.frame as &dyn Any)
+                    .downcast_ref::<HostReturnFrame>()
+                    .ok_or(MachineError::<HostServiceError>::Execution(
+                        nineto5_lang::ExecutionError::Syscall { id },
+                    ))?;
+                let device =
+                    frame
+                        .spi_device()
+                        .ok_or(MachineError::<HostServiceError>::Execution(
+                            nineto5_lang::ExecutionError::Syscall { id },
+                        ))?;
+                self.spi_service
+                    .as_deref()
+                    .ok_or(MachineError::<HostServiceError>::Execution(
+                        nineto5_lang::ExecutionError::Syscall { id },
+                    ))?
+                    .transfer(device, &mut bytes)
+                    .map_err(|error| MachineError::<HostServiceError>::Host(error.into()))?;
+                for (offset, value) in bytes.into_iter().enumerate() {
+                    let raw_address = usize::from(pointer.address) + offset * element_span;
+                    let address = u14::try_from(raw_address).map_err(|_| {
+                        MachineError::<HostServiceError>::Memory(
+                            nineto5_lang::MemoryError::out_of_range(raw_address),
+                        )
+                    })?;
+                    machine.write_ram_bytes(
+                        address,
+                        &[u7::from(value & 0x7f), u7::from(value >> 7)],
+                    )?;
+                }
+                machine.pop_discard()?;
+                Ok(Some(SyscallFlow::Advance))
             }
             _ => Ok(None),
         }
@@ -503,38 +603,38 @@ impl<P: PrintService, R: ReadService, G: GpioService, T: TimeService>
 }
 
 #[cfg(feature = "embedded")]
-fn i2c_selection<F: ReturnFrame>(frame: &F) -> Result<(u14, u7), MachineError<I2cServiceError>> {
+fn i2c_selection<F: ReturnFrame>(frame: &F) -> Result<(u14, u7), MachineError<HostServiceError>> {
     let frame = (frame as &dyn Any)
         .downcast_ref::<HostReturnFrame>()
-        .ok_or(MachineError::<I2cServiceError>::Execution(
+        .ok_or(MachineError::<HostServiceError>::Execution(
             nineto5_lang::ExecutionError::InvalidExecutionState,
         ))?;
     Ok((
         frame
             .i2c_bus()
-            .ok_or(MachineError::<I2cServiceError>::Execution(
+            .ok_or(MachineError::<HostServiceError>::Execution(
                 nineto5_lang::ExecutionError::InvalidExecutionState,
             ))?,
         frame
             .i2c_device_address()
-            .ok_or(MachineError::<I2cServiceError>::Execution(
+            .ok_or(MachineError::<HostServiceError>::Execution(
                 nineto5_lang::ExecutionError::InvalidExecutionState,
             ))?,
     ))
 }
 
 fn stack_type_argument<M: Memory, F: ReturnFrame, S: ReturnStack<F> + Default>(
-    machine: &mut Machine<M, F, S, I2cServiceError>,
-) -> Result<CalendarTypeIndex, MachineError<I2cServiceError>> {
+    machine: &mut Machine<M, F, S, HostServiceError>,
+) -> Result<CalendarTypeIndex, MachineError<HostServiceError>> {
     let value_type = machine
         .peek_type()?
-        .ok_or(MachineError::<I2cServiceError>::Stack(
+        .ok_or(MachineError::<HostServiceError>::Stack(
             nineto5_lang::StackError::Underflow(None),
         ))?
         .type_index;
     match machine.pop_value::<TypeType>() {
         Ok(value) => CalendarTypeIndex::try_from(value.value).map_err(|_| {
-            MachineError::<I2cServiceError>::Execution(
+            MachineError::<HostServiceError>::Execution(
                 nineto5_lang::ExecutionError::InvalidExecutionState,
             )
         }),
@@ -543,7 +643,7 @@ fn stack_type_argument<M: Memory, F: ReturnFrame, S: ReturnStack<F> + Default>(
                 .get_type(value_type)
                 .copied()
                 .unwrap_or(CalendarTypeDescriptor::Empty);
-            Err(MachineError::<I2cServiceError>::Stack(
+            Err(MachineError::<HostServiceError>::Stack(
                 nineto5_lang::StackError::Type(nineto5_lang::TypeError::Mismatch {
                     expected_type: CalendarTypeDescriptor::Type,
                     actual_type,
@@ -554,16 +654,16 @@ fn stack_type_argument<M: Memory, F: ReturnFrame, S: ReturnStack<F> + Default>(
 }
 
 fn type_predicate<M: Memory, F: ReturnFrame, S: ReturnStack<F> + Default>(
-    machine: &mut Machine<M, F, S, I2cServiceError>,
+    machine: &mut Machine<M, F, S, HostServiceError>,
     _syscall: Syscall,
     predicate: impl FnOnce(
-        &mut Machine<M, F, S, I2cServiceError>,
+        &mut Machine<M, F, S, HostServiceError>,
         CalendarTypeDescriptor,
-    ) -> Result<bool, MachineError<I2cServiceError>>,
-) -> Result<Option<SyscallFlow>, MachineError<I2cServiceError>> {
+    ) -> Result<bool, MachineError<HostServiceError>>,
+) -> Result<Option<SyscallFlow>, MachineError<HostServiceError>> {
     let type_index = stack_type_argument(machine)?;
     let kind = *machine.get_type(type_index).map_err(|_| {
-        MachineError::<I2cServiceError>::Execution(
+        MachineError::<HostServiceError>::Execution(
             nineto5_lang::ExecutionError::InvalidExecutionState,
         )
     })?;

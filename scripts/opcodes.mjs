@@ -447,7 +447,7 @@ const ARITHMETIC_SYSCALLS = [
 const DISPATCH_SYSCALLS = JSON.parse(readFileSync(join(root, "crates/host/src/syscall/builtin_syscalls.json"), "utf8"));
 
 const SYSCALL_CATEGORY_ORDER = [
-  "System", "Text I/O", "Diagnostic", "Floating point", "GPIO", "I²C", "Timing", "Integer arithmetic",
+  "System", "Text I/O", "Diagnostic", "Floating point", "GPIO", "I²C", "SPI", "Timing", "Integer arithmetic",
 ];
 const orderedSyscallCategories = () => [...DISPATCH_SYSCALLS].sort(
   (a, b) => SYSCALL_CATEGORY_ORDER.indexOf(a[0]) - SYSCALL_CATEGORY_ORDER.indexOf(b[0]),
@@ -521,6 +521,8 @@ const SYSCALL_STACK_SCHEMAS = {
   i2cselect: ["bus index (u14), device address (u7)", "—"],
   i2cread: ["—", "byte value (u14; 0 through 255)"],
   i2cwrite: ["byte value (u14; 0 through 255)", "—"],
+  spiselect: ["device index (u14)", "—"],
+  spitransfer: ["pointer to array of u14 bytes (0 through 255)", "—"],
   time: ["—", "Bcd record [second / minute / hour; each field BCD u7]"],
   millis: ["—", "low 14 bits (u14), high 14 bits (u14)"],
   iadd: ["X, Y (integer values)", "i14"],
@@ -571,7 +573,7 @@ const SYSCALL_ICON_MARKS = {
   isdown: "↓", ispressed: "↯",
   sound: "♫", silence: "♪×",
   rngseed: "⚄", rngnext: "?",
-  rngrange: "↔", print: "→", println: "↧", brief: "←", peek: "⌕", flush: "⇧", trace: "⋮", type: "T", datatype: "D?", isinstance: "is?", span: "#", length: "#[]", isnumeric: "123", isstring: "S", isbool: "b?", istype: "T?", isfloat: "f?", issigned: "i?", isunsigned: "u?", isint: "#?", ispointer: "*?", isrecord: "{}?", isarray: "[]?", ischar: "c?", islabel: "&?", gpioget: "GPIO?", gpioset: "GPIO!", gpiorelease: "GPIO↥", i2cselect: "I2C?", i2cread: "I2C↓", i2cwrite: "I2C↑",
+  rngrange: "↔", print: "→", println: "↧", brief: "←", peek: "⌕", flush: "⇧", trace: "⋮", type: "T", datatype: "D?", isinstance: "is?", span: "#", length: "#[]", isnumeric: "123", isstring: "S", isbool: "b?", istype: "T?", isfloat: "f?", issigned: "i?", isunsigned: "u?", isint: "#?", ispointer: "*?", isrecord: "{}?", isarray: "[]?", ischar: "c?", islabel: "&?", gpioget: "GPIO?", gpioset: "GPIO!", gpiorelease: "GPIO↥", i2cselect: "I2C?", i2cread: "I2C↓", i2cwrite: "I2C↑", spiselect: "SPI?", spitransfer: "SPI↔",
   div: "÷r", iadd: "i+", uadd: "u+", isub: "i−", usub: "u−", imul: "i×", umul: "u×",
   idiv: "i÷", udiv: "u÷", neg: "±", abs: "|x|", isqr: "ix²", usqr: "ux²",
   imulshr: "i≫", umulshr: "u≫", max: "↑", min: "↓",
@@ -636,6 +638,8 @@ const SYSCALL_ARGUMENT_DOCS = {
   i2cselect: [["u14", "bus", "I²C bus index."], ["u7", "device_address", "Seven-bit device address on the selected bus."]],
   i2cread: [],
   i2cwrite: [["u14", "value", "Byte value from 0 through 255 to write."]],
+  spiselect: [["u14", "device", "Configured SPI device index to select."]],
+  spitransfer: [["u14*", "buffer", "Pointer to a u14 array of byte values; received bytes replace the transmitted values."]],
   type: [["any", "value", "Value whose runtime type is returned; the value stays on the stack."]],
   isinstance: [["type", "expected", "Type to compare against."], ["type", "value", "Type value whose represented type is checked."]],
   span: [["type", "value", "Type whose storage span is returned."]],
@@ -689,7 +693,7 @@ function writeSyscallIcons() {
   for (const [, calls] of DISPATCH_SYSCALLS) for (const [id, name] of calls) {
     const mark = SYSCALL_ICON_MARKS[name];
     if (!mark) throw new Error(`Missing icon mark for syscall ${name}`);
-    const fontSize = mark.startsWith("GPIO") || mark.startsWith("I2C") ? 5 : mark.length > 1 ? 8 : 13;
+    const fontSize = mark.startsWith("GPIO") || mark.startsWith("I2C") || mark.startsWith("SPI") ? 5 : mark.length > 1 ? 8 : 13;
     const svgMark = mark.replaceAll("&", "&amp;");
     const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><title>${name}</title><rect x="2" y="2" width="20" height="20" rx="2" fill="#f1ead8" stroke="#212530" stroke-width="1.5"/><path d="M3 6h18" stroke="#b23a20" stroke-width="1.5"/><text x="12" y="16.5" text-anchor="middle" fill="#212530" font-family="Arial, sans-serif" font-size="${fontSize}" font-weight="700">${svgMark}</text><circle cx="19" cy="19" r="2.2" fill="#f2c63d" stroke="#212530" stroke-width=".8"/><text x="19" y="20.3" text-anchor="middle" fill="#212530" font-family="Arial, sans-serif" font-size="3.2" font-weight="700">${id}</text></svg>\n`;
     writeFileSync(join(directory, `${name}.svg`), svg);
@@ -858,7 +862,7 @@ ${documentToc}
 <section class="intro-section" id="opcodes"><h2>Opcodes</h2></section>
 ${opcodeToc}
 ${opcodeSections}
-<section class="intro-section" id="system-calls"><h2>System calls</h2><p>The runtime provides reserved system, text I/O, diagnostic, GPIO, I²C, timing, floating-point, and integer-arithmetic syscalls. A syscall is called with parentheses, for example <code>println('H')</code> or <code>noop()</code>; the runtime shelves inline arguments before host dispatch. GPIO calls require host support; I²C calls require embedded host support.</p>${syscallToc}${renderSyscallTable()}</section>
+<section class="intro-section" id="system-calls"><h2>System calls</h2><p>The runtime provides reserved system, text I/O, diagnostic, GPIO, I²C, SPI, timing, floating-point, and integer-arithmetic syscalls. A syscall is called with parentheses, for example <code>println('H')</code> or <code>noop()</code>; the runtime shelves inline arguments before host dispatch. GPIO, I²C, and SPI calls require host support.</p>${syscallToc}${renderSyscallTable()}</section>
 <footer><span>9to5 / Instruction Set</span><time datetime="${generatedDate}">${generatedDate}</time></footer>
 </main></body></html>`;
 
