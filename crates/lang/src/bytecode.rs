@@ -81,24 +81,44 @@ impl MergeArgKind {
         }
     }
 
-    pub fn immediate_kind(self) -> Option<ImmediateArgKind> {
-        use ImmediateArgKind as I;
+    pub fn word_kind(self) -> Option<WordArgKind> {
+        use WordArgKind as I;
         match self as u8 % 10 {
-            0 => Some(I::Char),
-            1 => Some(I::U7),
-            2 => Some(I::I7),
-            3 => Some(I::Bool),
             4 => Some(I::U14),
-            5 => Some(I::Type),
             6 => Some(I::I14),
             7 => Some(I::F14),
-            8 => Some(I::Label),
+            5 => Some(I::Type),
+            _ => None,
+        }
+    }
+
+    /// Decode the numeric payload of an inline `merge` operand.
+    pub fn numeric_value(self, raw: u14) -> Option<Numeric> {
+        use crate::types::{Bool, Char, I14, I7, U14, U7};
+        match self as u8 % 10 {
+            0 => Some(Numeric::Char(Char { value: raw as u8 })),
+            1 => Some(Numeric::U7(U7 { value: raw as u8 })),
+            2 => Some(Numeric::I7(I7 {
+                value: decode_i7(raw as u8),
+            })),
+            3 => Some(Numeric::Bool(Bool { value: raw != 0 })),
+            4 | 5 => Some(Numeric::U14(U14 { value: raw })),
+            6 => Some(Numeric::I14(I14 {
+                value: decode_i14(raw),
+            })),
+            7 => Some(Numeric::F14(crate::types::F14 {
+                value: f14::from_bits(raw),
+            })),
             _ => None,
         }
     }
 
     pub fn is_record_field(self) -> bool {
         self as u8 % 10 == 9
+    }
+
+    pub fn is_label(self) -> bool {
+        self as u8 % 10 == 8
     }
 }
 
@@ -413,147 +433,255 @@ pub fn decode_branch_expression(words: &[u14]) -> Option<(BranchExpression, usiz
     Some((expression, if id <= 5 { 3 } else { 2 }))
 }
 
+/// Payload-free opcode tag used to decode instruction words safely.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, TryFromPrimitive)]
+#[repr(u8)]
+enum BytecodeTag {
+    Halt = 0,
+    Return = 1,
+    OnLabel = 2,
+    OnExtended = 3,
+    IncLabel = 4,
+    IncExtended = 5,
+    DecLabel = 6,
+    DecExtended = 7,
+    BookData = 8,
+    BookBool = 9,
+    BookChar = 10,
+    BookU7 = 11,
+    BookI7 = 12,
+    BookWord = 13,
+    BookLabel = 14,
+    BookExtended = 15,
+    BookNotData = 16,
+    BookNotBool = 17,
+    BookNotChar = 18,
+    BookNotU7 = 19,
+    BookNotI7 = 20,
+    BookNotWord = 21,
+    BookNotLabel = 22,
+    BookNotExtended = 23,
+    BookFlipData = 24,
+    BookFlipBool = 25,
+    BookFlipChar = 26,
+    BookFlipU7 = 27,
+    BookFlipI7 = 28,
+    BookFlipWord = 29,
+    BookFlipLabel = 30,
+    BookFlipExtended = 31,
+    FreeBool = 32,
+    FreeChar = 33,
+    FreeU7 = 34,
+    FreeI7 = 35,
+    FreeWord = 36,
+    FreeLabel = 37,
+    FreeExtended = 38,
+    Merge = 39,
+    SwapWord = 40,
+    SwapLabel = 41,
+    SwapExtended = 42,
+    OverbookBool = 43,
+    OverbookChar = 44,
+    OverbookU7 = 45,
+    OverbookI7 = 46,
+    OverbookWord = 47,
+    OverbookLabel = 48,
+    OverbookExtended = 49,
+    UnderbookBool = 50,
+    UnderbookChar = 51,
+    UnderbookU7 = 52,
+    UnderbookI7 = 53,
+    UnderbookWord = 54,
+    UnderbookLabel = 55,
+    UnderbookExtended = 56,
+    RecurBool = 57,
+    RecurChar = 58,
+    RecurU7 = 59,
+    RecurI7 = 60,
+    RecurWord = 61,
+    RecurLabel = 62,
+    RecurExtended = 63,
+    Settle = 64,
+    SettleWord = 65,
+    SettleLabel = 66,
+    SettleExtended = 67,
+    ShiftBool = 68,
+    ShiftChar = 69,
+    ShiftU7 = 70,
+    ShiftI7 = 71,
+    ShiftWord = 72,
+    ShiftLabel = 73,
+    ShiftExtended = 74,
+    ShiftRollBool = 75,
+    ShiftRollChar = 76,
+    ShiftRollU7 = 77,
+    ShiftRollI7 = 78,
+    ShiftRollWord = 79,
+    ShiftRollLabel = 80,
+    ShiftRollExtended = 81,
+    CompareBool = 82,
+    CompareChar = 83,
+    CompareU7 = 84,
+    CompareI7 = 85,
+    CompareWord = 86,
+    CompareLabel = 87,
+    CompareExtended = 88,
+    Handoff = 89,
+    Consult = 90,
+    DispatchSyscall = 91,
+    DispatchWord = 92,
+    DispatchLabel = 93,
+    DispatchExtended = 94,
+    ShelveData = 95,
+    ShelveBool = 96,
+    ShelveChar = 97,
+    ShelveU7 = 98,
+    ShelveI7 = 99,
+    ShelveWord = 100,
+    ShelveLabel = 101,
+    ShelveExtended = 102,
+    UnshelveData = 103,
+    UnshelveLabel = 104,
+    UnshelveExtended = 105,
+    UnshelveAsData = 106,
+    UnshelveAsWord = 107,
+    UnshelveAsLabel = 108,
+    UnshelveAsExtended = 109,
+}
+
 /// Program opcode. Its ID and any small enum/character argument are packed into
 /// one u14 program word; the in-memory representation is exactly two bytes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[repr(u8)]
 pub enum Bytecode {
-    Halt(BranchCondition) = 0,
-    Return(BranchCondition) = 1,
-    OnImmediate(ImmediateArgKind) = 2,
-    OnLabel(u7) = 3,
-    OnExtended(ExtendedArgKind) = 4,
-    IncImmediate(ImmediateArgKind) = 5,
-    IncLabel(u7) = 6,
-    IncExtended(ExtendedArgKind) = 7,
-    DecImmediate(ImmediateArgKind) = 8,
-    DecLabel(u7) = 9,
-    DecExtended(ExtendedArgKind) = 10,
-    BookData = 11,
-    BookBool(bool) = 12,
-    BookChar(asciichar) = 13,
-    BookU7(u7) = 14,
-    BookI7(i7) = 15,
-    BookImmediate(ImmediateArgKind) = 16,
-    BookLabel(u7) = 17,
-    BookExtended(ExtendedArgKind) = 18,
-    BookNotData = 19,
-    BookNotBool(bool) = 20,
-    BookNotChar(asciichar) = 21,
-    BookNotU7(u7) = 22,
-    BookNotI7(i7) = 23,
-    BookNotImmediate(ImmediateArgKind) = 24,
-    BookNotLabel(u7) = 25,
-    BookNotExtended(ExtendedArgKind) = 26,
-    BookFlipData = 27,
-    BookFlipBool(bool) = 28,
-    BookFlipChar(asciichar) = 29,
-    BookFlipU7(u7) = 30,
-    BookFlipI7(i7) = 31,
-    BookFlipImmediate(ImmediateArgKind) = 32,
-    BookFlipLabel(u7) = 33,
-    BookFlipExtended(ExtendedArgKind) = 34,
-    FreeBool(bool) = 35,
-    FreeChar(asciichar) = 36,
-    FreeU7(u7) = 37,
-    FreeI7(i7) = 38,
-    FreeImmediate(ImmediateArgKind) = 39,
-    FreeLabel(u7) = 40,
-    FreeExtended(ExtendedArgKind) = 41,
-    Merge(MergeArgKind) = 42,
-    SwapImmediate(ImmediateArgKind) = 43,
-    SwapLabel(u7) = 44,
-    SwapExtended(ExtendedArgKind) = 45,
-    OverbookBool(bool) = 46,
-    OverbookChar(asciichar) = 47,
-    OverbookU7(u7) = 48,
-    OverbookI7(i7) = 49,
-    OverbookImmediate(ImmediateArgKind) = 50,
-    OverbookLabel(u7) = 51,
-    OverbookExtended(ExtendedArgKind) = 52,
-    UnderbookBool(bool) = 53,
-    UnderbookChar(asciichar) = 54,
-    UnderbookU7(u7) = 55,
-    UnderbookI7(i7) = 56,
-    UnderbookImmediate(ImmediateArgKind) = 57,
-    UnderbookLabel(u7) = 58,
-    UnderbookExtended(ExtendedArgKind) = 59,
-    RecurBool(bool) = 60,
-    RecurChar(asciichar) = 61,
-    RecurU7(u7) = 62,
-    RecurI7(i7) = 63,
-    RecurImmediate(ImmediateArgKind) = 64,
-    RecurLabel(u7) = 65,
-    RecurExtended(ExtendedArgKind) = 66,
-    Settle = 67,
-    SettleImmediate(ImmediateArgKind) = 68,
-    SettleLabel(u7) = 69,
-    SettleExtended(ExtendedArgKind) = 70,
-    ShiftBool(bool) = 71,
-    ShiftChar(asciichar) = 72,
-    ShiftU7(u7) = 73,
-    ShiftI7(i7) = 74,
-    ShiftImmediate(ImmediateArgKind) = 75,
-    ShiftLabel(u7) = 76,
-    ShiftExtended(ExtendedArgKind) = 77,
-    ShiftRollBool(bool) = 78,
-    ShiftRollChar(asciichar) = 79,
-    ShiftRollU7(u7) = 80,
-    ShiftRollI7(i7) = 81,
-    ShiftRollImmediate(ImmediateArgKind) = 82,
-    ShiftRollLabel(u7) = 83,
-    ShiftRollExtended(ExtendedArgKind) = 84,
-    CompareBool(bool) = 85,
-    CompareChar(asciichar) = 86,
-    CompareU7(u7) = 87,
-    CompareI7(i7) = 88,
-    CompareImmediate(ImmediateArgKind) = 89,
-    CompareLabel(u7) = 90,
-    CompareExtended(ExtendedArgKind) = 91,
-    Handoff(BranchArgKind) = 92,
-    Consult(BranchArgKind) = 93,
-    DispatchSyscall(u7) = 94,
-    DispatchImmediate(ImmediateArgKind) = 95,
-    DispatchLabel(u7) = 96,
-    DispatchExtended(ExtendedArgKind) = 97,
-    ShelveData = 98,
-    ShelveBool(bool) = 99,
-    ShelveChar(asciichar) = 100,
-    ShelveU7(u7) = 101,
-    ShelveI7(i7) = 102,
-    ShelveImmediate(ImmediateArgKind) = 103,
-    ShelveLabel(u7) = 104,
-    ShelveExtended(ExtendedArgKind) = 105,
-    UnshelveData(bool) = 106,
-    UnshelveImmediate(ImmediateArgKind) = 107,
-    UnshelveLabel(u7) = 108,
-    UnshelveExtended(ExtendedArgKind) = 109,
-    UnshelveAsData = 110,
-    UnshelveAsImmediate(ImmediateArgKind) = 111,
-    UnshelveAsLabel(u7) = 112,
-    UnshelveAsExtended(ExtendedArgKind) = 113,
+    Halt(BranchCondition) = BytecodeTag::Halt as u8,
+    Return(BranchCondition) = BytecodeTag::Return as u8,
+    OnLabel(u7) = BytecodeTag::OnLabel as u8,
+    OnExtended(ExtendedArgKind) = BytecodeTag::OnExtended as u8,
+    IncLabel(u7) = BytecodeTag::IncLabel as u8,
+    IncExtended(ExtendedArgKind) = BytecodeTag::IncExtended as u8,
+    DecLabel(u7) = BytecodeTag::DecLabel as u8,
+    DecExtended(ExtendedArgKind) = BytecodeTag::DecExtended as u8,
+    BookData = BytecodeTag::BookData as u8,
+    BookBool(bool) = BytecodeTag::BookBool as u8,
+    BookChar(asciichar) = BytecodeTag::BookChar as u8,
+    BookU7(u7) = BytecodeTag::BookU7 as u8,
+    BookI7(i7) = BytecodeTag::BookI7 as u8,
+    BookWord(WordArgKind) = BytecodeTag::BookWord as u8,
+    BookLabel(u7) = BytecodeTag::BookLabel as u8,
+    BookExtended(ExtendedArgKind) = BytecodeTag::BookExtended as u8,
+    BookNotData = BytecodeTag::BookNotData as u8,
+    BookNotBool(bool) = BytecodeTag::BookNotBool as u8,
+    BookNotChar(asciichar) = BytecodeTag::BookNotChar as u8,
+    BookNotU7(u7) = BytecodeTag::BookNotU7 as u8,
+    BookNotI7(i7) = BytecodeTag::BookNotI7 as u8,
+    BookNotWord(WordArgKind) = BytecodeTag::BookNotWord as u8,
+    BookNotLabel(u7) = BytecodeTag::BookNotLabel as u8,
+    BookNotExtended(ExtendedArgKind) = BytecodeTag::BookNotExtended as u8,
+    BookFlipData = BytecodeTag::BookFlipData as u8,
+    BookFlipBool(bool) = BytecodeTag::BookFlipBool as u8,
+    BookFlipChar(asciichar) = BytecodeTag::BookFlipChar as u8,
+    BookFlipU7(u7) = BytecodeTag::BookFlipU7 as u8,
+    BookFlipI7(i7) = BytecodeTag::BookFlipI7 as u8,
+    BookFlipWord(WordArgKind) = BytecodeTag::BookFlipWord as u8,
+    BookFlipLabel(u7) = BytecodeTag::BookFlipLabel as u8,
+    BookFlipExtended(ExtendedArgKind) = BytecodeTag::BookFlipExtended as u8,
+    FreeBool(bool) = BytecodeTag::FreeBool as u8,
+    FreeChar(asciichar) = BytecodeTag::FreeChar as u8,
+    FreeU7(u7) = BytecodeTag::FreeU7 as u8,
+    FreeI7(i7) = BytecodeTag::FreeI7 as u8,
+    FreeWord(WordArgKind) = BytecodeTag::FreeWord as u8,
+    FreeLabel(u7) = BytecodeTag::FreeLabel as u8,
+    FreeExtended(ExtendedArgKind) = BytecodeTag::FreeExtended as u8,
+    Merge(MergeArgKind) = BytecodeTag::Merge as u8,
+    SwapWord(WordArgKind) = BytecodeTag::SwapWord as u8,
+    SwapLabel(u7) = BytecodeTag::SwapLabel as u8,
+    SwapExtended(ExtendedArgKind) = BytecodeTag::SwapExtended as u8,
+    OverbookBool(bool) = BytecodeTag::OverbookBool as u8,
+    OverbookChar(asciichar) = BytecodeTag::OverbookChar as u8,
+    OverbookU7(u7) = BytecodeTag::OverbookU7 as u8,
+    OverbookI7(i7) = BytecodeTag::OverbookI7 as u8,
+    OverbookWord(WordArgKind) = BytecodeTag::OverbookWord as u8,
+    OverbookLabel(u7) = BytecodeTag::OverbookLabel as u8,
+    OverbookExtended(ExtendedArgKind) = BytecodeTag::OverbookExtended as u8,
+    UnderbookBool(bool) = BytecodeTag::UnderbookBool as u8,
+    UnderbookChar(asciichar) = BytecodeTag::UnderbookChar as u8,
+    UnderbookU7(u7) = BytecodeTag::UnderbookU7 as u8,
+    UnderbookI7(i7) = BytecodeTag::UnderbookI7 as u8,
+    UnderbookWord(WordArgKind) = BytecodeTag::UnderbookWord as u8,
+    UnderbookLabel(u7) = BytecodeTag::UnderbookLabel as u8,
+    UnderbookExtended(ExtendedArgKind) = BytecodeTag::UnderbookExtended as u8,
+    RecurBool(bool) = BytecodeTag::RecurBool as u8,
+    RecurChar(asciichar) = BytecodeTag::RecurChar as u8,
+    RecurU7(u7) = BytecodeTag::RecurU7 as u8,
+    RecurI7(i7) = BytecodeTag::RecurI7 as u8,
+    RecurWord(WordArgKind) = BytecodeTag::RecurWord as u8,
+    RecurLabel(u7) = BytecodeTag::RecurLabel as u8,
+    RecurExtended(ExtendedArgKind) = BytecodeTag::RecurExtended as u8,
+    Settle = BytecodeTag::Settle as u8,
+    SettleWord(WordArgKind) = BytecodeTag::SettleWord as u8,
+    SettleLabel(u7) = BytecodeTag::SettleLabel as u8,
+    SettleExtended(ExtendedArgKind) = BytecodeTag::SettleExtended as u8,
+    ShiftBool(bool) = BytecodeTag::ShiftBool as u8,
+    ShiftChar(asciichar) = BytecodeTag::ShiftChar as u8,
+    ShiftU7(u7) = BytecodeTag::ShiftU7 as u8,
+    ShiftI7(i7) = BytecodeTag::ShiftI7 as u8,
+    ShiftWord(WordArgKind) = BytecodeTag::ShiftWord as u8,
+    ShiftLabel(u7) = BytecodeTag::ShiftLabel as u8,
+    ShiftExtended(ExtendedArgKind) = BytecodeTag::ShiftExtended as u8,
+    ShiftRollBool(bool) = BytecodeTag::ShiftRollBool as u8,
+    ShiftRollChar(asciichar) = BytecodeTag::ShiftRollChar as u8,
+    ShiftRollU7(u7) = BytecodeTag::ShiftRollU7 as u8,
+    ShiftRollI7(i7) = BytecodeTag::ShiftRollI7 as u8,
+    ShiftRollWord(WordArgKind) = BytecodeTag::ShiftRollWord as u8,
+    ShiftRollLabel(u7) = BytecodeTag::ShiftRollLabel as u8,
+    ShiftRollExtended(ExtendedArgKind) = BytecodeTag::ShiftRollExtended as u8,
+    CompareBool(bool) = BytecodeTag::CompareBool as u8,
+    CompareChar(asciichar) = BytecodeTag::CompareChar as u8,
+    CompareU7(u7) = BytecodeTag::CompareU7 as u8,
+    CompareI7(i7) = BytecodeTag::CompareI7 as u8,
+    CompareWord(WordArgKind) = BytecodeTag::CompareWord as u8,
+    CompareLabel(u7) = BytecodeTag::CompareLabel as u8,
+    CompareExtended(ExtendedArgKind) = BytecodeTag::CompareExtended as u8,
+    Handoff(BranchArgKind) = BytecodeTag::Handoff as u8,
+    Consult(BranchArgKind) = BytecodeTag::Consult as u8,
+    DispatchSyscall(u7) = BytecodeTag::DispatchSyscall as u8,
+    DispatchWord(WordArgKind) = BytecodeTag::DispatchWord as u8,
+    DispatchLabel(u7) = BytecodeTag::DispatchLabel as u8,
+    DispatchExtended(ExtendedArgKind) = BytecodeTag::DispatchExtended as u8,
+    ShelveData = BytecodeTag::ShelveData as u8,
+    ShelveBool(bool) = BytecodeTag::ShelveBool as u8,
+    ShelveChar(asciichar) = BytecodeTag::ShelveChar as u8,
+    ShelveU7(u7) = BytecodeTag::ShelveU7 as u8,
+    ShelveI7(i7) = BytecodeTag::ShelveI7 as u8,
+    ShelveWord(WordArgKind) = BytecodeTag::ShelveWord as u8,
+    ShelveLabel(u7) = BytecodeTag::ShelveLabel as u8,
+    ShelveExtended(ExtendedArgKind) = BytecodeTag::ShelveExtended as u8,
+    UnshelveData(bool) = BytecodeTag::UnshelveData as u8,
+    UnshelveLabel(u7) = BytecodeTag::UnshelveLabel as u8,
+    UnshelveExtended(ExtendedArgKind) = BytecodeTag::UnshelveExtended as u8,
+    UnshelveAsData = BytecodeTag::UnshelveAsData as u8,
+    UnshelveAsWord(WordArgKind) = BytecodeTag::UnshelveAsWord as u8,
+    UnshelveAsLabel(u7) = BytecodeTag::UnshelveAsLabel as u8,
+    UnshelveAsExtended(ExtendedArgKind) = BytecodeTag::UnshelveAsExtended as u8,
 }
 
 /// Kind of payload stored in the program word following an `Extended` opcode.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TryFromPrimitive)]
 #[repr(u8)]
 pub enum ExtendedArgKind {
-    RecordField,
+    RecordField = 0,
+    Label = 1,
 }
 
-/// Type of the one-word operand that follows an `Immediate` opcode.
+/// Type of the one-word operand that follows a `Word` opcode.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TryFromPrimitive)]
 #[repr(u8)]
-pub enum ImmediateArgKind {
+pub enum WordArgKind {
     U14,
-    Type,
     I14,
     F14,
-    Label,
-    Char,
-    U7,
-    I7,
-    Bool,
+    Type,
 }
 
 /// Addressing form carried by a handoff or consult opcode.
@@ -605,7 +733,7 @@ impl BranchArgKind {
 }
 
 /// Number of assigned opcodes.
-pub const BYTECODE_OPCODE_COUNT: usize = 114;
+pub const BYTECODE_OPCODE_COUNT: usize = 110;
 const _: () = assert!(BYTECODE_OPCODE_COUNT <= 1 << 8);
 const _: [(); 2] = [(); core::mem::size_of::<Bytecode>()];
 
@@ -620,7 +748,7 @@ impl Bytecode {
 
     /// Return the enum/character argument stored after this opcode, if any.
     pub fn opcode_argument(self) -> Option<u14> {
-        Self::opcode_has_argument(self.opcode_id()).then(|| {
+        self.opcode_has_argument().then(|| {
             // SAFETY: every argument-bearing variant has one initialized
             // `u8`-sized payload immediately after the `repr(u8)` tag.
             unsafe { core::ptr::addr_of!(self).cast::<u8>().add(1).read() as u14 }
@@ -634,163 +762,557 @@ impl Bytecode {
         id | (argument << 7)
     }
 
-    pub fn opcode_has_argument(id: u14) -> bool {
+    pub fn opcode_has_argument(self) -> bool {
         matches!(
-            id,
-            0 | 1
-                | 2
-                | 3
-                | 4
-                | 5
-                | 6
-                | 7
-                | 8
-                | 9
-                | 10
-                | 12
-                | 13
-                | 14
-                | 15
-                | 16
-                | 17
-                | 18
-                | 20
-                | 21
-                | 22
-                | 23
-                | 24
-                | 25
-                | 26
-                | 28
-                | 29
-                | 30
-                | 31
-                | 32
-                | 33
-                | 34
-                | 35
-                | 36
-                | 37
-                | 38
-                | 39
-                | 40
-                | 41
-                | 42
-                | 43
-                | 44
-                | 45
-                | 46
-                | 47
-                | 48
-                | 49
-                | 50
-                | 51
-                | 52
-                | 53
-                | 54
-                | 55
-                | 56
-                | 57
-                | 58
-                | 59
-                | 60
-                | 61
-                | 62
-                | 63
-                | 64
-                | 65
-                | 66
-                | 68
-                | 69
-                | 70
-                | 71
-                | 72
-                | 73
-                | 74
-                | 75
-                | 76
-                | 77
-                | 78
-                | 79
-                | 80
-                | 81
-                | 82
-                | 83
-                | 84
-                | 85
-                | 86
-                | 87
-                | 88
-                | 89
-                | 90
-                | 91
-                | 92
-                | 93
-                | 94
-                | 95
-                | 96
-                | 97
-                | 99
-                | 100
-                | 101
-                | 102
-                | 103
-                | 104
-                | 105
-                | 106
-                | 107
-                | 108
-                | 109
-                | 111
-                | 112
-                | 113
+            self,
+            Self::Halt(_)
+                | Self::Return(_)
+                | Self::OnLabel(_)
+                | Self::OnExtended(_)
+                | Self::IncLabel(_)
+                | Self::IncExtended(_)
+                | Self::DecLabel(_)
+                | Self::DecExtended(_)
+                | Self::BookBool(_)
+                | Self::BookChar(_)
+                | Self::BookU7(_)
+                | Self::BookI7(_)
+                | Self::BookWord(_)
+                | Self::BookLabel(_)
+                | Self::BookExtended(_)
+                | Self::BookNotBool(_)
+                | Self::BookNotChar(_)
+                | Self::BookNotU7(_)
+                | Self::BookNotI7(_)
+                | Self::BookNotWord(_)
+                | Self::BookNotLabel(_)
+                | Self::BookNotExtended(_)
+                | Self::BookFlipBool(_)
+                | Self::BookFlipChar(_)
+                | Self::BookFlipU7(_)
+                | Self::BookFlipI7(_)
+                | Self::BookFlipWord(_)
+                | Self::BookFlipLabel(_)
+                | Self::BookFlipExtended(_)
+                | Self::FreeBool(_)
+                | Self::FreeChar(_)
+                | Self::FreeU7(_)
+                | Self::FreeI7(_)
+                | Self::FreeWord(_)
+                | Self::FreeLabel(_)
+                | Self::FreeExtended(_)
+                | Self::Merge(_)
+                | Self::SwapWord(_)
+                | Self::SwapLabel(_)
+                | Self::SwapExtended(_)
+                | Self::OverbookBool(_)
+                | Self::OverbookChar(_)
+                | Self::OverbookU7(_)
+                | Self::OverbookI7(_)
+                | Self::OverbookWord(_)
+                | Self::OverbookLabel(_)
+                | Self::OverbookExtended(_)
+                | Self::UnderbookBool(_)
+                | Self::UnderbookChar(_)
+                | Self::UnderbookU7(_)
+                | Self::UnderbookI7(_)
+                | Self::UnderbookWord(_)
+                | Self::UnderbookLabel(_)
+                | Self::UnderbookExtended(_)
+                | Self::RecurBool(_)
+                | Self::RecurChar(_)
+                | Self::RecurU7(_)
+                | Self::RecurI7(_)
+                | Self::RecurWord(_)
+                | Self::RecurLabel(_)
+                | Self::RecurExtended(_)
+                | Self::SettleWord(_)
+                | Self::SettleLabel(_)
+                | Self::SettleExtended(_)
+                | Self::ShiftBool(_)
+                | Self::ShiftChar(_)
+                | Self::ShiftU7(_)
+                | Self::ShiftI7(_)
+                | Self::ShiftWord(_)
+                | Self::ShiftLabel(_)
+                | Self::ShiftExtended(_)
+                | Self::ShiftRollBool(_)
+                | Self::ShiftRollChar(_)
+                | Self::ShiftRollU7(_)
+                | Self::ShiftRollI7(_)
+                | Self::ShiftRollWord(_)
+                | Self::ShiftRollLabel(_)
+                | Self::ShiftRollExtended(_)
+                | Self::CompareBool(_)
+                | Self::CompareChar(_)
+                | Self::CompareU7(_)
+                | Self::CompareI7(_)
+                | Self::CompareWord(_)
+                | Self::CompareLabel(_)
+                | Self::CompareExtended(_)
+                | Self::Handoff(_)
+                | Self::Consult(_)
+                | Self::DispatchSyscall(_)
+                | Self::DispatchWord(_)
+                | Self::DispatchLabel(_)
+                | Self::DispatchExtended(_)
+                | Self::ShelveBool(_)
+                | Self::ShelveChar(_)
+                | Self::ShelveU7(_)
+                | Self::ShelveI7(_)
+                | Self::ShelveWord(_)
+                | Self::ShelveLabel(_)
+                | Self::ShelveExtended(_)
+                | Self::UnshelveData(_)
+                | Self::UnshelveLabel(_)
+                | Self::UnshelveExtended(_)
+                | Self::UnshelveAsWord(_)
+                | Self::UnshelveAsLabel(_)
+                | Self::UnshelveAsExtended(_)
         )
     }
 
     /// Rebuild an opcode from its direct u14 ID and optional separate argument.
     pub fn from_opcode_words(id: u14, argument: Option<u14>) -> Option<Self> {
-        let has_argument = Self::opcode_has_argument(id);
-        Self::from_opcode_parts(id, argument, has_argument)
+        let bytecode = Self::from_opcode_parts(id, argument)?;
+        (bytecode.opcode_has_argument() == argument.is_some()).then_some(bytecode)
     }
 
-    /// Validate and construct an opcode after the caller has determined
-    /// whether this opcode carries an argument.
-    fn from_opcode_parts(id: u14, argument: Option<u14>, has_argument: bool) -> Option<Self> {
-        let tag = u8::try_from(id).ok()?;
-        let value = match (has_argument, argument) {
-            (true, Some(value)) if value <= u8::MAX.into() => value as u8,
-            (false, None) => 0,
-            _ => return None,
-        };
-
-        // Validate every encoded payload before constructing the repr(u8)
-        // enum. This keeps malformed package data from creating an invalid enum.
-        let valid_payload = match tag {
-            0 | 1 => BranchCondition::try_from(value).is_ok(),
-            2 | 5 | 8 | 16 | 24 | 32 | 39 | 43 | 50 | 57 | 64 | 68 | 75 | 82 | 89 | 95 | 103
-            | 107 | 111 => ImmediateArgKind::try_from(value).is_ok(),
-            4 | 7 | 10 | 18 | 26 | 34 | 41 | 45 | 52 | 59 | 66 | 70 | 77 | 84 | 91 | 97 | 105
-            | 109 | 113 => ExtendedArgKind::try_from(value).is_ok(),
-            13 | 21 | 29 | 36 | 47 | 54 | 61 | 72 | 79 | 86 | 100 => value <= 0x7f,
-            3 | 6 | 9 | 14 | 17 | 22 | 25 | 30 | 33 | 37 | 40 | 44 | 48 | 51 | 55 | 58 | 62
-            | 65 | 69 | 73 | 76 | 80 | 83 | 87 | 90 | 94 | 96 | 101 | 104 | 108 | 112 => {
-                value <= U7_MAX
-            }
-            15 | 23 | 31 | 38 | 49 | 56 | 63 | 74 | 81 | 88 | 102 => value <= 0x7f,
-            12 | 20 | 28 | 35 | 46 | 53 | 60 | 71 | 78 | 85 | 99 | 106 => value <= 1,
-            92 | 93 => BranchArgKind::try_from(value).is_ok(),
-            42 => MergeArgKind::try_from(value).is_ok(),
-            11 | 19 | 27 | 67 | 98 | 110 => true,
-            _ => return None,
-        };
-        if !valid_payload {
+    /// Validate and construct an opcode using its payload-free tag.
+    fn from_opcode_parts(id: u14, argument: Option<u14>) -> Option<Self> {
+        let tag = BytecodeTag::try_from(u8::try_from(id).ok()?).ok()?;
+        let value = argument.unwrap_or(0);
+        if value > u14::from(u8::MAX) {
             return None;
         }
+        let value = value as u8;
 
-        // SAFETY: Bytecode is repr(u8), all payload fields are one byte, and
-        // the tag and argument were validated against the enum's declarations.
-        // Its two-byte layout is enforced by the size assertion below.
-        Some(unsafe { core::mem::transmute::<[u8; 2], Self>([tag, value]) })
+        Some(match tag {
+            BytecodeTag::Halt => Self::Halt(BranchCondition::try_from(value).ok()?),
+            BytecodeTag::Return => Self::Return(BranchCondition::try_from(value).ok()?),
+            BytecodeTag::OnLabel => {
+                if value > U7_MAX {
+                    return None;
+                }
+                Self::OnLabel(value)
+            }
+            BytecodeTag::OnExtended => Self::OnExtended(ExtendedArgKind::try_from(value).ok()?),
+            BytecodeTag::IncLabel => {
+                if value > U7_MAX {
+                    return None;
+                }
+                Self::IncLabel(value)
+            }
+            BytecodeTag::IncExtended => Self::IncExtended(ExtendedArgKind::try_from(value).ok()?),
+            BytecodeTag::DecLabel => {
+                if value > U7_MAX {
+                    return None;
+                }
+                Self::DecLabel(value)
+            }
+            BytecodeTag::DecExtended => Self::DecExtended(ExtendedArgKind::try_from(value).ok()?),
+            BytecodeTag::BookData => {
+                if value != 0 {
+                    return None;
+                }
+                Self::BookData
+            }
+            BytecodeTag::BookBool => Self::BookBool(match value {
+                0 => false,
+                1 => true,
+                _ => return None,
+            }),
+            BytecodeTag::BookChar => {
+                if value > U7_MAX {
+                    return None;
+                }
+                Self::BookChar(value)
+            }
+            BytecodeTag::BookU7 => {
+                if value > U7_MAX {
+                    return None;
+                }
+                Self::BookU7(value)
+            }
+            BytecodeTag::BookI7 => Self::BookI7(decode_i7(value)),
+            BytecodeTag::BookWord => Self::BookWord(WordArgKind::try_from(value).ok()?),
+            BytecodeTag::BookLabel => {
+                if value > U7_MAX {
+                    return None;
+                }
+                Self::BookLabel(value)
+            }
+            BytecodeTag::BookExtended => Self::BookExtended(ExtendedArgKind::try_from(value).ok()?),
+            BytecodeTag::BookNotData => {
+                if value != 0 {
+                    return None;
+                }
+                Self::BookNotData
+            }
+            BytecodeTag::BookNotBool => Self::BookNotBool(match value {
+                0 => false,
+                1 => true,
+                _ => return None,
+            }),
+            BytecodeTag::BookNotChar => {
+                if value > U7_MAX {
+                    return None;
+                }
+                Self::BookNotChar(value)
+            }
+            BytecodeTag::BookNotU7 => {
+                if value > U7_MAX {
+                    return None;
+                }
+                Self::BookNotU7(value)
+            }
+            BytecodeTag::BookNotI7 => Self::BookNotI7(decode_i7(value)),
+            BytecodeTag::BookNotWord => Self::BookNotWord(WordArgKind::try_from(value).ok()?),
+            BytecodeTag::BookNotLabel => {
+                if value > U7_MAX {
+                    return None;
+                }
+                Self::BookNotLabel(value)
+            }
+            BytecodeTag::BookNotExtended => {
+                Self::BookNotExtended(ExtendedArgKind::try_from(value).ok()?)
+            }
+            BytecodeTag::BookFlipData => {
+                if value != 0 {
+                    return None;
+                }
+                Self::BookFlipData
+            }
+            BytecodeTag::BookFlipBool => Self::BookFlipBool(match value {
+                0 => false,
+                1 => true,
+                _ => return None,
+            }),
+            BytecodeTag::BookFlipChar => {
+                if value > U7_MAX {
+                    return None;
+                }
+                Self::BookFlipChar(value)
+            }
+            BytecodeTag::BookFlipU7 => {
+                if value > U7_MAX {
+                    return None;
+                }
+                Self::BookFlipU7(value)
+            }
+            BytecodeTag::BookFlipI7 => Self::BookFlipI7(decode_i7(value)),
+            BytecodeTag::BookFlipWord => Self::BookFlipWord(WordArgKind::try_from(value).ok()?),
+            BytecodeTag::BookFlipLabel => {
+                if value > U7_MAX {
+                    return None;
+                }
+                Self::BookFlipLabel(value)
+            }
+            BytecodeTag::BookFlipExtended => {
+                Self::BookFlipExtended(ExtendedArgKind::try_from(value).ok()?)
+            }
+            BytecodeTag::FreeBool => Self::FreeBool(match value {
+                0 => false,
+                1 => true,
+                _ => return None,
+            }),
+            BytecodeTag::FreeChar => {
+                if value > U7_MAX {
+                    return None;
+                }
+                Self::FreeChar(value)
+            }
+            BytecodeTag::FreeU7 => {
+                if value > U7_MAX {
+                    return None;
+                }
+                Self::FreeU7(value)
+            }
+            BytecodeTag::FreeI7 => Self::FreeI7(decode_i7(value)),
+            BytecodeTag::FreeWord => Self::FreeWord(WordArgKind::try_from(value).ok()?),
+            BytecodeTag::FreeLabel => {
+                if value > U7_MAX {
+                    return None;
+                }
+                Self::FreeLabel(value)
+            }
+            BytecodeTag::FreeExtended => Self::FreeExtended(ExtendedArgKind::try_from(value).ok()?),
+            BytecodeTag::Merge => Self::Merge(MergeArgKind::try_from(value).ok()?),
+            BytecodeTag::SwapWord => Self::SwapWord(WordArgKind::try_from(value).ok()?),
+            BytecodeTag::SwapLabel => {
+                if value > U7_MAX {
+                    return None;
+                }
+                Self::SwapLabel(value)
+            }
+            BytecodeTag::SwapExtended => Self::SwapExtended(ExtendedArgKind::try_from(value).ok()?),
+            BytecodeTag::OverbookBool => Self::OverbookBool(match value {
+                0 => false,
+                1 => true,
+                _ => return None,
+            }),
+            BytecodeTag::OverbookChar => {
+                if value > U7_MAX {
+                    return None;
+                }
+                Self::OverbookChar(value)
+            }
+            BytecodeTag::OverbookU7 => {
+                if value > U7_MAX {
+                    return None;
+                }
+                Self::OverbookU7(value)
+            }
+            BytecodeTag::OverbookI7 => Self::OverbookI7(decode_i7(value)),
+            BytecodeTag::OverbookWord => Self::OverbookWord(WordArgKind::try_from(value).ok()?),
+            BytecodeTag::OverbookLabel => {
+                if value > U7_MAX {
+                    return None;
+                }
+                Self::OverbookLabel(value)
+            }
+            BytecodeTag::OverbookExtended => {
+                Self::OverbookExtended(ExtendedArgKind::try_from(value).ok()?)
+            }
+            BytecodeTag::UnderbookBool => Self::UnderbookBool(match value {
+                0 => false,
+                1 => true,
+                _ => return None,
+            }),
+            BytecodeTag::UnderbookChar => {
+                if value > U7_MAX {
+                    return None;
+                }
+                Self::UnderbookChar(value)
+            }
+            BytecodeTag::UnderbookU7 => {
+                if value > U7_MAX {
+                    return None;
+                }
+                Self::UnderbookU7(value)
+            }
+            BytecodeTag::UnderbookI7 => Self::UnderbookI7(decode_i7(value)),
+            BytecodeTag::UnderbookWord => Self::UnderbookWord(WordArgKind::try_from(value).ok()?),
+            BytecodeTag::UnderbookLabel => {
+                if value > U7_MAX {
+                    return None;
+                }
+                Self::UnderbookLabel(value)
+            }
+            BytecodeTag::UnderbookExtended => {
+                Self::UnderbookExtended(ExtendedArgKind::try_from(value).ok()?)
+            }
+            BytecodeTag::RecurBool => Self::RecurBool(match value {
+                0 => false,
+                1 => true,
+                _ => return None,
+            }),
+            BytecodeTag::RecurChar => {
+                if value > U7_MAX {
+                    return None;
+                }
+                Self::RecurChar(value)
+            }
+            BytecodeTag::RecurU7 => {
+                if value > U7_MAX {
+                    return None;
+                }
+                Self::RecurU7(value)
+            }
+            BytecodeTag::RecurI7 => Self::RecurI7(decode_i7(value)),
+            BytecodeTag::RecurWord => Self::RecurWord(WordArgKind::try_from(value).ok()?),
+            BytecodeTag::RecurLabel => {
+                if value > U7_MAX {
+                    return None;
+                }
+                Self::RecurLabel(value)
+            }
+            BytecodeTag::RecurExtended => {
+                Self::RecurExtended(ExtendedArgKind::try_from(value).ok()?)
+            }
+            BytecodeTag::Settle => {
+                if value != 0 {
+                    return None;
+                }
+                Self::Settle
+            }
+            BytecodeTag::SettleWord => Self::SettleWord(WordArgKind::try_from(value).ok()?),
+            BytecodeTag::SettleLabel => {
+                if value > U7_MAX {
+                    return None;
+                }
+                Self::SettleLabel(value)
+            }
+            BytecodeTag::SettleExtended => {
+                Self::SettleExtended(ExtendedArgKind::try_from(value).ok()?)
+            }
+            BytecodeTag::ShiftBool => Self::ShiftBool(match value {
+                0 => false,
+                1 => true,
+                _ => return None,
+            }),
+            BytecodeTag::ShiftChar => {
+                if value > U7_MAX {
+                    return None;
+                }
+                Self::ShiftChar(value)
+            }
+            BytecodeTag::ShiftU7 => {
+                if value > U7_MAX {
+                    return None;
+                }
+                Self::ShiftU7(value)
+            }
+            BytecodeTag::ShiftI7 => Self::ShiftI7(decode_i7(value)),
+            BytecodeTag::ShiftWord => Self::ShiftWord(WordArgKind::try_from(value).ok()?),
+            BytecodeTag::ShiftLabel => {
+                if value > U7_MAX {
+                    return None;
+                }
+                Self::ShiftLabel(value)
+            }
+            BytecodeTag::ShiftExtended => {
+                Self::ShiftExtended(ExtendedArgKind::try_from(value).ok()?)
+            }
+            BytecodeTag::ShiftRollBool => Self::ShiftRollBool(match value {
+                0 => false,
+                1 => true,
+                _ => return None,
+            }),
+            BytecodeTag::ShiftRollChar => {
+                if value > U7_MAX {
+                    return None;
+                }
+                Self::ShiftRollChar(value)
+            }
+            BytecodeTag::ShiftRollU7 => {
+                if value > U7_MAX {
+                    return None;
+                }
+                Self::ShiftRollU7(value)
+            }
+            BytecodeTag::ShiftRollI7 => Self::ShiftRollI7(decode_i7(value)),
+            BytecodeTag::ShiftRollWord => Self::ShiftRollWord(WordArgKind::try_from(value).ok()?),
+            BytecodeTag::ShiftRollLabel => {
+                if value > U7_MAX {
+                    return None;
+                }
+                Self::ShiftRollLabel(value)
+            }
+            BytecodeTag::ShiftRollExtended => {
+                Self::ShiftRollExtended(ExtendedArgKind::try_from(value).ok()?)
+            }
+            BytecodeTag::CompareBool => Self::CompareBool(match value {
+                0 => false,
+                1 => true,
+                _ => return None,
+            }),
+            BytecodeTag::CompareChar => {
+                if value > U7_MAX {
+                    return None;
+                }
+                Self::CompareChar(value)
+            }
+            BytecodeTag::CompareU7 => {
+                if value > U7_MAX {
+                    return None;
+                }
+                Self::CompareU7(value)
+            }
+            BytecodeTag::CompareI7 => Self::CompareI7(decode_i7(value)),
+            BytecodeTag::CompareWord => Self::CompareWord(WordArgKind::try_from(value).ok()?),
+            BytecodeTag::CompareLabel => {
+                if value > U7_MAX {
+                    return None;
+                }
+                Self::CompareLabel(value)
+            }
+            BytecodeTag::CompareExtended => {
+                Self::CompareExtended(ExtendedArgKind::try_from(value).ok()?)
+            }
+            BytecodeTag::Handoff => Self::Handoff(BranchArgKind::try_from(value).ok()?),
+            BytecodeTag::Consult => Self::Consult(BranchArgKind::try_from(value).ok()?),
+            BytecodeTag::DispatchSyscall => {
+                if value > U7_MAX {
+                    return None;
+                }
+                Self::DispatchSyscall(value)
+            }
+            BytecodeTag::DispatchWord => Self::DispatchWord(WordArgKind::try_from(value).ok()?),
+            BytecodeTag::DispatchLabel => {
+                if value > U7_MAX {
+                    return None;
+                }
+                Self::DispatchLabel(value)
+            }
+            BytecodeTag::DispatchExtended => {
+                Self::DispatchExtended(ExtendedArgKind::try_from(value).ok()?)
+            }
+            BytecodeTag::ShelveData => {
+                if value != 0 {
+                    return None;
+                }
+                Self::ShelveData
+            }
+            BytecodeTag::ShelveBool => Self::ShelveBool(match value {
+                0 => false,
+                1 => true,
+                _ => return None,
+            }),
+            BytecodeTag::ShelveChar => {
+                if value > U7_MAX {
+                    return None;
+                }
+                Self::ShelveChar(value)
+            }
+            BytecodeTag::ShelveU7 => {
+                if value > U7_MAX {
+                    return None;
+                }
+                Self::ShelveU7(value)
+            }
+            BytecodeTag::ShelveI7 => Self::ShelveI7(decode_i7(value)),
+            BytecodeTag::ShelveWord => Self::ShelveWord(WordArgKind::try_from(value).ok()?),
+            BytecodeTag::ShelveLabel => {
+                if value > U7_MAX {
+                    return None;
+                }
+                Self::ShelveLabel(value)
+            }
+            BytecodeTag::ShelveExtended => {
+                Self::ShelveExtended(ExtendedArgKind::try_from(value).ok()?)
+            }
+            BytecodeTag::UnshelveData => Self::UnshelveData(match value {
+                0 => false,
+                1 => true,
+                _ => return None,
+            }),
+            BytecodeTag::UnshelveLabel => {
+                if value > U7_MAX {
+                    return None;
+                }
+                Self::UnshelveLabel(value)
+            }
+            BytecodeTag::UnshelveExtended => {
+                Self::UnshelveExtended(ExtendedArgKind::try_from(value).ok()?)
+            }
+            BytecodeTag::UnshelveAsData => {
+                if value != 0 {
+                    return None;
+                }
+                Self::UnshelveAsData
+            }
+            BytecodeTag::UnshelveAsWord => Self::UnshelveAsWord(WordArgKind::try_from(value).ok()?),
+            BytecodeTag::UnshelveAsLabel => {
+                if value > U7_MAX {
+                    return None;
+                }
+                Self::UnshelveAsLabel(value)
+            }
+            BytecodeTag::UnshelveAsExtended => {
+                Self::UnshelveAsExtended(ExtendedArgKind::try_from(value).ok()?)
+            }
+        })
     }
 
     /// Decode an opcode tag and argument packed into one program word.
@@ -800,15 +1322,7 @@ impl Bytecode {
         }
         let id = word & u14::from(U7_MAX);
         let argument = (word >> 7) & u14::from(U7_MAX);
-        let has_argument = Self::opcode_has_argument(id);
-        let argument = if has_argument {
-            Some(u14::from(argument))
-        } else if argument == 0 {
-            None
-        } else {
-            return None;
-        };
-        Self::from_opcode_parts(id, argument, has_argument)
+        Self::from_opcode_parts(id, Some(u14::from(argument)))
     }
 
     pub fn extended_kind(self) -> Option<ExtendedArgKind> {
@@ -833,7 +1347,14 @@ impl Bytecode {
             | UnshelveExtended(k)
             | UnshelveAsExtended(k) => Some(k),
             DispatchExtended(kind) => Some(kind),
+            Merge(kind) if kind.is_label() => Some(ExtendedArgKind::Label),
             Merge(kind) if kind.is_record_field() => Some(ExtendedArgKind::RecordField),
+            _ if self
+                .branch_arg_kind()
+                .is_some_and(|kind| !kind.is_record_field()) =>
+            {
+                Some(ExtendedArgKind::Label)
+            }
             _ if self
                 .branch_arg_kind()
                 .is_some_and(BranchArgKind::is_record_field) =>
@@ -844,45 +1365,33 @@ impl Bytecode {
         }
     }
 
-    pub fn immediate_kind(self) -> Option<ImmediateArgKind> {
+    pub fn word_kind(self) -> Option<WordArgKind> {
         use Bytecode::*;
         match self {
-            OnLabel(_) | IncLabel(_) | DecLabel(_) | BookLabel(_) | BookNotLabel(_)
-            | BookFlipLabel(_) | FreeLabel(_) | SwapLabel(_) | OverbookLabel(_)
-            | UnderbookLabel(_) | RecurLabel(_) | SettleLabel(_) | ShiftLabel(_)
-            | ShiftRollLabel(_) | CompareLabel(_) | ShelveLabel(_) | UnshelveLabel(_)
-            | UnshelveAsLabel(_) => Some(ImmediateArgKind::Label),
-            OnImmediate(kind) | DispatchImmediate(kind) => Some(kind),
-            IncImmediate(kind) => Some(kind),
-            DecImmediate(kind) => Some(kind),
-            BookImmediate(kind) => Some(kind),
-            BookNotImmediate(kind) => Some(kind),
-            BookFlipImmediate(kind) => Some(kind),
-            FreeImmediate(kind) => Some(kind),
-            Merge(kind) => kind.immediate_kind(),
-            SwapImmediate(kind) => Some(kind),
-            OverbookImmediate(kind) => Some(kind),
-            UnderbookImmediate(kind) => Some(kind),
-            RecurImmediate(kind) => Some(kind),
-            SettleImmediate(kind) => Some(kind),
-            ShiftImmediate(kind) => Some(kind),
-            ShiftRollImmediate(kind) => Some(kind),
-            CompareImmediate(kind) => Some(kind),
-            Handoff(_) | Consult(_) => self
-                .branch_arg_kind()
-                .filter(|kind| !kind.is_record_field())
-                .map(|_| ImmediateArgKind::Label),
-            ShelveImmediate(kind) => Some(kind),
-            UnshelveImmediate(kind) => Some(kind),
-            UnshelveAsImmediate(kind) => Some(kind),
+            DispatchWord(kind) => Some(kind),
+            BookWord(kind) => Some(kind),
+            BookNotWord(kind) => Some(kind),
+            BookFlipWord(kind) => Some(kind),
+            FreeWord(kind) => Some(kind),
+            Merge(kind) => kind.word_kind(),
+            SwapWord(kind) => Some(kind),
+            OverbookWord(kind) => Some(kind),
+            UnderbookWord(kind) => Some(kind),
+            RecurWord(kind) => Some(kind),
+            SettleWord(kind) => Some(kind),
+            ShiftWord(kind) => Some(kind),
+            ShiftRollWord(kind) => Some(kind),
+            CompareWord(kind) => Some(kind),
+            ShelveWord(kind) => Some(kind),
+            UnshelveAsWord(kind) => Some(kind),
             _ => None,
         }
     }
 
     pub fn has_operand(self) -> bool {
-        matches!(self, Self::DispatchImmediate(_) | Self::Merge(_))
+        matches!(self, Self::DispatchWord(_) | Self::Merge(_))
             || self.extended_kind().is_some()
-            || self.immediate_kind().is_some() && self.small_label_index().is_none()
+            || self.word_kind().is_some() && self.small_label_index().is_none()
     }
 
     /// Return the label index encoded directly in a compact label opcode.
@@ -925,24 +1434,24 @@ impl Bytecode {
     pub fn with_small_label(self, index: u7) -> Option<Self> {
         use Bytecode::*;
         Some(match self {
-            OnImmediate(ImmediateArgKind::Label) => OnLabel(index),
-            IncImmediate(ImmediateArgKind::Label) => IncLabel(index),
-            DecImmediate(ImmediateArgKind::Label) => DecLabel(index),
-            BookImmediate(ImmediateArgKind::Label) => BookLabel(index),
-            BookNotImmediate(ImmediateArgKind::Label) => BookNotLabel(index),
-            BookFlipImmediate(ImmediateArgKind::Label) => BookFlipLabel(index),
-            FreeImmediate(ImmediateArgKind::Label) => FreeLabel(index),
-            SwapImmediate(ImmediateArgKind::Label) => SwapLabel(index),
-            OverbookImmediate(ImmediateArgKind::Label) => OverbookLabel(index),
-            UnderbookImmediate(ImmediateArgKind::Label) => UnderbookLabel(index),
-            RecurImmediate(ImmediateArgKind::Label) => RecurLabel(index),
-            SettleImmediate(ImmediateArgKind::Label) => SettleLabel(index),
-            ShiftImmediate(ImmediateArgKind::Label) => ShiftLabel(index),
-            ShiftRollImmediate(ImmediateArgKind::Label) => ShiftRollLabel(index),
-            CompareImmediate(ImmediateArgKind::Label) => CompareLabel(index),
-            ShelveImmediate(ImmediateArgKind::Label) => ShelveLabel(index),
-            UnshelveImmediate(ImmediateArgKind::Label) => UnshelveLabel(index),
-            UnshelveAsImmediate(ImmediateArgKind::Label) => UnshelveAsLabel(index),
+            OnExtended(ExtendedArgKind::Label) => OnLabel(index),
+            IncExtended(ExtendedArgKind::Label) => IncLabel(index),
+            DecExtended(ExtendedArgKind::Label) => DecLabel(index),
+            BookExtended(ExtendedArgKind::Label) => BookLabel(index),
+            BookNotExtended(ExtendedArgKind::Label) => BookNotLabel(index),
+            BookFlipExtended(ExtendedArgKind::Label) => BookFlipLabel(index),
+            FreeExtended(ExtendedArgKind::Label) => FreeLabel(index),
+            SwapExtended(ExtendedArgKind::Label) => SwapLabel(index),
+            OverbookExtended(ExtendedArgKind::Label) => OverbookLabel(index),
+            UnderbookExtended(ExtendedArgKind::Label) => UnderbookLabel(index),
+            RecurExtended(ExtendedArgKind::Label) => RecurLabel(index),
+            SettleExtended(ExtendedArgKind::Label) => SettleLabel(index),
+            ShiftExtended(ExtendedArgKind::Label) => ShiftLabel(index),
+            ShiftRollExtended(ExtendedArgKind::Label) => ShiftRollLabel(index),
+            CompareExtended(ExtendedArgKind::Label) => CompareLabel(index),
+            ShelveExtended(ExtendedArgKind::Label) => ShelveLabel(index),
+            UnshelveExtended(ExtendedArgKind::Label) => UnshelveLabel(index),
+            UnshelveAsExtended(ExtendedArgKind::Label) => UnshelveAsLabel(index),
             DispatchLabel(_) => DispatchLabel(index),
             _ => return None,
         })
@@ -1012,7 +1521,7 @@ mod label_base_tests {
         for opcode in [
             Bytecode::Halt(super::BranchCondition::Always),
             Bytecode::OnLabel(2),
-            Bytecode::ShelveImmediate(super::ImmediateArgKind::U14),
+            Bytecode::ShelveWord(super::WordArgKind::U14),
             Bytecode::DispatchSyscall(39),
             Bytecode::BookData,
         ] {

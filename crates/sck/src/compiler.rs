@@ -13,7 +13,7 @@ use anyhow::Context;
 use nineto5_ast::SourceSchedule;
 use nineto5_core::{encode_i14, encode_i7, u14, u7, CalendarDay, U14_MAX, U7_MAX};
 use nineto5_lang::bytecode::{
-    BranchCondition, BranchExpression, Bytecode, ImmediateArgKind, LabelBase,
+    BranchCondition, BranchExpression, Bytecode, ExtendedArgKind, LabelBase, WordArgKind,
 };
 use nineto5_lang::{
     CalendarMetadata, CalendarType, CalendarTypeDescriptor, InstructionRef, Label, MemoryType,
@@ -727,7 +727,7 @@ fn encode_instruction_words(slot: &BytecodeSlot) -> Vec<u14> {
     if matches!(
         slot.bytecode,
         Bytecode::DispatchSyscall(_)
-            | Bytecode::DispatchImmediate(_)
+            | Bytecode::DispatchWord(_)
             | Bytecode::DispatchLabel(_)
             | Bytecode::DispatchExtended(_)
     ) {
@@ -742,7 +742,7 @@ fn encode_instruction_words(slot: &BytecodeSlot) -> Vec<u14> {
     if matches!(
         slot.bytecode,
         Bytecode::DispatchSyscall(_)
-            | Bytecode::DispatchImmediate(_)
+            | Bytecode::DispatchWord(_)
             | Bytecode::DispatchLabel(_)
             | Bytecode::DispatchExtended(_)
     ) {
@@ -1091,7 +1091,7 @@ fn verifier_effect(
                 .map(StackValueType::known)
                 .unwrap_or(StackValueType::Any),
         ),
-        B::ShelveImmediate(ImmediateArgKind::Label) => {
+        B::ShelveExtended(ExtendedArgKind::Label) => {
             let kind = slot
                 .label_base()
                 .and_then(|base| known_label_type(base.index()));
@@ -1100,8 +1100,8 @@ fn verifier_effect(
                     .unwrap_or(StackValueType::Any),
             );
         }
-        B::ShelveImmediate(_) => {
-            let kind = if slot.bytecode.immediate_kind() == Some(ImmediateArgKind::Type) {
+        B::ShelveWord(_) => {
+            let kind = if slot.bytecode.word_kind() == Some(WordArgKind::Type) {
                 Some(T::Type)
             } else {
                 slot.immediate_value().map(|value| match value {
@@ -1129,17 +1129,16 @@ fn verifier_effect(
                     .unwrap_or(StackValueType::Any),
             );
         }
-        B::UnshelveData(_)
-        | B::UnshelveImmediate(_)
-        | B::UnshelveLabel(_)
-        | B::UnshelveExtended(_) => effect.inputs.push(StackInput::consume_any()),
-        B::UnshelveAsImmediate(_)
+        B::UnshelveData(_) | B::UnshelveLabel(_) | B::UnshelveExtended(_) => {
+            effect.inputs.push(StackInput::consume_any())
+        }
+        B::UnshelveAsWord(_)
         | B::UnshelveAsLabel(_)
         | B::UnshelveAsExtended(_)
         | B::UnshelveAsData => {
             let kind = match slot.bytecode {
                 B::UnshelveAsData => data_pointer_kind.clone(),
-                B::UnshelveAsImmediate(ImmediateArgKind::Type) => slot
+                B::UnshelveAsWord(WordArgKind::Type) => slot
                     .operand
                     .and_then(|index| verifier_type_at(type_indices, index)),
                 B::UnshelveAsLabel(index) => known_label_type(u14::from(index)),
@@ -1171,7 +1170,7 @@ fn verifier_effect(
                 .inputs
                 .insert(0, StackInput::consume_one_of(vec![T::Char]));
         }
-        B::DispatchImmediate(_) => {
+        B::DispatchWord(_) => {
             effect = slot
                 .operand
                 .map(|id| {
@@ -1206,10 +1205,7 @@ fn verifier_effect(
     }
     if matches!(
         slot.bytecode,
-        B::DispatchSyscall(_)
-            | B::DispatchImmediate(_)
-            | B::DispatchLabel(_)
-            | B::DispatchExtended(_)
+        B::DispatchSyscall(_) | B::DispatchWord(_) | B::DispatchLabel(_) | B::DispatchExtended(_)
     ) {
         effect.initial_pushes.push(StackValueType::known(T::Char));
     }
@@ -2023,7 +2019,7 @@ impl Compiler {
                 );
                 if matches!(
                     slot.bytecode,
-                    Bytecode::OnLabel(_) | Bytecode::OnImmediate(ImmediateArgKind::Label)
+                    Bytecode::OnLabel(_) | Bytecode::OnExtended(ExtendedArgKind::Label)
                 ) {
                     verifier_data_pointer_kind = slot
                         .label_base()
@@ -2073,7 +2069,7 @@ impl Compiler {
                             _ => StackFlow::Dynamic,
                         }
                     }
-                    Bytecode::DispatchSyscall(_) | Bytecode::DispatchImmediate(_) => {
+                    Bytecode::DispatchSyscall(_) | Bytecode::DispatchWord(_) => {
                         if effect.unknown {
                             StackFlow::Dynamic
                         } else {

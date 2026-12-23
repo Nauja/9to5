@@ -8,7 +8,7 @@ use nineto5_ast::{
 use nineto5_core::{asciichar, encode_i14, encode_i7, i7, u14, u7, U7_MAX};
 use nineto5_lang::bytecode::{
     BranchArgKind, BranchCondition, BranchExpression, Bytecode as B, ExtendedArgKind as K,
-    ImmediateArgKind as I, LabelBase, MergeArgKind, MergeMode, Offset,
+    LabelBase, MergeArgKind, MergeMode, Offset, WordArgKind as I,
 };
 use nineto5_lang::{types, Numeric};
 
@@ -85,10 +85,11 @@ fn immediate(
     small_i7: Option<fn(i7) -> B>,
     small_bool: Option<fn(bool) -> B>,
     typed: fn(I) -> B,
+    extended: fn(K) -> B,
 ) -> BytecodeSlot<PendingRecordPathItem> {
     match v {
         Numeric::Bool(n) => small_bool.map_or_else(
-            || BytecodeSlot::new(typed(I::Bool)).with_operand(u14::from(n.value)),
+            || BytecodeSlot::new(typed(I::U14)).with_operand(u14::from(n.value)),
             |op| BytecodeSlot::new(op(n.value)),
         ),
         Numeric::Char(n) => BytecodeSlot::new(small_char(n.value)),
@@ -96,7 +97,7 @@ fn immediate(
             || BytecodeSlot::new(typed(I::U14)).with_operand(u14::from(n.value)),
             |op| BytecodeSlot::new(op(n.value)),
         ),
-        Numeric::Label(n) => BytecodeSlot::new(typed(I::U14)).with_operand(n.value),
+        Numeric::Label(n) => BytecodeSlot::new(extended(K::Label)).with_operand(n.value),
         Numeric::I7(n) => small_i7.map_or_else(
             || BytecodeSlot::new(typed(I::I14)).with_operand(encode_i14(i16::from(n.value))),
             |op| BytecodeSlot::new(op(n.value)),
@@ -205,12 +206,11 @@ fn address(
     label: &mut impl FnMut(Option<&str>, &str) -> u14,
     syscall: &mut impl FnMut(&str) -> u14,
     field: &mut impl FnMut(Option<&str>, &str, &[String], &str) -> u7,
-    typed_op: fn(I) -> B,
     extended: fn(K) -> B,
 ) -> BytecodeSlot<PendingRecordPathItem> {
     match a {
         AddressExpr::Label { base: b, .. } => {
-            BytecodeSlot::new(typed_op(I::Label)).with_operand(label(b.lib.as_deref(), &b.name))
+            BytecodeSlot::new(extended(K::Label)).with_operand(label(b.lib.as_deref(), &b.name))
         }
         AddressExpr::RecordPath { base: b, steps } => BytecodeSlot::new(extended(K::RecordField))
             .with_operand(label(b.lib.as_deref(), &b.name))
@@ -251,6 +251,7 @@ fn value_or_addr(
             small_i7,
             small_bool,
             typed_op,
+            extended,
         )
     }
 }
@@ -583,8 +584,8 @@ pub fn lower_instruction_with_record_fields_and_extra_and_syscalls_and_reference
     reference_type: &mut impl FnMut(Option<&str>, &str, &[AstRecordPathStep]) -> u14,
 ) -> BytecodeSlot<PendingRecordPathItem> {
     macro_rules! addr {
-        ($a:expr,$imm:ident,$ext:ident) => {
-            address(&$a, label, syscall, field, B::$imm, B::$ext)
+        ($a:expr,$ext:ident) => {
+            address(&$a, label, syscall, field, B::$ext)
         };
     }
     macro_rules! valop {
@@ -633,7 +634,7 @@ pub fn lower_instruction_with_record_fields_and_extra_and_syscalls_and_reference
             };
             BytecodeSlot::new(branch_opcode(c, false))
         }
-        Instruction::On { at } => addr!(at, OnImmediate, OnExtended),
+        Instruction::On { at } => addr!(at, OnExtended),
         Instruction::OnRecordField {
             base: b,
             offset,
@@ -665,11 +666,11 @@ pub fn lower_instruction_with_record_fields_and_extra_and_syscalls_and_reference
                 BookU7,
                 BookI7,
                 BookBool,
-                BookImmediate,
+                BookWord,
                 BookExtended
             )
         }
-        Instruction::BookAddress { at } => addr!(at, BookImmediate, BookExtended),
+        Instruction::BookAddress { at } => addr!(at, BookExtended),
         Instruction::BookNot => BytecodeSlot::new(B::BookNotData),
         Instruction::BookNotValue { value } => {
             valop!(
@@ -678,11 +679,11 @@ pub fn lower_instruction_with_record_fields_and_extra_and_syscalls_and_reference
                 BookNotU7,
                 BookNotI7,
                 BookNotBool,
-                BookNotImmediate,
+                BookNotWord,
                 BookNotExtended
             )
         }
-        Instruction::BookNotAddress { at } => addr!(at, BookNotImmediate, BookNotExtended),
+        Instruction::BookNotAddress { at } => addr!(at, BookNotExtended),
         Instruction::BookFlip => BytecodeSlot::new(B::BookFlipData),
         Instruction::BookFlipValue { value } => {
             valop!(
@@ -691,12 +692,12 @@ pub fn lower_instruction_with_record_fields_and_extra_and_syscalls_and_reference
                 BookFlipU7,
                 BookFlipI7,
                 BookFlipBool,
-                BookFlipImmediate,
+                BookFlipWord,
                 BookFlipExtended
             )
         }
-        Instruction::BookFlipAddress { at } => addr!(at, BookFlipImmediate, BookFlipExtended),
-        Instruction::Overbook => BytecodeSlot::new(B::OverbookImmediate(I::U14)).with_operand(1),
+        Instruction::BookFlipAddress { at } => addr!(at, BookFlipExtended),
+        Instruction::Overbook => BytecodeSlot::new(B::OverbookWord(I::U14)).with_operand(1),
         Instruction::OverbookValue { value } => {
             valop!(
                 value,
@@ -704,12 +705,12 @@ pub fn lower_instruction_with_record_fields_and_extra_and_syscalls_and_reference
                 OverbookU7,
                 OverbookI7,
                 OverbookBool,
-                OverbookImmediate,
+                OverbookWord,
                 OverbookExtended
             )
         }
-        Instruction::OverbookAddress { at } => addr!(at, OverbookImmediate, OverbookExtended),
-        Instruction::Underbook => BytecodeSlot::new(B::UnderbookImmediate(I::U14)).with_operand(1),
+        Instruction::OverbookAddress { at } => addr!(at, OverbookExtended),
+        Instruction::Underbook => BytecodeSlot::new(B::UnderbookWord(I::U14)).with_operand(1),
         Instruction::UnderbookValue { value } => {
             valop!(
                 value,
@@ -717,11 +718,11 @@ pub fn lower_instruction_with_record_fields_and_extra_and_syscalls_and_reference
                 UnderbookU7,
                 UnderbookI7,
                 UnderbookBool,
-                UnderbookImmediate,
+                UnderbookWord,
                 UnderbookExtended
             )
         }
-        Instruction::UnderbookAddress { at } => addr!(at, UnderbookImmediate, UnderbookExtended),
+        Instruction::UnderbookAddress { at } => addr!(at, UnderbookExtended),
         Instruction::RecurValue { value } => {
             valop!(
                 value,
@@ -729,15 +730,15 @@ pub fn lower_instruction_with_record_fields_and_extra_and_syscalls_and_reference
                 RecurU7,
                 RecurI7,
                 RecurBool,
-                RecurImmediate,
+                RecurWord,
                 RecurExtended
             )
         }
-        Instruction::RecurAddress { at } => addr!(at, RecurImmediate, RecurExtended),
+        Instruction::RecurAddress { at } => addr!(at, RecurExtended),
         Instruction::Settle { at: None } => BytecodeSlot::new(B::Settle),
-        Instruction::Settle { at: Some(at) } => addr!(at, SettleImmediate, SettleExtended),
-        Instruction::Inc { at } => addr!(at, IncImmediate, IncExtended),
-        Instruction::Dec { at } => addr!(at, DecImmediate, DecExtended),
+        Instruction::Settle { at: Some(at) } => addr!(at, SettleExtended),
+        Instruction::Inc { at } => addr!(at, IncExtended),
+        Instruction::Dec { at } => addr!(at, DecExtended),
         Instruction::CompareValue { value } => {
             valop!(
                 value,
@@ -745,11 +746,11 @@ pub fn lower_instruction_with_record_fields_and_extra_and_syscalls_and_reference
                 CompareU7,
                 CompareI7,
                 CompareBool,
-                CompareImmediate,
+                CompareWord,
                 CompareExtended
             )
         }
-        Instruction::CompareAddress { at } => addr!(at, CompareImmediate, CompareExtended),
+        Instruction::CompareAddress { at } => addr!(at, CompareExtended),
         Instruction::DispatchCall {
             syscall: target,
             args,
@@ -776,7 +777,7 @@ pub fn lower_instruction_with_record_fields_and_extra_and_syscalls_and_reference
                     if id <= U7_MAX as u14 {
                         BytecodeSlot::new(B::DispatchSyscall(id as u7))
                     } else {
-                        BytecodeSlot::new(B::DispatchImmediate(I::U14)).with_operand(id)
+                        BytecodeSlot::new(B::DispatchWord(I::U14)).with_operand(id)
                     }
                 }
                 SyscallTarget::Address(AddressExpr::Label { base, .. }) => {
@@ -818,7 +819,7 @@ pub fn lower_instruction_with_record_fields_and_extra_and_syscalls_and_reference
             slot
         }
         Instruction::Free => {
-            BytecodeSlot::new(B::FreeImmediate(I::U14)).with_operand(nineto5_core::U14_MAX)
+            BytecodeSlot::new(B::FreeWord(I::U14)).with_operand(nineto5_core::U14_MAX)
         }
         Instruction::FreeValue { value } => {
             valop!(
@@ -827,11 +828,11 @@ pub fn lower_instruction_with_record_fields_and_extra_and_syscalls_and_reference
                 FreeU7,
                 FreeI7,
                 FreeBool,
-                FreeImmediate,
+                FreeWord,
                 FreeExtended
             )
         }
-        Instruction::FreeAddress { at } => addr!(at, FreeImmediate, FreeExtended),
+        Instruction::FreeAddress { at } => addr!(at, FreeExtended),
         Instruction::Merge { mode, source } => {
             let mode = match mode {
                 AstCombineMode::Union => MergeMode::Or,
@@ -859,7 +860,7 @@ pub fn lower_instruction_with_record_fields_and_extra_and_syscalls_and_reference
                     B::ShiftRollU7,
                     B::ShiftRollI7,
                     B::ShiftRollBool,
-                    B::ShiftRollImmediate,
+                    B::ShiftRollWord,
                     B::ShiftRollExtended,
                 )
             } else {
@@ -868,7 +869,7 @@ pub fn lower_instruction_with_record_fields_and_extra_and_syscalls_and_reference
                     B::ShiftU7,
                     B::ShiftI7,
                     B::ShiftBool,
-                    B::ShiftImmediate,
+                    B::ShiftWord,
                     B::ShiftExtended,
                 )
             };
@@ -880,6 +881,7 @@ pub fn lower_instruction_with_record_fields_and_extra_and_syscalls_and_reference
                     Some(small_i7),
                     Some(small_bool),
                     imm,
+                    B::ShiftExtended,
                 ),
                 Some(nineto5_ast::ShiftOperand::Value(v)) => value_or_addr(
                     &v,
@@ -895,11 +897,11 @@ pub fn lower_instruction_with_record_fields_and_extra_and_syscalls_and_reference
                     ext,
                 ),
                 Some(nineto5_ast::ShiftOperand::Address(a)) => {
-                    address(&a, label, syscall, field, imm, ext)
+                    address(&a, label, syscall, field, ext)
                 }
             }
         }
-        Instruction::Swap { first } => addr!(first, SwapImmediate, SwapExtended),
+        Instruction::Swap { first } => addr!(first, SwapExtended),
         Instruction::Handoff { to, cond } => branch(
             cond.as_ref(),
             false,
@@ -930,18 +932,18 @@ pub fn lower_instruction_with_record_fields_and_extra_and_syscalls_and_reference
                 ShelveU7,
                 ShelveI7,
                 ShelveBool,
-                ShelveImmediate,
+                ShelveWord,
                 ShelveExtended
             )
         }
-        Instruction::ShelveAddress { at } => addr!(at, ShelveImmediate, ShelveExtended),
+        Instruction::ShelveAddress { at } => addr!(at, ShelveExtended),
         Instruction::UnshelveData => BytecodeSlot::new(B::UnshelveData(false)),
-        Instruction::UnshelveAt { at } => addr!(at, UnshelveImmediate, UnshelveExtended),
+        Instruction::UnshelveAt { at } => addr!(at, UnshelveExtended),
         Instruction::UnshelveAs { operand } => match operand {
             UnshelveAsOperand::StackTag => BytecodeSlot::new(B::UnshelveAsData),
             UnshelveAsOperand::Type(kind) => type_immediate(
                 syscall(&format!("\0unshelve_as_type:{kind}")),
-                B::UnshelveImmediate,
+                B::UnshelveAsWord,
             ),
             UnshelveAsOperand::Value(value) => immediate(
                 val(&value, syscall),
@@ -949,16 +951,12 @@ pub fn lower_instruction_with_record_fields_and_extra_and_syscalls_and_reference
                 None,
                 None,
                 None,
-                B::UnshelveAsImmediate,
-            ),
-            UnshelveAsOperand::Address(at) => address(
-                &at,
-                label,
-                syscall,
-                field,
-                B::UnshelveAsImmediate,
+                B::UnshelveAsWord,
                 B::UnshelveAsExtended,
             ),
+            UnshelveAsOperand::Address(at) => {
+                address(&at, label, syscall, field, B::UnshelveAsExtended)
+            }
         },
         Instruction::UnshelveDiscard => BytecodeSlot::new(B::UnshelveData(true)),
     };

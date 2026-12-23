@@ -10,7 +10,7 @@ use clap::Args;
 use nineto5_core::{u14, working_hour_at, U14_MAX};
 use nineto5_lang::bytecode::{
     decode_branch_expression, decode_record_path_step, decode_record_path_type, BranchExpression,
-    Bytecode, ImmediateArgKind, RecordPathStep,
+    Bytecode, ExtendedArgKind, RecordPathStep, WordArgKind,
 };
 use nineto5_lang::types::CalendarTypeTag;
 use nineto5_lang::{
@@ -1531,7 +1531,7 @@ fn print_opcode_row(
             if matches!(
                 opcode,
                 Bytecode::DispatchSyscall(_)
-                    | Bytecode::DispatchImmediate(_)
+                    | Bytecode::DispatchWord(_)
                     | Bytecode::DispatchLabel(_)
                     | Bytecode::DispatchExtended(_)
             ) {
@@ -1933,9 +1933,9 @@ fn decode_instruction_args(
             return (vec!["<truncated operand>".to_owned()], cursor);
         };
         cursor += 1;
-        if let Some(kind) = opcode.immediate_kind() {
-            args.push(format_immediate(kind, operand));
-        } else if opcode.extended_kind().is_some() {
+        if let Some(kind) = opcode.word_kind() {
+            args.push(format_word(kind, operand));
+        } else if opcode.extended_kind() == Some(ExtendedArgKind::RecordField) {
             // Record-field instructions carry the resolved RAM byte address
             // directly; this operand is no longer a label-table base.
             args.push(format!("RAM(0x{operand:04X})"));
@@ -1944,7 +1944,7 @@ fn decode_instruction_args(
         }
     }
 
-    if opcode.extended_kind().is_some() {
+    if opcode.extended_kind() == Some(ExtendedArgKind::RecordField) {
         match read_record_path(package, &mut cursor) {
             Some(path) => args.extend(path),
             None => {
@@ -1977,17 +1977,12 @@ fn decode_instruction_args(
     (args, cursor)
 }
 
-fn format_immediate(kind: ImmediateArgKind, value: u14) -> String {
+fn format_word(kind: WordArgKind, value: u14) -> String {
     match kind {
-        ImmediateArgKind::Bool => format!("bool({})", value != 0),
-        ImmediateArgKind::Char => format!("char({})", value as u8 as char),
-        ImmediateArgKind::U7 => format!("u7({value})"),
-        ImmediateArgKind::I7 => format!("i7({})", nineto5_core::decode_i7(value as u8)),
-        ImmediateArgKind::U14 => format!("u14({value})"),
-        ImmediateArgKind::Type => format!("Type({value})"),
-        ImmediateArgKind::I14 => format!("i14({})", nineto5_core::decode_i14(value)),
-        ImmediateArgKind::F14 => format!("F14(0x{value:04X})"),
-        ImmediateArgKind::Label => format!("Label(0x{value:04X})"),
+        WordArgKind::U14 => format!("u14({value})"),
+        WordArgKind::I14 => format!("i14({})", nineto5_core::decode_i14(value)),
+        WordArgKind::F14 => format!("F14(0x{value:04X})"),
+        WordArgKind::Type => format!("Type({value})"),
     }
 }
 

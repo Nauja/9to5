@@ -1396,7 +1396,7 @@ impl Compiler {
         let mut slot = bytecode;
         if let Some(index) = unshelve_type_label {
             slot.bytecode =
-                nineto5_lang::Bytecode::UnshelveAsImmediate(nineto5_lang::ImmediateArgKind::Label);
+                nineto5_lang::Bytecode::UnshelveAsExtended(nineto5_lang::ExtendedArgKind::Label);
             slot.operand = Some(index);
         }
         if !extra_args.is_empty() {
@@ -1406,7 +1406,7 @@ impl Compiler {
         if matches!(
             slot.bytecode,
             nineto5_lang::Bytecode::DispatchSyscall(_)
-                | nineto5_lang::Bytecode::DispatchImmediate(_)
+                | nineto5_lang::Bytecode::DispatchWord(_)
                 | nineto5_lang::Bytecode::DispatchLabel(_)
                 | nineto5_lang::Bytecode::DispatchExtended(_)
         ) {
@@ -4909,7 +4909,7 @@ mod tests {
                 calendar.schedule_named("Math").unwrap().start_day(),
                 0,
             ),
-            Some(Bytecode::ShelveImmediate(_))
+            Some(Bytecode::ShelveWord(_))
         ));
         assert!(matches!(
             test_slot(&calendar, calendar.schedule().start_day(), 1),

@@ -1,9 +1,7 @@
 //! Compiler instruction representation before encoding into program words.
 
 use nineto5_core::{decode_i14, f14, u14};
-use nineto5_lang::bytecode::{
-    Bytecode, ExtendedArgKind, ImmediateArgKind, LabelBase, RecordPathItem,
-};
+use nineto5_lang::bytecode::{Bytecode, ExtendedArgKind, LabelBase, RecordPathItem, WordArgKind};
 use nineto5_lang::{types, Numeric};
 use serde::{Deserialize, Serialize};
 
@@ -83,8 +81,10 @@ impl<P> BytecodeSlot<P> {
         if let Some(index) = self.bytecode.small_label_index() {
             return Some(LabelBase::new(u14::from(index)));
         }
-        (self.bytecode.immediate_kind() == Some(ImmediateArgKind::Label)
-            || self.bytecode.extended_kind() == Some(ExtendedArgKind::RecordField))
+        (matches!(
+            self.bytecode.extended_kind(),
+            Some(ExtendedArgKind::Label | ExtendedArgKind::RecordField)
+        ))
         .then(|| self.operand.map(LabelBase::from_fields))?
     }
 
@@ -127,23 +127,17 @@ impl<P> BytecodeSlot<P> {
             return Some(Numeric::Bool(types::Bool { value }));
         }
         let raw = self.operand?;
-        match self.bytecode.immediate_kind()? {
-            ImmediateArgKind::Bool => Some(Numeric::Bool(types::Bool { value: raw != 0 })),
-            ImmediateArgKind::Char => Some(Numeric::Char(types::Char { value: raw as u8 })),
-            ImmediateArgKind::U7 => Some(Numeric::U7(types::U7 { value: raw as u8 })),
-            ImmediateArgKind::I7 => Some(Numeric::I7(types::I7 {
-                value: nineto5_core::decode_i7(raw as u8),
-            })),
-            ImmediateArgKind::U14 | ImmediateArgKind::Type => {
-                Some(Numeric::U14(types::U14 { value: raw }))
-            }
-            ImmediateArgKind::I14 => Some(Numeric::I14(types::I14 {
+        if let Bytecode::Merge(kind) = self.bytecode {
+            return kind.numeric_value(raw);
+        }
+        match self.bytecode.word_kind()? {
+            WordArgKind::U14 | WordArgKind::Type => Some(Numeric::U14(types::U14 { value: raw })),
+            WordArgKind::I14 => Some(Numeric::I14(types::I14 {
                 value: decode_i14(raw),
             })),
-            ImmediateArgKind::F14 => Some(Numeric::F14(types::F14 {
+            WordArgKind::F14 => Some(Numeric::F14(types::F14 {
                 value: f14::from_bits(raw),
             })),
-            ImmediateArgKind::Label => None,
         }
     }
 }

@@ -63,8 +63,8 @@ pub use nineto5_core::std;
 #[cfg(feature = "alloc")]
 pub use bytecode::{
     decode_record_path_type, encode_record_path_type, BranchArgKind, BranchCondition,
-    BranchExpression, Bytecode, ExtendedArgKind, ImmediateArgKind, Offset, RecordPathItem,
-    RecordPathStep, BYTECODE_OPCODE_COUNT,
+    BranchExpression, Bytecode, ExtendedArgKind, Offset, RecordPathItem, RecordPathStep,
+    WordArgKind, BYTECODE_OPCODE_COUNT,
 };
 #[cfg(feature = "alloc")]
 pub use calendar::{
