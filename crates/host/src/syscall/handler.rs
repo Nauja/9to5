@@ -290,9 +290,8 @@ impl<P: PrintService, R: ReadService, G: GpioService, T: TimeService>
                     Some(core::cmp::Ordering::Greater) => 1,
                     _ => 0,
                 };
-                machine.push_primitive::<nineto5_lang::types::I14>(
-                    comparison as nineto5_lang::i14,
-                )?;
+                machine
+                    .push_primitive::<nineto5_lang::types::I14>(comparison as nineto5_lang::i14)?;
                 Ok(Some(SyscallFlow::Advance))
             }
             Ok(Syscall::FAdd) => {

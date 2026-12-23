@@ -5,10 +5,10 @@ use nineto5_ast::{
     Instruction, MergeSource, RecordPathStep as AstRecordPathStep, Relation, SyscallArgument,
     SyscallTarget, UnshelveAsOperand, ValueExpr,
 };
-use nineto5_core::{asciichar, encode_i14, encode_i7, u14, u7, U7_MAX};
+use nineto5_core::{asciichar, encode_i14, encode_i7, i7, u14, u7, U7_MAX};
 use nineto5_lang::bytecode::{
     BranchArgKind, BranchCondition, BranchExpression, Bytecode as B, ExtendedArgKind as K,
-    ImmediateArgKind as I, LabelBase, Offset,
+    ImmediateArgKind as I, LabelBase, MergeArgKind, MergeMode, Offset,
 };
 use nineto5_lang::{types, Numeric};
 
@@ -80,16 +80,29 @@ fn branch_opcode(condition: BranchCondition, halt: bool) -> B {
 }
 fn immediate(
     v: Numeric,
-    small: fn(asciichar) -> B,
+    small_char: fn(asciichar) -> B,
+    small_u7: Option<fn(u7) -> B>,
+    small_i7: Option<fn(i7) -> B>,
+    small_bool: Option<fn(bool) -> B>,
     typed: fn(I) -> B,
 ) -> BytecodeSlot<PendingRecordPathItem> {
     match v {
-        Numeric::Bool(n) => BytecodeSlot::new(typed(I::U14)).with_operand(u14::from(n.value)),
-        Numeric::Char(n) => BytecodeSlot::new(small(n.value)),
+        Numeric::Bool(n) => small_bool.map_or_else(
+            || BytecodeSlot::new(typed(I::Bool)).with_operand(u14::from(n.value)),
+            |op| BytecodeSlot::new(op(n.value)),
+        ),
+        Numeric::Char(n) => BytecodeSlot::new(small_char(n.value)),
+        Numeric::U7(n) => small_u7.map_or_else(
+            || BytecodeSlot::new(typed(I::U14)).with_operand(u14::from(n.value)),
+            |op| BytecodeSlot::new(op(n.value)),
+        ),
         Numeric::Label(n) => BytecodeSlot::new(typed(I::U14)).with_operand(n.value),
-        Numeric::U7(n) => BytecodeSlot::new(typed(I::U14)).with_operand(u14::from(n.value)),
-        Numeric::I7(n) => {
-            BytecodeSlot::new(typed(I::I14)).with_operand(encode_i14(i16::from(n.value)))
+        Numeric::I7(n) => small_i7.map_or_else(
+            || BytecodeSlot::new(typed(I::I14)).with_operand(encode_i14(i16::from(n.value))),
+            |op| BytecodeSlot::new(op(n.value)),
+        ),
+        Numeric::U14(n) if n.value <= u14::from(U7_MAX) && small_u7.is_some() => {
+            BytecodeSlot::new(small_u7.expect("checked")(n.value as u7))
         }
         Numeric::U14(n) => BytecodeSlot::new(typed(I::U14)).with_operand(n.value),
         Numeric::I14(n) => BytecodeSlot::new(typed(I::I14)).with_operand(encode_i14(n.value)),
@@ -101,11 +114,12 @@ fn type_immediate(value: u14, typed: fn(I) -> B) -> BytecodeSlot<PendingRecordPa
 }
 fn val(v: &ValueExpr, syscall: &mut impl FnMut(&str) -> u14) -> Numeric {
     match v {
-        ValueExpr::Bool(v) => Numeric::U14(types::U14 {
-            value: u16::from(*v),
-        }),
+        ValueExpr::Bool(v) => Numeric::Bool(types::Bool { value: *v }),
         ValueExpr::Char(v) => Numeric::Char(types::Char { value: *v }),
         ValueExpr::Int(v) => Numeric::U14(types::U14 { value: *v }),
+        ValueExpr::SignedInt(v) if (-64..=63).contains(&i16::from(*v)) => Numeric::I7(types::I7 {
+            value: i8::try_from(*v).expect("i7 range checked"),
+        }),
         ValueExpr::SignedInt(v) => Numeric::I14(types::I14 { value: *v }),
         ValueExpr::Float(v) => Numeric::F14(types::F14 {
             value: nineto5_core::f14::from_bits(v.bits()),
@@ -210,7 +224,10 @@ fn value_or_addr(
     syscall: &mut impl FnMut(&str) -> u14,
     field: &mut impl FnMut(Option<&str>, &str, &[String], &str) -> u7,
     reference_type: &mut impl FnMut(Option<&str>, &str, &[AstRecordPathStep]) -> u14,
-    small: fn(asciichar) -> B,
+    small_char: fn(asciichar) -> B,
+    small_u7: Option<fn(u7) -> B>,
+    small_i7: Option<fn(i7) -> B>,
+    small_bool: Option<fn(bool) -> B>,
     typed_op: fn(I) -> B,
     extended: fn(K) -> B,
 ) -> BytecodeSlot<PendingRecordPathItem> {
@@ -227,9 +244,86 @@ fn value_or_addr(
     } else if let ValueExpr::TypeOf(kind) = v {
         type_immediate(syscall(&format!("\0type:{kind}")), typed_op)
     } else {
-        immediate(val(v, syscall), small, typed_op)
+        immediate(
+            val(v, syscall),
+            small_char,
+            small_u7,
+            small_i7,
+            small_bool,
+            typed_op,
+        )
     }
 }
+
+fn merge_arg_kind(mode: MergeMode, operand: u8) -> MergeArgKind {
+    let mode = match mode {
+        MergeMode::Or => 0,
+        MergeMode::Xor => 1,
+        MergeMode::And => 2,
+    };
+    MergeArgKind::try_from(mode * 10 + operand).expect("valid merge argument kind")
+}
+
+fn merge_numeric(mode: MergeMode, value: Numeric) -> BytecodeSlot<PendingRecordPathItem> {
+    let (operand_kind, raw) = match value {
+        Numeric::Bool(value) => (3, u14::from(value.value)),
+        Numeric::Char(value) => (0, u14::from(value.value)),
+        Numeric::U7(value) => (1, u14::from(value.value)),
+        Numeric::I7(value) => (2, u14::from(encode_i7(value.value))),
+        Numeric::U14(value) if value.value <= u14::from(U7_MAX) => (1, value.value),
+        Numeric::U14(value) => (4, value.value),
+        Numeric::Label(value) => (4, value.value),
+        Numeric::I14(value) => (6, u14::from(encode_i14(value.value))),
+        Numeric::F14(value) => (7, value.value.bits()),
+    };
+    BytecodeSlot::new(B::Merge(merge_arg_kind(mode, operand_kind))).with_operand(raw)
+}
+
+fn merge_address(
+    mode: MergeMode,
+    addr: &AddressExpr,
+    label: &mut impl FnMut(Option<&str>, &str) -> u14,
+    syscall: &mut impl FnMut(&str) -> u14,
+    field: &mut impl FnMut(Option<&str>, &str, &[String], &str) -> u7,
+) -> BytecodeSlot<PendingRecordPathItem> {
+    match addr {
+        AddressExpr::Label { base, .. } => BytecodeSlot::new(B::Merge(merge_arg_kind(mode, 8)))
+            .with_operand(label(base.lib.as_deref(), &base.name)),
+        AddressExpr::RecordPath { base, steps } => {
+            BytecodeSlot::new(B::Merge(merge_arg_kind(mode, 9)))
+                .with_operand(label(base.lib.as_deref(), &base.name))
+                .with_extra_args(path_steps(base, steps, label, syscall, field))
+        }
+    }
+}
+
+fn merge_value_or_addr(
+    mode: MergeMode,
+    value: &ValueExpr,
+    label: &mut impl FnMut(Option<&str>, &str) -> u14,
+    syscall: &mut impl FnMut(&str) -> u14,
+    field: &mut impl FnMut(Option<&str>, &str, &[String], &str) -> u7,
+    reference_type: &mut impl FnMut(Option<&str>, &str, &[AstRecordPathStep]) -> u14,
+) -> BytecodeSlot<PendingRecordPathItem> {
+    if let ValueExpr::AddressLength { addr } = value {
+        let (base, steps) = length_path(addr, label, syscall, field);
+        return BytecodeSlot::new(B::Merge(merge_arg_kind(mode, 9)))
+            .with_operand(base.get())
+            .with_extra_args(steps);
+    }
+    if let ValueExpr::LabelReference { addr } = value {
+        let (base, steps) = reference_path(addr, label, syscall, field, reference_type);
+        return BytecodeSlot::new(B::Merge(merge_arg_kind(mode, 9)))
+            .with_operand(base.get())
+            .with_extra_args(steps);
+    }
+    if let ValueExpr::TypeOf(kind) = value {
+        return BytecodeSlot::new(B::Merge(merge_arg_kind(mode, 5)))
+            .with_operand(syscall(&format!("\0type:{kind}")));
+    }
+    merge_numeric(mode, val(value, syscall))
+}
+
 fn reference_path(
     a: &AddressExpr,
     label: &mut impl FnMut(Option<&str>, &str) -> u14,
@@ -356,41 +450,39 @@ fn branch(
     };
     let idx = label(b.lib.as_deref(), &b.name);
     let expr = branch_expr(c, label, syscall, field, reference_type, bpath);
-    let arg = if is_record {
-        BranchArgKind::ExtendedRecordField
-    } else {
-        BranchArgKind::ImmediateLabel
-    };
     let relation = if expr.is_some() {
         BranchCondition::CompareExpr
     } else {
         condition(c)
     };
-    let mut op = match (consult, relation) {
-        (false, BranchCondition::Always) => B::Handoff(arg),
-        (false, BranchCondition::CompareEq) => B::HandoffEq(arg),
-        (false, BranchCondition::CompareNe) => B::HandoffNe(arg),
-        (false, BranchCondition::CompareLt) => B::HandoffLt(arg),
-        (false, BranchCondition::CompareGt) => B::HandoffGt(arg),
-        (false, BranchCondition::CompareLe) => B::HandoffLe(arg),
-        (false, BranchCondition::CompareGe) => B::HandoffGe(arg),
-        (false, BranchCondition::CompareTrue) => B::HandoffTrue(arg),
-        (false, BranchCondition::CompareFalse) => B::HandoffFalse(arg),
-        (false, BranchCondition::CompareExpr) => B::HandoffExpr(arg),
-        (true, BranchCondition::Always) => B::Consult(arg),
-        (true, BranchCondition::CompareEq) => B::ConsultEq(arg),
-        (true, BranchCondition::CompareNe) => B::ConsultNe(arg),
-        (true, BranchCondition::CompareLt) => B::ConsultLt(arg),
-        (true, BranchCondition::CompareGt) => B::ConsultGt(arg),
-        (true, BranchCondition::CompareLe) => B::ConsultLe(arg),
-        (true, BranchCondition::CompareGe) => B::ConsultGe(arg),
-        (true, BranchCondition::CompareTrue) => B::ConsultTrue(arg),
-        (true, BranchCondition::CompareFalse) => B::ConsultFalse(arg),
-        (true, BranchCondition::CompareExpr) => B::ConsultExpr(arg),
+    use BranchArgKind as A;
+    let arg = match (relation, is_record) {
+        (BranchCondition::Always, false) => A::AlwaysLabel,
+        (BranchCondition::Always, true) => A::AlwaysRecordField,
+        (BranchCondition::CompareEq, false) => A::EqualLabel,
+        (BranchCondition::CompareEq, true) => A::EqualRecordField,
+        (BranchCondition::CompareNe, false) => A::NotEqualLabel,
+        (BranchCondition::CompareNe, true) => A::NotEqualRecordField,
+        (BranchCondition::CompareLt, false) => A::LessLabel,
+        (BranchCondition::CompareLt, true) => A::LessRecordField,
+        (BranchCondition::CompareGt, false) => A::GreaterLabel,
+        (BranchCondition::CompareGt, true) => A::GreaterRecordField,
+        (BranchCondition::CompareLe, false) => A::LessEqualLabel,
+        (BranchCondition::CompareLe, true) => A::LessEqualRecordField,
+        (BranchCondition::CompareGe, false) => A::GreaterEqualLabel,
+        (BranchCondition::CompareGe, true) => A::GreaterEqualRecordField,
+        (BranchCondition::CompareTrue, false) => A::TrueLabel,
+        (BranchCondition::CompareTrue, true) => A::TrueRecordField,
+        (BranchCondition::CompareFalse, false) => A::FalseLabel,
+        (BranchCondition::CompareFalse, true) => A::FalseRecordField,
+        (BranchCondition::CompareExpr, false) => A::ExprLabel,
+        (BranchCondition::CompareExpr, true) => A::ExprRecordField,
     };
-    if !is_record && idx <= u14::from(U7_MAX) && relation != BranchCondition::CompareExpr {
-        op = op.with_compact_branch_label(idx as u7).unwrap_or(op);
-    }
+    let op = if consult {
+        B::Consult(arg)
+    } else {
+        B::Handoff(arg)
+    };
     *bexpr = expr;
     let mut slot = BytecodeSlot::new(op);
     if op.small_label_index().is_none() {
@@ -496,7 +588,7 @@ pub fn lower_instruction_with_record_fields_and_extra_and_syscalls_and_reference
         };
     }
     macro_rules! valop {
-        ($v:expr,$small:ident,$imm:ident,$ext:ident) => {
+        ($v:expr,$small:ident,$u7:ident,$i7:ident,$bool:ident,$imm:ident,$ext:ident) => {
             value_or_addr(
                 &$v,
                 label,
@@ -504,6 +596,9 @@ pub fn lower_instruction_with_record_fields_and_extra_and_syscalls_and_reference
                 field,
                 reference_type,
                 B::$small,
+                Some(B::$u7),
+                Some(B::$i7),
+                Some(B::$bool),
                 B::$imm,
                 B::$ext,
             )
@@ -563,30 +658,80 @@ pub fn lower_instruction_with_record_fields_and_extra_and_syscalls_and_reference
                 .with_extra_args(core::mem::take(extra))
         }
         Instruction::Book => BytecodeSlot::new(B::BookData),
-        Instruction::BookValue { value } => valop!(value, BookChar, BookImmediate, BookExtended),
+        Instruction::BookValue { value } => {
+            valop!(
+                value,
+                BookChar,
+                BookU7,
+                BookI7,
+                BookBool,
+                BookImmediate,
+                BookExtended
+            )
+        }
         Instruction::BookAddress { at } => addr!(at, BookImmediate, BookExtended),
         Instruction::BookNot => BytecodeSlot::new(B::BookNotData),
         Instruction::BookNotValue { value } => {
-            valop!(value, BookNotChar, BookNotImmediate, BookNotExtended)
+            valop!(
+                value,
+                BookNotChar,
+                BookNotU7,
+                BookNotI7,
+                BookNotBool,
+                BookNotImmediate,
+                BookNotExtended
+            )
         }
         Instruction::BookNotAddress { at } => addr!(at, BookNotImmediate, BookNotExtended),
         Instruction::BookFlip => BytecodeSlot::new(B::BookFlipData),
         Instruction::BookFlipValue { value } => {
-            valop!(value, BookFlipChar, BookFlipImmediate, BookFlipExtended)
+            valop!(
+                value,
+                BookFlipChar,
+                BookFlipU7,
+                BookFlipI7,
+                BookFlipBool,
+                BookFlipImmediate,
+                BookFlipExtended
+            )
         }
         Instruction::BookFlipAddress { at } => addr!(at, BookFlipImmediate, BookFlipExtended),
         Instruction::Overbook => BytecodeSlot::new(B::OverbookImmediate(I::U14)).with_operand(1),
         Instruction::OverbookValue { value } => {
-            valop!(value, OverbookChar, OverbookImmediate, OverbookExtended)
+            valop!(
+                value,
+                OverbookChar,
+                OverbookU7,
+                OverbookI7,
+                OverbookBool,
+                OverbookImmediate,
+                OverbookExtended
+            )
         }
         Instruction::OverbookAddress { at } => addr!(at, OverbookImmediate, OverbookExtended),
         Instruction::Underbook => BytecodeSlot::new(B::UnderbookImmediate(I::U14)).with_operand(1),
         Instruction::UnderbookValue { value } => {
-            valop!(value, UnderbookChar, UnderbookImmediate, UnderbookExtended)
+            valop!(
+                value,
+                UnderbookChar,
+                UnderbookU7,
+                UnderbookI7,
+                UnderbookBool,
+                UnderbookImmediate,
+                UnderbookExtended
+            )
         }
         Instruction::UnderbookAddress { at } => addr!(at, UnderbookImmediate, UnderbookExtended),
         Instruction::RecurValue { value } => {
-            valop!(value, RecurChar, RecurImmediate, RecurExtended)
+            valop!(
+                value,
+                RecurChar,
+                RecurU7,
+                RecurI7,
+                RecurBool,
+                RecurImmediate,
+                RecurExtended
+            )
         }
         Instruction::RecurAddress { at } => addr!(at, RecurImmediate, RecurExtended),
         Instruction::Settle { at: None } => BytecodeSlot::new(B::Settle),
@@ -594,7 +739,15 @@ pub fn lower_instruction_with_record_fields_and_extra_and_syscalls_and_reference
         Instruction::Inc { at } => addr!(at, IncImmediate, IncExtended),
         Instruction::Dec { at } => addr!(at, DecImmediate, DecExtended),
         Instruction::CompareValue { value } => {
-            valop!(value, CompareChar, CompareImmediate, CompareExtended)
+            valop!(
+                value,
+                CompareChar,
+                CompareU7,
+                CompareI7,
+                CompareBool,
+                CompareImmediate,
+                CompareExtended
+            )
         }
         Instruction::CompareAddress { at } => addr!(at, CompareImmediate, CompareExtended),
         Instruction::DispatchCall {
@@ -667,60 +820,80 @@ pub fn lower_instruction_with_record_fields_and_extra_and_syscalls_and_reference
         Instruction::Free => {
             BytecodeSlot::new(B::FreeImmediate(I::U14)).with_operand(nineto5_core::U14_MAX)
         }
-        Instruction::FreeValue { value } => valop!(value, FreeChar, FreeImmediate, FreeExtended),
+        Instruction::FreeValue { value } => {
+            valop!(
+                value,
+                FreeChar,
+                FreeU7,
+                FreeI7,
+                FreeBool,
+                FreeImmediate,
+                FreeExtended
+            )
+        }
         Instruction::FreeAddress { at } => addr!(at, FreeImmediate, FreeExtended),
         Instruction::Merge { mode, source } => {
-            let (small, imm, ext): (fn(asciichar) -> B, fn(I) -> B, fn(K) -> B) = match mode {
-                AstCombineMode::Union => (B::MergeChar, B::MergeImmediate, B::MergeExtended),
-                AstCombineMode::Xor => (
-                    B::MergeOnlyOrChar,
-                    B::MergeOnlyOrImmediate,
-                    B::MergeOnlyOrExtended,
-                ),
-                AstCombineMode::Intersect => (
-                    B::MergeOnlyAndChar,
-                    B::MergeOnlyAndImmediate,
-                    B::MergeOnlyAndExtended,
-                ),
+            let mode = match mode {
+                AstCombineMode::Union => MergeMode::Or,
+                AstCombineMode::Xor => MergeMode::Xor,
+                AstCombineMode::Intersect => MergeMode::And,
             };
             match source {
-                MergeSource::Value(v) => {
-                    match &v {
-                        ValueExpr::Int(value) if *value <= u14::from(U7_MAX) => {
-                            // Merge converts the operand to the destination type, so a small
-                            // unsigned value can use the inline seven-bit immediate form.
-                            BytecodeSlot::new(small(*value as asciichar))
-                        }
-                        _ => value_or_addr(
-                            &v,
-                            label,
-                            syscall,
-                            field,
-                            reference_type,
-                            small,
-                            imm,
-                            ext,
-                        ),
-                    }
+                MergeSource::Value(value) => {
+                    merge_value_or_addr(mode, &value, label, syscall, field, reference_type)
                 }
-                MergeSource::Address(a) => address(&a, label, syscall, field, imm, ext),
+                MergeSource::Address(addr) => merge_address(mode, &addr, label, syscall, field),
             }
         }
         Instruction::Shift { by, roll } => {
-            let (small, imm, ext): (fn(asciichar) -> B, fn(I) -> B, fn(K) -> B) = if roll {
+            let (small, small_u7, small_i7, small_bool, imm, ext): (
+                fn(asciichar) -> B,
+                fn(u7) -> B,
+                fn(i7) -> B,
+                fn(bool) -> B,
+                fn(I) -> B,
+                fn(K) -> B,
+            ) = if roll {
                 (
                     B::ShiftRollChar,
+                    B::ShiftRollU7,
+                    B::ShiftRollI7,
+                    B::ShiftRollBool,
                     B::ShiftRollImmediate,
                     B::ShiftRollExtended,
                 )
             } else {
-                (B::ShiftChar, B::ShiftImmediate, B::ShiftExtended)
+                (
+                    B::ShiftChar,
+                    B::ShiftU7,
+                    B::ShiftI7,
+                    B::ShiftBool,
+                    B::ShiftImmediate,
+                    B::ShiftExtended,
+                )
             };
             match by {
-                None => immediate(Numeric::U14(types::U14 { value: 1 }), small, imm),
-                Some(nineto5_ast::ShiftOperand::Value(v)) => {
-                    value_or_addr(&v, label, syscall, field, reference_type, small, imm, ext)
-                }
+                None => immediate(
+                    Numeric::U14(types::U14 { value: 1 }),
+                    small,
+                    Some(small_u7),
+                    Some(small_i7),
+                    Some(small_bool),
+                    imm,
+                ),
+                Some(nineto5_ast::ShiftOperand::Value(v)) => value_or_addr(
+                    &v,
+                    label,
+                    syscall,
+                    field,
+                    reference_type,
+                    small,
+                    Some(small_u7),
+                    Some(small_i7),
+                    Some(small_bool),
+                    imm,
+                    ext,
+                ),
                 Some(nineto5_ast::ShiftOperand::Address(a)) => {
                     address(&a, label, syscall, field, imm, ext)
                 }
@@ -751,7 +924,15 @@ pub fn lower_instruction_with_record_fields_and_extra_and_syscalls_and_reference
         ),
         Instruction::ShelveData => BytecodeSlot::new(B::ShelveData),
         Instruction::ShelveValue { value } => {
-            valop!(value, ShelveChar, ShelveImmediate, ShelveExtended)
+            valop!(
+                value,
+                ShelveChar,
+                ShelveU7,
+                ShelveI7,
+                ShelveBool,
+                ShelveImmediate,
+                ShelveExtended
+            )
         }
         Instruction::ShelveAddress { at } => addr!(at, ShelveImmediate, ShelveExtended),
         Instruction::UnshelveData => BytecodeSlot::new(B::UnshelveData(false)),
@@ -762,9 +943,14 @@ pub fn lower_instruction_with_record_fields_and_extra_and_syscalls_and_reference
                 syscall(&format!("\0unshelve_as_type:{kind}")),
                 B::UnshelveImmediate,
             ),
-            UnshelveAsOperand::Value(value) => {
-                immediate(val(&value, syscall), B::ShelveChar, B::UnshelveAsImmediate)
-            }
+            UnshelveAsOperand::Value(value) => immediate(
+                val(&value, syscall),
+                B::ShelveChar,
+                None,
+                None,
+                None,
+                B::UnshelveAsImmediate,
+            ),
             UnshelveAsOperand::Address(at) => address(
                 &at,
                 label,

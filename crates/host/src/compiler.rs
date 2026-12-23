@@ -4,8 +4,8 @@ use crate::syscall::{Syscall, BCD_TAG};
 use alloc::{string::String, string::ToString};
 use nineto5_lang::CalendarTypeDescriptor;
 use nineto5_sck::{
-    CompileOptions, Compiler, HostFieldType, SyscallDefinition, SyscallMapping,
-    SyscallStackEffect, SyscallStackInput, SyscallStackInputSpec, SyscallStackValueType,
+    CompileOptions, Compiler, HostFieldType, SyscallDefinition, SyscallMapping, SyscallStackEffect,
+    SyscallStackInput, SyscallStackInputSpec, SyscallStackValueType,
 };
 
 /// Failure while registering the standard host's compiler types.
@@ -60,28 +60,29 @@ pub fn builtin_syscall_mapping() -> SyscallMapping {
     const INTEGER: &[T] = &[T::U7, T::I7, T::U14, T::I14];
 
     let mut mapping = SyscallMapping::new();
-    let mut add = |name: &str, syscall: Syscall, inputs: Vec<SyscallStackInputSpec>, outputs: &[T]| {
-        let effect = SyscallStackEffect::builder()
-            .inputs(inputs)
-            .outputs(
-                outputs
-                    .iter()
-                    .copied()
-                    .map(SyscallStackValueType::known)
-                    .collect(),
-            )
-            .build()
-            .expect("builtin syscall effect is complete");
-        let definition = SyscallDefinition::builder()
-            .name(name)
-            .id(syscall.id())
-            .effect(Some(effect))
-            .build()
-            .expect("builtin syscall definition has a name and ID");
-        mapping
-            .register(definition)
-            .expect("builtin syscall input patterns are valid");
-    };
+    let mut add =
+        |name: &str, syscall: Syscall, inputs: Vec<SyscallStackInputSpec>, outputs: &[T]| {
+            let effect = SyscallStackEffect::builder()
+                .inputs(inputs)
+                .outputs(
+                    outputs
+                        .iter()
+                        .copied()
+                        .map(SyscallStackValueType::known)
+                        .collect(),
+                )
+                .build()
+                .expect("builtin syscall effect is complete");
+            let definition = SyscallDefinition::builder()
+                .name(name)
+                .id(syscall.id())
+                .effect(Some(effect))
+                .build()
+                .expect("builtin syscall definition has a name and ID");
+            mapping
+                .register(definition)
+                .expect("builtin syscall input patterns are valid");
+        };
     let consumes = |types: &[T]| {
         SyscallStackInput::consume_one_of(types.iter().copied().map(Into::into).collect::<Vec<_>>())
     };

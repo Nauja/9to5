@@ -746,7 +746,7 @@ fn encode_instruction_words(slot: &BytecodeSlot) -> Vec<u14> {
             | Bytecode::DispatchLabel(_)
             | Bytecode::DispatchExtended(_)
     ) {
-        words.push(Bytecode::ShelveChar(slot.syscall_arg_count).opcode_word());
+        words.push(Bytecode::ShelveU7(slot.syscall_arg_count).opcode_word());
         words.push(0);
     }
     words
@@ -1085,6 +1085,7 @@ fn verifier_effect(
     match slot.bytecode {
         B::ShelveData => effect.outputs.push(StackValueType::Any),
         B::ShelveChar(_) => effect.outputs.push(StackValueType::known(T::Char)),
+        B::ShelveU7(_) => effect.outputs.push(StackValueType::known(T::U7)),
         B::ShelveLabel(index) => effect.outputs.push(
             known_label_type(u14::from(index))
                 .map(StackValueType::known)
@@ -1226,7 +1227,7 @@ fn verifier_record_fields(
             .position(|record| record.host_tag == Some(*tag))?
             as u14,
         TypeExpr::Array(element, _) => {
-            return verifier_record_fields((**element).clone(), record_types)
+            return verifier_record_fields((**element).clone(), record_types);
         }
         _ => return None,
     };
@@ -1400,8 +1401,10 @@ impl Compiler {
 
     pub(crate) fn validate_host_label_indexes(&self) -> anyhow::Result<()> {
         for (name, index) in &self.label_indexes {
-            anyhow::ensure!(self.labels.get(name) == Some(index),
-                "host-mapped label {name} was never registered (const labels have no runtime index)");
+            anyhow::ensure!(
+                self.labels.get(name) == Some(index),
+                "host-mapped label {name} was never registered (const labels have no runtime index)"
+            );
         }
         if let Some(index) = self.label_targets.iter().position(Option::is_none) {
             if self
@@ -1411,7 +1414,9 @@ impl Compiler {
             {
                 anyhow::bail!("label index {index} was referenced but never defined");
             }
-            anyhow::bail!("label index {index} is unassigned; host label indexes must produce a contiguous table without gaps");
+            anyhow::bail!(
+                "label index {index} is unassigned; host label indexes must produce a contiguous table without gaps"
+            );
         }
         Ok(())
     }
@@ -2075,10 +2080,14 @@ impl Compiler {
                             StackFlow::Next
                         }
                     }
-                    Bytecode::DispatchLabel(_)
-                    | Bytecode::DispatchExtended(_)
-                    | Bytecode::HandoffExpr(_)
-                    | Bytecode::ConsultExpr(_) => StackFlow::Dynamic,
+                    Bytecode::DispatchLabel(_) | Bytecode::DispatchExtended(_) => {
+                        StackFlow::Dynamic
+                    }
+                    Bytecode::Handoff(kind) | Bytecode::Consult(kind)
+                        if kind.condition() == BranchCondition::CompareExpr =>
+                    {
+                        StackFlow::Dynamic
+                    }
                     _ => StackFlow::Next,
                 };
                 instructions.push(StackInstruction {

@@ -98,7 +98,10 @@ pub fn compile(source: &str, name: &str, start_day: i32) -> Result<String, Brain
             '.' => {
                 nodes.push(Node::Plain(format!("on {TAPE_LABEL}[{POINTER_LABEL}]")));
                 nodes.push(Node::Plain("shelve".into()));
-                nodes.push(Node::Plain("print".into()));
+                // The selected tape cell is already on the stack. Syscalls
+                // now require call syntax, and `unshelve` consumes that value
+                // without shelving a duplicate.
+                nodes.push(Node::Plain("print(unshelve)".into()));
             }
             ',' => {
                 nodes.push(Node::Plain(format!("on {TAPE_LABEL}[{POINTER_LABEL}]")));

@@ -74,18 +74,49 @@ impl RuntimeInstruction {
     fn immediate_value(self) -> Option<Numeric> {
         use Bytecode::*;
         let small = match self.bytecode {
-            BookChar(v) | BookNotChar(v) | BookFlipChar(v) | FreeChar(v) | MergeChar(v)
-            | MergeOnlyOrChar(v) | MergeOnlyAndChar(v) | OverbookChar(v) | UnderbookChar(v)
-            | RecurChar(v) | ShiftChar(v) | ShiftRollChar(v) | CompareChar(v) | ShelveChar(v) => {
-                Some(v)
-            }
+            BookChar(v) | BookNotChar(v) | BookFlipChar(v) | FreeChar(v) | OverbookChar(v)
+            | UnderbookChar(v) | RecurChar(v) | ShiftChar(v) | ShiftRollChar(v)
+            | CompareChar(v) | ShelveChar(v) => Some(v),
             _ => None,
         };
         if let Some(value) = small {
             return Some(Numeric::Char(crate::types::Char { value }));
         }
+        let small_u7 = match self.bytecode {
+            BookU7(v) | BookNotU7(v) | BookFlipU7(v) | FreeU7(v) | OverbookU7(v)
+            | UnderbookU7(v) | RecurU7(v) | ShiftU7(v) | ShiftRollU7(v) | CompareU7(v)
+            | ShelveU7(v) => Some(v),
+            _ => None,
+        };
+        if let Some(value) = small_u7 {
+            return Some(Numeric::U7(crate::types::U7 { value }));
+        }
+        let small_i7 = match self.bytecode {
+            BookI7(v) | BookNotI7(v) | BookFlipI7(v) | FreeI7(v) | OverbookI7(v)
+            | UnderbookI7(v) | RecurI7(v) | ShiftI7(v) | ShiftRollI7(v) | CompareI7(v)
+            | ShelveI7(v) => Some(v),
+            _ => None,
+        };
+        if let Some(value) = small_i7 {
+            return Some(Numeric::I7(crate::types::I7 { value }));
+        }
+        let small_bool = match self.bytecode {
+            BookBool(v) | BookNotBool(v) | BookFlipBool(v) | FreeBool(v) | OverbookBool(v)
+            | UnderbookBool(v) | RecurBool(v) | ShiftBool(v) | ShiftRollBool(v)
+            | CompareBool(v) | ShelveBool(v) => Some(v),
+            _ => None,
+        };
+        if let Some(value) = small_bool {
+            return Some(Numeric::Bool(crate::types::Bool { value }));
+        }
         let raw = self.operand?;
         match self.immediate_kind? {
+            ImmediateArgKind::Bool => Some(Numeric::Bool(crate::types::Bool { value: raw != 0 })),
+            ImmediateArgKind::Char => Some(Numeric::Char(crate::types::Char { value: raw as u8 })),
+            ImmediateArgKind::U7 => Some(Numeric::U7(crate::types::U7 { value: raw as u8 })),
+            ImmediateArgKind::I7 => Some(Numeric::I7(crate::types::I7 {
+                value: nineto5_core::decode_i7(raw as u8),
+            })),
             ImmediateArgKind::U14 => Some(Numeric::U14(crate::types::U14 { value: raw })),
             ImmediateArgKind::Type => None,
             ImmediateArgKind::I14 => Some(Numeric::I14(crate::types::I14 {
@@ -1555,7 +1586,7 @@ impl<M: Memory> Machine<M> {
                 self.commit();
                 return Ok(());
             }
-            let consult = matches!(opcode, Bytecode::ConsultExpr(_));
+            let consult = matches!(opcode, Bytecode::Consult(kind) if kind.condition() == BranchCondition::CompareExpr);
             self.run_control_transfer_target(source, BranchCond::Always, consult, here)?;
             return Ok(());
         }
@@ -1615,13 +1646,11 @@ impl<M: Memory> Machine<M> {
             B::FreeExtended(ExtendedArgKind::RecordField) => {
                 self.free_mask(self.read_operand(&source)?)?
             }
-            B::MergeExtended(ExtendedArgKind::RecordField)
-            | B::MergeOnlyOrExtended(ExtendedArgKind::RecordField)
-            | B::MergeOnlyAndExtended(ExtendedArgKind::RecordField) => {
-                let mode = match opcode {
-                    B::MergeExtended(ExtendedArgKind::RecordField) => CombineOp::Union,
-                    B::MergeOnlyOrExtended(ExtendedArgKind::RecordField) => CombineOp::Xor,
-                    _ => CombineOp::Intersect,
+            B::Merge(kind) if kind.is_record_field() => {
+                let mode = match kind.mode() {
+                    MergeMode::Or => CombineOp::Union,
+                    MergeMode::Xor => CombineOp::Xor,
+                    MergeMode::And => CombineOp::Intersect,
                 };
                 self.combine_targets(mode, source)?;
             }
@@ -1708,6 +1737,9 @@ impl<M: Memory> Machine<M> {
             if !matches!(
                 argument.bytecode,
                 B::ShelveChar(_)
+                    | B::ShelveBool(_)
+                    | B::ShelveU7(_)
+                    | B::ShelveI7(_)
                     | B::ShelveData
                     | B::ShelveImmediate(_)
                     | B::ShelveLabel(_)
@@ -1767,7 +1799,7 @@ impl<M: Memory> Machine<M> {
             } else {
                 let target =
                     self.resolve_target(slot.label_base().expect("expression branch has label"))?;
-                let consult = matches!(opcode, B::ConsultExpr(_));
+                let consult = matches!(opcode, B::Consult(kind) if kind.condition() == BranchCondition::CompareExpr);
                 self.run_control_transfer_target(target, BranchCond::Always, consult, here)?;
                 return Ok(());
             }
@@ -1827,19 +1859,11 @@ impl<M: Memory> Machine<M> {
                 B::FreeImmediate(ImmediateArgKind::Label) | B::FreeLabel(_) => {
                     self.free_from_addr(base)?
                 }
-                B::MergeImmediate(ImmediateArgKind::Label)
-                | B::MergeOnlyOrImmediate(ImmediateArgKind::Label)
-                | B::MergeOnlyAndImmediate(ImmediateArgKind::Label)
-                | B::MergeLabel(_)
-                | B::MergeOnlyOrLabel(_)
-                | B::MergeOnlyAndLabel(_) => {
-                    let mode = match opcode {
-                        B::MergeImmediate(ImmediateArgKind::Label) | B::MergeLabel(_) => {
-                            CombineOp::Union
-                        }
-                        B::MergeOnlyOrImmediate(ImmediateArgKind::Label)
-                        | B::MergeOnlyOrLabel(_) => CombineOp::Xor,
-                        _ => CombineOp::Intersect,
+                B::Merge(kind) if kind.immediate_kind() == Some(ImmediateArgKind::Label) => {
+                    let mode = match kind.mode() {
+                        MergeMode::Or => CombineOp::Union,
+                        MergeMode::Xor => CombineOp::Xor,
+                        MergeMode::And => CombineOp::Intersect,
                     };
                     self.combine(mode, base)?;
                 }
@@ -1974,6 +1998,9 @@ impl<M: Memory> Machine<M> {
                         self.unshelve_as_type_index(raw as u14)?;
                     }
                     B::BookChar(_)
+                    | B::BookU7(_)
+                    | B::BookI7(_)
+                    | B::BookBool(_)
                     | B::BookImmediate(
                         ImmediateArgKind::U14
                         | ImmediateArgKind::Type
@@ -1993,12 +2020,18 @@ impl<M: Memory> Machine<M> {
                         self.write_value(self.data_pointer, &value)?;
                     }
                     B::BookNotChar(_)
+                    | B::BookNotU7(_)
+                    | B::BookNotI7(_)
+                    | B::BookNotBool(_)
                     | B::BookNotImmediate(
                         ImmediateArgKind::U14 | ImmediateArgKind::I14 | ImmediateArgKind::F14,
                     ) => self.book_not(Primitive::from(
                         value.ok_or(MachineError::InvalidInstructionEncoding)?,
                     ))?,
                     B::BookFlipChar(_)
+                    | B::BookFlipU7(_)
+                    | B::BookFlipI7(_)
+                    | B::BookFlipBool(_)
                     | B::BookFlipImmediate(
                         ImmediateArgKind::U14 | ImmediateArgKind::I14 | ImmediateArgKind::F14,
                     ) => self.book_flip(Primitive::from(
@@ -2012,32 +2045,29 @@ impl<M: Memory> Machine<M> {
                         };
                         self.free_mask(mask)?;
                     }
+                    B::FreeU7(_) => self.free_mask(Primitive::from(
+                        value.ok_or(MachineError::InvalidInstructionEncoding)?,
+                    ))?,
+                    B::FreeBool(_) => self.free_mask(Primitive::from(
+                        value.ok_or(MachineError::InvalidInstructionEncoding)?,
+                    ))?,
                     B::FreeImmediate(
                         ImmediateArgKind::U14 | ImmediateArgKind::I14 | ImmediateArgKind::F14,
                     ) => self.free_mask(Primitive::from(
                         value.ok_or(MachineError::InvalidInstructionEncoding)?,
                     ))?,
-                    B::MergeChar(_)
-                    | B::MergeImmediate(
-                        ImmediateArgKind::U14 | ImmediateArgKind::I14 | ImmediateArgKind::F14,
-                    )
-                    | B::MergeOnlyOrChar(_)
-                    | B::MergeOnlyOrImmediate(
-                        ImmediateArgKind::U14 | ImmediateArgKind::I14 | ImmediateArgKind::F14,
-                    )
-                    | B::MergeOnlyAndChar(_)
-                    | B::MergeOnlyAndImmediate(
-                        ImmediateArgKind::U14 | ImmediateArgKind::I14 | ImmediateArgKind::F14,
-                    ) => {
+                    B::Merge(kind)
+                        if kind.immediate_kind() != Some(ImmediateArgKind::Label)
+                            && !kind.is_record_field() =>
+                    {
                         let rhs = self.cast_to_data_type(Primitive::from(
                             value.ok_or(MachineError::InvalidInstructionEncoding)?,
                         ))?;
                         let lhs = self.read_data_primitive()?;
-                        let m = match opcode {
-                            B::MergeChar(_) | B::MergeImmediate(_) => MergeMode::Or,
-                            B::MergeOnlyOrChar(_) | B::MergeOnlyOrImmediate(_) => MergeMode::Xor,
-                            _ => MergeMode::And,
+                        let B::Merge(kind) = opcode else {
+                            unreachable!()
                         };
+                        let m = kind.mode();
                         let result = match m {
                             MergeMode::Or => lhs | rhs,
                             MergeMode::Xor => lhs ^ rhs,
@@ -2046,6 +2076,9 @@ impl<M: Memory> Machine<M> {
                         self.write_value(self.data_pointer, &result)?;
                     }
                     B::OverbookChar(_)
+                    | B::OverbookU7(_)
+                    | B::OverbookI7(_)
+                    | B::OverbookBool(_)
                     | B::OverbookImmediate(
                         ImmediateArgKind::U14 | ImmediateArgKind::I14 | ImmediateArgKind::F14,
                     ) => self.arith_book(
@@ -2053,6 +2086,9 @@ impl<M: Memory> Machine<M> {
                         true,
                     )?,
                     B::UnderbookChar(_)
+                    | B::UnderbookU7(_)
+                    | B::UnderbookI7(_)
+                    | B::UnderbookBool(_)
                     | B::UnderbookImmediate(
                         ImmediateArgKind::U14 | ImmediateArgKind::I14 | ImmediateArgKind::F14,
                     ) => self.arith_book(
@@ -2060,25 +2096,44 @@ impl<M: Memory> Machine<M> {
                         false,
                     )?,
                     B::RecurChar(_)
+                    | B::RecurU7(_)
+                    | B::RecurI7(_)
+                    | B::RecurBool(_)
                     | B::RecurImmediate(
                         ImmediateArgKind::U14 | ImmediateArgKind::I14 | ImmediateArgKind::F14,
                     ) => self.recur(Primitive::from(
                         value.ok_or(MachineError::InvalidInstructionEncoding)?,
                     ))?,
                     B::ShiftChar(_)
+                    | B::ShiftU7(_)
+                    | B::ShiftI7(_)
+                    | B::ShiftBool(_)
                     | B::ShiftImmediate(
                         ImmediateArgKind::U14 | ImmediateArgKind::I14 | ImmediateArgKind::F14,
                     )
                     | B::ShiftRollChar(_)
+                    | B::ShiftRollU7(_)
+                    | B::ShiftRollI7(_)
+                    | B::ShiftRollBool(_)
                     | B::ShiftRollImmediate(
                         ImmediateArgKind::U14 | ImmediateArgKind::I14 | ImmediateArgKind::F14,
                     ) => self.shift_events_hours(
                         self.cast_to_data_type(Primitive::from(
                             value.ok_or(MachineError::InvalidInstructionEncoding)?,
                         ))?,
-                        matches!(opcode, B::ShiftRollChar(_) | B::ShiftRollImmediate(_)),
+                        matches!(
+                            opcode,
+                            B::ShiftRollChar(_)
+                                | B::ShiftRollU7(_)
+                                | B::ShiftRollI7(_)
+                                | B::ShiftRollBool(_)
+                                | B::ShiftRollImmediate(_)
+                        ),
                     )?,
                     B::CompareChar(_)
+                    | B::CompareU7(_)
+                    | B::CompareI7(_)
+                    | B::CompareBool(_)
                     | B::CompareImmediate(
                         ImmediateArgKind::U14
                         | ImmediateArgKind::Type
@@ -2093,6 +2148,9 @@ impl<M: Memory> Machine<M> {
                         };
                     }
                     B::ShelveChar(_)
+                    | B::ShelveU7(_)
+                    | B::ShelveI7(_)
+                    | B::ShelveBool(_)
                     | B::ShelveImmediate(
                         ImmediateArgKind::U14
                         | ImmediateArgKind::Type

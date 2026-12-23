@@ -293,7 +293,35 @@ impl Compiler {
         values: &mut HashMap<String, (TypeExpr, Vec<u8>)>,
         active: &mut BTreeSet<String>,
     ) -> Result<()> {
-        if let Some(object) = tree.as_object() {
+        if let Some(object) = tree.as_object_mut() {
+            // Syscall calls keep address arguments in a separate AST variant
+            // from ordinary values. Fold const label paths here as well, so
+            // `println(Configuration.answer)` becomes a literal argument
+            // before the compiler tries to resolve a runtime record label.
+            if let Some(call) = object.get_mut("DispatchCall") {
+                if let Some(arguments) = call
+                    .as_object_mut()
+                    .and_then(|call| call.get_mut("args"))
+                    .and_then(serde_json::Value::as_array_mut)
+                {
+                    for argument in arguments {
+                        let Some(address_value) = argument
+                            .as_object()
+                            .and_then(|argument| argument.get("Address"))
+                            .cloned()
+                        else {
+                            continue;
+                        };
+                        let address: AddressExpr = serde_json::from_value(address_value)?;
+                        if let Some(value) =
+                            self.constant_address(owner, &address, declarations, values, active)?
+                        {
+                            *argument =
+                                serde_json::to_value(nineto5_ast::SyscallArgument::Value(value))?;
+                        }
+                    }
+                }
+            }
             for variant in ["TypeOf", "SpanOf", "LengthOf"] {
                 if let Some(name) = object.get(variant).and_then(|v| v.as_str()) {
                     let key = if name.contains('.') {

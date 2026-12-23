@@ -14,8 +14,6 @@ const actionSummaries = {
   "Book not": "Stores the logical negation of a value at the data pointer.",
   "Book flip": "Bitwise-complements a value at the data pointer.",
   "Merge": "Combines source events with the data pointer day.",
-  "Merge only-or": "Combines source and destination events with XOR.",
-  "Merge only-and": "Keeps only events shared by source and destination.",
   "Free": "Clears bits or a typed value.",
   "Swap": "Exchanges typed values with an address.",
   "Overbook": "Adds a value to the data pointer integer.",
@@ -43,9 +41,7 @@ const cards = [
   card("Book", "book <value> | book <address> | book", "Book(ImmediateValue) / BookLabel / BookRecordField / BookData", "A numeric value replaces the destination. Address form copies calendar data from the source across the destination's span; equal-span array labels copy their full arrays. Bare form marks the current target occupied.", [["DP", "--A----"]], [["DP", "A-----C"]], "0x41 sets bits 0 and 6: 09:00 and 16:00.", "In a value position, &address resolves the full path and yields its day number as U14."),
   card("Book not", "book not | book not <value> | book not <address>", "BookNot(ImmediateValue) / BookNot{address} / BookNotData", "Logical NOT stores 1 when the integer at the data pointer is zero, otherwise 0. An operand supplies the value to test; bare form tests the value already there.", [["DP", "A-B----"]], [["DP", "-------"]], "The nonzero value 0x05 becomes 0; a zero operand becomes 1."),
   card("Book flip", "book flip | book flip <value> | book flip <address>", "BookFlip(ImmediateValue) / BookFlip{address} / BookFlipData", "Bitwise-complements the operand within the 7- or 14-bit integer width of the data-pointer value and writes the result there. Bare form complements the value already at DP.", [["DP", "A-B----"]], [["DP", "-C-DEFG"]], "0x05 becomes 0x7A for a 7-bit integer: bits 1, 3, 4, 5, and 6 are set."),
-  card("Merge", "merge <value> | merge <address>", "MergeValue(ImmediateValue) / MergeBoth{address}", "The default operation is OR: destination events remain set and source events are added. Merge does not change the compare register.", [["SRC", "A-B----"], ["DP", "-CB---D"]], [["SRC", "A-B----"], ["DP", "ACB---D"]], "OR example: DP receives source 09:00; its existing events stay."),
-  card("Merge only-or", "merge only-or <value> | merge only-or <address>", "MergeOnlyOrValue(ImmediateValue) / MergeOnlyOr{address}", "Shared source/destination bits become clear, while bits set in only one day remain set.", [["SRC", "A-B----"], ["DP", "-CB---D"]], [["SRC", "A-B----"], ["DP", "AC----D"]], "The shared 11:00 event clears; 09:00, 10:00, and 16:00 remain in DP."),
-  card("Merge only-and", "merge only-and <value> | merge only-and <address>", "MergeOnlyAndValue(ImmediateValue) / MergeOnlyAnd{address}", "Bits set in only one operand are cleared from the destination; source data is preserved.", [["SRC", "A-B----"], ["DP", "-CB---D"]], [["SRC", "-------"], ["DP", "--B----"]], "Only the shared 11:00 event remains in DP."),
+  card("Merge", "merge [only-or|only-and] <value|address>", "Merge(MergeArgKind)", "The opcode's `MergeArgKind` selects OR, XOR, or AND and the operand form. The operand follows in a program word; record-field operands also carry a record path. OR keeps set events from either operand, XOR keeps events set in exactly one operand, and AND keeps only shared events.", [["SRC", "A-B----"], ["DP", "-CB---D"]], [["SRC", "A-B----"], ["DP", "ACB---D"]], "The default `merge` is OR; `merge only-or` selects XOR and `merge only-and` selects AND."),
   card("Free", "free [<value>|<address>]", "Free(ImmediateValue) / Free{address}", "An immediate value supplies a mask that clears selected bits at the data pointer. A plain label address clears that label's typed span; a record-field address supplies a mask for the data pointer.", [["DP", "A-BC--D"]], [["DP", "--B---D"]], "Mask 0x05 selects 09:00 and 11:00."),
   card("Swap", "swap <address>", "SwapLabel / SwapRecordField", "Exchanges the scalar value at the address with the scalar value at the data pointer, converting each value to the recipient's type.", [["SRC", "A-B----"], ["DP", "-C---D-"]], [["SRC", "-C---D-"], ["DP", "A-B----"]], "The two values exchange places; each is converted to the type of its destination."),
   card("Overbook", "overbook [<value>|<address>]", "Overbook(ImmediateValue) / Overbook{address}", "Adds at the data-pointer integer's 7- or 14-bit width, wrapping on overflow.", [["DP", "AB-----"]], [["DP", "A-B----"]], "0x03 + 0x02 = 0x05. Set bits move from 09/10 to 09/11."),
@@ -61,8 +57,8 @@ const cards = [
   card("Shelve", "shelve | shelve <value> | shelve <address>", "ShelveData / Shelve{typed immediates and addresses}", "Each stack record starts with a one-cell LabelKind tag. Strings and arrays then store their U14 payload length; record aggregates store their U14 type index and ArrayRecord element count before the value bytes.", [["DP", "A-B----"]], [["DP", "A-B----"]], "Shelving a U7 value stores its type tag and payload on the stack.", "The stack top is the LabelKind tag. Strings and arrays follow it with a U14 payload length; records follow it with a U14 type index, and ArrayRecord also has a U14 element count. In a value position, &address yields the resolved day number as U14. Boolean and character literals use U7; syscall literals use U14 IDs."),
   card("Unshelve", "unshelve | unshelve discard | unshelve <address>", "UnshelveData(bool) / Unshelve{addresses}", "Reads the stack LabelKind tag to determine the payload type and span. Strings and arrays also read their U14 payload length; records read their U14 type index and ArrayRecord element count. Address form converts the popped value to the destination type.", [["DP", "-------"]], [["DP", "A-B----"]], "A shelved value is read using its stored type tag and written at DP."),
   card("Unshelve as", "unshelve as | unshelve as <value | address | record-field-type>", "UnshelveAsData / UnshelveAsImmediate / UnshelveAsExtended", "Bare `unshelve as` uses the type at the data pointer to interpret the stack payload. An explicit type overrides the stack tag when determining the source type and payload span, then converts the value to the data-pointer type. The runtime checks that the requested span fits in the available stack, but cannot determine whether it ends at a stack-value boundary. A value or address operand must yield a `type` value; a record-field type is resolved statically.", [["DP", "-------"]], [["DP", "A-B----"]], "A U14 stack payload unshelved as U7 reads one cell and writes 0x05 at DP.", "", "Warning: `unshelve as` is dangerous. Its requested span may consume only part of a stack value and corrupt the remaining stack data. Use it only when you know the stack layout."),
-  card("Handoff", "handoff <address> [if <relation> [value|address] | true | false]", "Handoff{address forms}", "A relation alone compares the current data pointer value with the saved `compare` value. Add a value or address after the relation, for example `if == 3` or `if != Limit`, to compare directly with it and save its resolved value and type in the compare register. A following relational handoff or consult can reuse it. Unconditional and relational branches to direct labels with indices below 128 use compact opcodes whose label argument stays within 7 bits. Larger labels, `true`/`false` branches, expression comparisons, and record paths use the full encoding.", [["PC", "A------"], ["TARGET", "---B---"]], [["PC", "A------"], ["TARGET", "---B---"]], "A passing condition jumps PC to TARGET; otherwise execution advances normally."),
-  card("Consult", "consult <address> [if <relation> [value|address] | true | false]", "Consult{address forms}", "A relation alone compares the current data pointer value with the saved `compare` value. Add a value or address after the relation, for example `if == 3` or `if != Limit`, to compare directly with it and save its resolved value and type in the compare register. A following relational handoff or consult can reuse it. Unconditional and relational branches to direct labels with indices below 128 use compact opcodes whose label argument stays within 7 bits. Larger labels, `true`/`false` branches, expression comparisons, and record paths use the full encoding. A false condition advances without creating a return frame.", [["PC", "A------"], ["TARGET", "---B---"]], [["PC", "A------"], ["TARGET", "---B---"]], "A passing condition calls TARGET and preserves the caller's compare value."),
+  card("Handoff", "handoff <address> [if <relation> [value|address] | true | false]", "Handoff{address forms}", "A relation alone compares the current data pointer value with the saved `compare` value. Add a value or address after the relation, for example `if == 3` or `if != Limit`, to compare directly with it and save its resolved value and type in the compare register. A following relational handoff or consult can reuse it. The operator and target form are encoded in a `BranchArgKind` value on the opcode. Direct labels always follow as a full label operand; record paths use the extended record-path operand.", [["PC", "A------"], ["TARGET", "---B---"]], [["PC", "A------"], ["TARGET", "---B---"]], "A passing condition jumps PC to TARGET; otherwise execution advances normally."),
+  card("Consult", "consult <address> [if <relation> [value|address] | true | false]", "Consult{address forms}", "A relation alone compares the current data pointer value with the saved `compare` value. Add a value or address after the relation, for example `if == 3` or `if != Limit`, to compare directly with it and save its resolved value and type in the compare register. A following relational handoff or consult can reuse it. The operator and target form are encoded in a `BranchArgKind` value on the opcode. Direct labels always follow as a full label operand; record paths use the extended record-path operand. A false condition advances without creating a return frame.", [["PC", "A------"], ["TARGET", "---B---"]], [["PC", "A------"], ["TARGET", "---B---"]], "A passing condition calls TARGET and preserves the caller's compare value."),
   card("Return", "return [if <relation> [value|address] | true | false]", "Return(BranchCondition)", "A condition can compare the data pointer value with the saved `compare` value or an inline value/address. A taken return restores the caller instruction pointer, data pointer, and compare value; a false condition continues at the next instruction and leaves the frame on the stack.", [["CALL", "A------"], ["TARGET", "---B---"]], [["CALL", "A------"], ["TARGET", "---B---"]], "A taken return restores the caller context; otherwise it advances normally."),
 ];
 const missingActionSummaries = cards.filter((entry) => !entry.action).map((entry) => entry.name);
@@ -72,7 +68,7 @@ if (missingActionSummaries.length) {
 const opcodeFamilies = [
   ["Pace", ["Halt"]],
   ["Cursor", ["On"]],
-  ["Calendar", ["Book", "Book not", "Book flip", "Free", "Merge", "Merge only-or", "Merge only-and", "Swap"]],
+  ["Calendar", ["Book", "Book not", "Book flip", "Free", "Merge", "Swap"]],
   ["Arithmetic", ["Overbook", "Underbook", "Recur", "Settle", "Inc", "Dec", "Shift", "Shift roll"]],
   ["Compare", ["Compare"]],
   ["Control", ["Handoff", "Consult", "Return"]],
@@ -89,7 +85,7 @@ const bytecodeVariants = [...bytecodeEnum.matchAll(/^\s{4}([A-Za-z][A-Za-z0-9_]*
   return {
     name: match[1],
     opcode: match[4] === undefined ? index : Number(match[4]),
-    bytes: match[1] === "DispatchExtended" ? "6+" : match[1] === "DispatchImmediate" ? "5+" : match[1] === "DispatchSyscall" || match[1] === "DispatchLabel" ? "4+" : match[1].endsWith("Extended") ? "6+" : match[1].endsWith("Immediate") ? 4 : 2,
+    bytes: match[1] === "Merge" ? "4+" : match[1] === "DispatchExtended" ? "6+" : match[1] === "DispatchImmediate" ? "5+" : match[1] === "DispatchSyscall" || match[1] === "DispatchLabel" ? "4+" : match[1].endsWith("Extended") ? "6+" : match[1].endsWith("Immediate") ? 4 : 2,
     boolCount,
     boolBytes: Array(boolCount).fill("00"),
   };
@@ -98,7 +94,7 @@ const opcodes = bytecodeVariants.map(({ name }) => name);
 if (opcodes.length > 128) throw new Error("Bytecode enum exceeds the 7-bit opcode space");
 const icons = {
   "Halt": "halt", "On": "on", "Book": "book", "Book not": "book", "Book flip": "book",
-  "Merge": "copy", "Merge only-or": "merge-only-or", "Merge only-and": "merge-only-and", "Free": "free", "Swap": "swap", "Overbook": "overbook", "Underbook": "underbook", "Recur": "recur", "Settle": "settle", "Compare": "compare",
+  "Merge": "copy", "Free": "free", "Swap": "swap", "Overbook": "overbook", "Underbook": "underbook", "Recur": "recur", "Settle": "settle", "Compare": "compare",
   "Shift": "shift", "Shift roll": "shift-roll", "Dispatch": "dispatch",
   "Shelve": "shelve", "Unshelve": "unshelve", "Unshelve as": "unshelve", "Handoff": "handoff",
   "Consult": "consult", "Return": "return", "Inc": "inc", "Dec": "dec",
@@ -110,8 +106,7 @@ const escapeHtml = (value) => String(value).replace(/[&<>"']/g, (char) => ({
 }[char]));
 const hex = (value) => value.toString(16).padStart(2, "0").toUpperCase();
 const opcodeValue = (variant) => {
-  const opcode = hex(bytecodeVariants.find(({ name }) => name === (variant.opcodeName ?? variant.name))?.opcode ?? variant.opcode);
-  return variant.boolBytes.length ? `${opcode} ${variant.boolBytes.join(" ")}` : opcode;
+  return hex(bytecodeVariants.find(({ name }) => name === (variant.opcodeName ?? variant.name))?.opcode ?? variant.opcode);
 };
 const slug = (value) => value.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
 const sectionForVariant = (name) => name.startsWith("BookNot")
@@ -120,11 +115,7 @@ const sectionForVariant = (name) => name.startsWith("BookNot")
   ? cards.find((entry) => entry.name === "Book flip")
   : name === "BookData"
   ? cards.find((entry) => entry.name === "Book")
-  : name.startsWith("MergeOnlyOr")
-    ? cards.find((entry) => entry.name === "Merge only-or")
-    : name.startsWith("MergeOnlyAnd")
-      ? cards.find((entry) => entry.name === "Merge only-and")
-      : name.startsWith("UnshelveAs")
+  : name.startsWith("UnshelveAs")
       ? cards.find((entry) => entry.name === "Unshelve as")
       : cards.filter((entry) => name.toLowerCase().startsWith(entry.name.replace(/\s/g, "").toLowerCase()))
     .sort((a, b) => b.name.replace(/\s/g, "").length - a.name.replace(/\s/g, "").length)[0];
@@ -177,8 +168,11 @@ function renderCalendar(rows) {
 function variantMode(variant) {
   if (variant.displayMode) return variant.displayMode;
   if (["Halt", "Return"].includes(variant.name)) return "implied";
-  if (/^(Handoff|Consult)(Eq|Ne|Lt|Gt|Le|Ge|True|False|Expr)?$/.test(variant.name)) return "branch";
+  if (variant.name === "Merge") return "merge-arg";
   if (variant.name.endsWith("Extended")) return "extended";
+  if (variant.name.endsWith("I7")) return "i7";
+  if (variant.name.endsWith("Bool")) return "bool";
+  if (variant.name.endsWith("U7")) return "u7";
   if (variant.name.endsWith("Char")) return "char";
   if (variant.name.endsWith("RecordField")) return "record-field";
   if (variant.name.endsWith("Label")) return "label";
@@ -187,8 +181,18 @@ function variantMode(variant) {
 }
 
 function assemblerFor(entry, variant, mode) {
+  if (entry.name === "Merge") return "merge [only-or|only-and] <value|address>";
+  if (mode === "bool") return `${entry.name.toLowerCase()} <bool>`;
   if (entry.name === "Unshelve as" && variant.name === "UnshelveAsImmediate") return "unshelve as <value | record-field-type>";
   if (variant.name === "UnshelveAsExtended") return "unshelve as <address>";
+  if (mode === "u7") {
+    if (entry.name === "Shift" || entry.name === "Shift roll") return `${entry.name.toLowerCase()} by <u7>`;
+    return `${entry.name.toLowerCase()} <u7>`;
+  }
+  if (mode === "i7") {
+    if (entry.name === "Shift" || entry.name === "Shift roll") return `${entry.name.toLowerCase()} by <i7>`;
+    return `${entry.name.toLowerCase()} <i7>`;
+  }
   if (mode === "char") {
     const valueBranch = entry.syntax.split(" | ").find((branch) => branch.includes("<value>"));
     return (valueBranch ?? `${entry.name.toLowerCase()} <value>`)
@@ -214,9 +218,6 @@ function assemblerFor(entry, variant, mode) {
       return `date ${entry.name.slice("Date ".length).toLowerCase()} of ${recordPath}`;
     }
     return `${entry.name.toLowerCase()} ${recordPath}`;
-  }
-  if (mode === "branch-compact") {
-    return `${entry.name.toLowerCase()} <label index below 128> [if <relation>]`;
   }
   if (mode === "label") {
     if (entry.name === "Handoff" || entry.name === "Consult") {
@@ -296,16 +297,16 @@ function assemblerFor(entry, variant, mode) {
 function renderAddressingTable(entry) {
   let variants = bytecodeVariants.filter(({ name }) => sectionForVariant(name) === entry);
   if (["Handoff", "Consult"].includes(entry.name)) {
-    const compactBranches = variants
-      .filter(({ name }) => /^(Handoff|Consult)(Eq|Ne|Lt|Gt|Le|Ge|True|False)?Label$/.test(name))
-      .map((variant) => ({ ...variant, displayMode: "branch-compact", bytes: "2" }));
-    variants = variants
-      .filter(({ name }) => /^(Handoff|Consult)(Eq|Ne|Lt|Gt|Le|Ge|True|False|Expr)?$/.test(name))
-      .flatMap((variant) => [
-        { ...variant, name: `${variant.name}Immediate`, opcodeName: variant.name, displayMode: "label", bytes: "4" },
-        { ...variant, name: `${variant.name}Extended`, opcodeName: variant.name, displayMode: "record-field", bytes: "6+" },
-      ])
-      .concat(compactBranches);
+    const branchArgs = [
+      ["always", 0], ["==", 2], ["!=", 4], ["<", 6], [">", 8],
+      ["<=", 10], [">=", 12], ["true", 14], ["false", 16], ["expr", 18],
+    ];
+    const fullOpcode = variants.find(({ name }) => name === entry.name);
+    const fullBranches = fullOpcode ? [
+      { ...fullOpcode, name: `${entry.name}FullLabel`, opcodeName: entry.name, displayMode: "label", bytes: "4", branchArgs },
+      { ...fullOpcode, name: `${entry.name}FullRecord`, opcodeName: entry.name, displayMode: "record-field", bytes: "6+", branchArgs: branchArgs.map(([label, arg]) => [label, arg + 1]) },
+    ] : [];
+    variants = fullBranches;
   }
   if (entry.name === "Unshelve") {
     const sharedUnshelve = bytecodeVariants.find(({ name }) => name === "UnshelveData");
@@ -320,22 +321,25 @@ function renderAddressingTable(entry) {
   if (!variants.length) return "";
   let rows;
   if (["Handoff", "Consult"].includes(entry.name)) {
-    const modes = ["label", "branch-compact", "record-field"];
+    const modes = ["label", "record-field"];
     rows = modes.map((mode) => {
       const group = variants.filter((variant) => variantMode(variant) === mode);
       if (!group.length) return "";
       let syntax = assemblerFor(entry, group[0], mode);
       const opcodeList = group.map((variant) => {
+        if (variant.branchArgs) {
+          return variant.branchArgs.map(([label, argument]) => `${label} ${opcodeValue(variant)}/${hex(argument)}`).join(" / ");
+        }
         const branchMatch = variant.name.match(/^(?:Handoff|Consult)(Eq|Ne|Lt|Gt|Le|Ge|True|False|Expr)?(?:Immediate|Extended|Label)$/);
         const [, relation] = branchMatch;
         const label = ({ undefined: "always", Eq: "==", Ne: "!=", Lt: "<", Gt: ">", Le: "<=", Ge: ">=", True: "true", False: "false", Expr: "expr" })[relation];
         return `${label} ${opcodeValue(variant)}`;
       }).join(" / ");
-      const addressing = mode === "branch-compact" ? "compact label (U7)" : mode === "label" ? "label" : "record path";
+      const addressing = mode === "label" ? "label" : "record path";
       return `<tr><td>${escapeHtml(addressing)}</td><td><code>${escapeHtml(syntax)}</code></td><td class="opcode-number">${opcodeList}</td><td>${group[0].bytes}</td></tr>`;
     }).join("");
   } else {
-    const categoryOrder = { implied: 0, char: 1, immediate: 2, "immediate-u14": 2, label: 3, "record-field": 4 };
+    const categoryOrder = { implied: 0, bool: 1, char: 2, u7: 3, i7: 4, "merge-arg": 5, immediate: 6, "immediate-u14": 5, label: 7, extended: 8, "record-field": 8 };
     const orderedVariants = [...variants].sort((left, right) => {
       const category = (variant) => {
         if (variant.name.endsWith("Label")) return "label";
@@ -350,6 +354,8 @@ function renderAddressingTable(entry) {
         ? "label"
         : mode === "char"
           ? "character"
+        : mode === "bool"
+          ? "bool"
         : entry.name === "Shelve" && mode.startsWith("immediate")
           ? `immediate${mode === "immediate" ? "" : `, ${mode.slice("immediate-".length)}`}`
           : mode === "immediate" && ["Book", "MergeValue", "MergeOnlyOrValue", "MergeOnlyAndValue", "Overbook", "Underbook", "Recur", "Allot", "Compare", "Free", "ShiftValue", "ShiftRollValue", "Shelve"].includes(variant.name)
@@ -380,12 +386,16 @@ function opcodeMapLabel(variant, section) {
     "Merge only-or": "merge only-or",
     "Merge only-and": "merge only-and",
   })[section.name] ?? section.name.toLowerCase();
+  if (["Handoff", "Consult"].includes(variant.name)) return `${base} full`;
   const branch = variant.name.match(/^(Handoff|Consult)(Eq|Ne|Lt|Gt|Le|Ge|True|False|Expr)?(?:Label)?$/);
   if (branch) {
     const relation = ({ Eq: "==", Ne: "!=", Lt: "<", Gt: ">", Le: "<=", Ge: ">=", True: "true", False: "false", Expr: "expr" })[branch[2]];
     const addressing = variant.name.endsWith("Label") ? "label" : "ext";
     return `${base} ${addressing}${relation ? ` ${relation}` : ""}`;
   }
+  if (variant.name.endsWith("U7")) return `${base} u7`;
+  if (variant.name.endsWith("I7")) return `${base} i7`;
+  if (variant.name.endsWith("Bool")) return `${base} bool`;
   if (variant.name.endsWith("Char")) {
     const opcodeBase = section.name === "Shift" && variant.name.startsWith("ShiftRoll") ? `${base} roll` : base;
     return `${opcodeBase} char`;
@@ -776,7 +786,7 @@ ${documentToc}
 
 <p class="indexed-paths"><strong>Indexed paths.</strong> A plain <code>Label</code> uses the compact label opcode. Add brackets or a field to select an element or record field, for example <code>Buffer[2]</code> or <code>Point.x</code>; the SCK stores those path steps in the instruction program. A bracketed label such as <code>Buffer[Offset]</code> reads the index from that label. Pointer traversal uses <code>-&gt;</code>, and a leading <code>&amp;</code> requests the final path's day number.</p>
 <p><strong>Type overrides.</strong> Append <code>as u14</code> or another record-field type to a record path to interpret the reached cells as that type without converting them. Parenthesize an override to continue through its type, for example <code>(Data.value as Point).x as u14</code>.</p>
-<p><strong>Immediate values.</strong> An <code>Immediate</code> opcode tags the following program word as <code>U14</code>, <code>I14</code>, <code>F14</code>, or a label index. Label indices below 128 use dedicated compact <code>Label</code> opcode variants that carry a U7 index directly. There are no separate <code>U7</code> or <code>I7</code> tags; seven-bit integers use the corresponding 14-bit representation. Character operands use dedicated <code>Char</code> opcode variants.</p>
+<p><strong>Immediate values.</strong> An <code>Immediate</code> opcode tags the following program word as <code>U14</code>, <code>I14</code>, <code>F14</code>, or a label index. Label indices below 128 use dedicated compact <code>Label</code> opcode variants that carry a U7 index directly. Opcodes with a <code>U7</code> variant encode small unsigned operands directly in the opcode word; other seven-bit integers use the corresponding 14-bit representation. Character operands use dedicated <code>Char</code> opcode variants.</p>
 <p class="reference-note">Label bases store a 14-bit label-table index in two bytes. Byte counts are minimum instruction sizes and exclude source-map metadata: compact instructions use 2 bytes, immediate instructions use 4, and extended instructions use at least 6, with additional record-path steps increasing the size.</p>
 </section>
 <section class="intro-section" id="compare-register"><h2>Compare register</h2><p><code>compare</code> saves an operand as a signed 32-bit value together with its <code>LabelKind</code>. Relational handoff, consult, return, and halt conditions can compare the current data pointer value against that saved value or include an inline value/address, such as <code>if == 0</code> or <code>if != Limit</code>. An inline condition is stored in the next instruction stream word and saves its resolved value and type for a following relational control-flow instruction. The <code>true</code> and <code>false</code> conditions directly test whether the current value is nonzero or zero. The compare register is saved and restored across consult/return.</p></section>

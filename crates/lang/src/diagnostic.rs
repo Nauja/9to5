@@ -35,7 +35,10 @@ where
         }
         Syscall { id } => write!(output, "syscall {id} failed"),
         InvalidSyscallArgument { syscall_id, value } => {
-            write!(output, "syscall {syscall_id} received invalid argument value {value}")
+            write!(
+                output,
+                "syscall {syscall_id} received invalid argument value {value}"
+            )
         }
         UnknownSyscall { id } => write!(output, "unknown syscall {id}"),
         ExpectedTypeOnStack {

@@ -1,7 +1,7 @@
 //! Calendar bytecode: executable instructions stored in calendar slots.
 
 use crate::types::Numeric;
-use nineto5_core::{asciichar, decode_i14, decode_i7, f14, u14, u7, U7_MAX};
+use nineto5_core::{asciichar, decode_i14, decode_i7, f14, i7, u14, u7, U7_MAX};
 use num_enum::{IntoPrimitive, TryFromPrimitive};
 use serde::ser::SerializeTuple;
 use serde::{Deserialize, Serialize};
@@ -32,6 +32,74 @@ pub enum MergeMode {
     Or,
     Xor,
     And,
+}
+
+/// Operation and operand form encoded by a Merge opcode. Merge operands follow
+/// the opcode in the program stream, allowing the operation and operand kind
+/// to share one opcode family.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TryFromPrimitive)]
+#[repr(u8)]
+pub enum MergeArgKind {
+    OrChar,
+    OrU7,
+    OrI7,
+    OrBool,
+    OrU14,
+    OrType,
+    OrI14,
+    OrF14,
+    OrLabel,
+    OrRecordField,
+    XorChar,
+    XorU7,
+    XorI7,
+    XorBool,
+    XorU14,
+    XorType,
+    XorI14,
+    XorF14,
+    XorLabel,
+    XorRecordField,
+    AndChar,
+    AndU7,
+    AndI7,
+    AndBool,
+    AndU14,
+    AndType,
+    AndI14,
+    AndF14,
+    AndLabel,
+    AndRecordField,
+}
+
+impl MergeArgKind {
+    pub fn mode(self) -> MergeMode {
+        match self as u8 / 10 {
+            0 => MergeMode::Or,
+            1 => MergeMode::Xor,
+            _ => MergeMode::And,
+        }
+    }
+
+    pub fn immediate_kind(self) -> Option<ImmediateArgKind> {
+        use ImmediateArgKind as I;
+        match self as u8 % 10 {
+            0 => Some(I::Char),
+            1 => Some(I::U7),
+            2 => Some(I::I7),
+            3 => Some(I::Bool),
+            4 => Some(I::U14),
+            5 => Some(I::Type),
+            6 => Some(I::I14),
+            7 => Some(I::F14),
+            8 => Some(I::Label),
+            _ => None,
+        }
+    }
+
+    pub fn is_record_field(self) -> bool {
+        self as u8 % 10 == 9
+    }
 }
 
 /// Expression operand attached to a dynamic handoff/consult opcode.
@@ -362,127 +430,108 @@ pub enum Bytecode {
     DecLabel(u7) = 9,
     DecExtended(ExtendedArgKind) = 10,
     BookData = 11,
-    BookChar(asciichar) = 12,
-    BookImmediate(ImmediateArgKind) = 13,
-    BookLabel(u7) = 14,
-    BookExtended(ExtendedArgKind) = 15,
-    BookNotData = 16,
-    BookNotChar(asciichar) = 17,
-    BookNotImmediate(ImmediateArgKind) = 18,
-    BookNotLabel(u7) = 19,
-    BookNotExtended(ExtendedArgKind) = 20,
-    BookFlipData = 21,
-    BookFlipChar(asciichar) = 22,
-    BookFlipImmediate(ImmediateArgKind) = 23,
-    BookFlipLabel(u7) = 24,
-    BookFlipExtended(ExtendedArgKind) = 25,
-    FreeChar(asciichar) = 26,
-    FreeImmediate(ImmediateArgKind) = 27,
-    FreeLabel(u7) = 28,
-    FreeExtended(ExtendedArgKind) = 29,
-    MergeChar(asciichar) = 30,
-    MergeImmediate(ImmediateArgKind) = 31,
-    MergeLabel(u7) = 32,
-    MergeExtended(ExtendedArgKind) = 33,
-    MergeOnlyOrChar(asciichar) = 34,
-    MergeOnlyOrImmediate(ImmediateArgKind) = 35,
-    MergeOnlyOrLabel(u7) = 36,
-    MergeOnlyOrExtended(ExtendedArgKind) = 37,
-    MergeOnlyAndChar(asciichar) = 38,
-    MergeOnlyAndImmediate(ImmediateArgKind) = 39,
-    MergeOnlyAndLabel(u7) = 40,
-    MergeOnlyAndExtended(ExtendedArgKind) = 41,
-    SwapImmediate(ImmediateArgKind) = 42,
-    SwapLabel(u7) = 43,
-    SwapExtended(ExtendedArgKind) = 44,
-    OverbookChar(asciichar) = 45,
-    OverbookImmediate(ImmediateArgKind) = 46,
-    OverbookLabel(u7) = 47,
-    OverbookExtended(ExtendedArgKind) = 48,
-    UnderbookChar(asciichar) = 49,
-    UnderbookImmediate(ImmediateArgKind) = 50,
-    UnderbookLabel(u7) = 51,
-    UnderbookExtended(ExtendedArgKind) = 52,
-    RecurChar(asciichar) = 53,
-    RecurImmediate(ImmediateArgKind) = 54,
-    RecurLabel(u7) = 55,
-    RecurExtended(ExtendedArgKind) = 56,
-    Settle = 57,
-    SettleImmediate(ImmediateArgKind) = 58,
-    SettleLabel(u7) = 59,
-    SettleExtended(ExtendedArgKind) = 60,
-    ShiftChar(asciichar) = 61,
-    ShiftImmediate(ImmediateArgKind) = 62,
-    ShiftLabel(u7) = 63,
-    ShiftExtended(ExtendedArgKind) = 64,
-    ShiftRollChar(asciichar) = 65,
-    ShiftRollImmediate(ImmediateArgKind) = 66,
-    ShiftRollLabel(u7) = 67,
-    ShiftRollExtended(ExtendedArgKind) = 68,
-    CompareChar(asciichar) = 69,
-    CompareImmediate(ImmediateArgKind) = 70,
-    CompareLabel(u7) = 71,
-    CompareExtended(ExtendedArgKind) = 72,
-    Handoff(BranchArgKind) = 73,
-    HandoffLabel(u7) = 74,
-    HandoffEq(BranchArgKind) = 75,
-    HandoffEqLabel(u7) = 76,
-    HandoffNe(BranchArgKind) = 77,
-    HandoffNeLabel(u7) = 78,
-    HandoffLt(BranchArgKind) = 79,
-    HandoffLtLabel(u7) = 80,
-    HandoffGt(BranchArgKind) = 81,
-    HandoffGtLabel(u7) = 82,
-    HandoffLe(BranchArgKind) = 83,
-    HandoffLeLabel(u7) = 84,
-    HandoffGe(BranchArgKind) = 85,
-    HandoffGeLabel(u7) = 86,
-    HandoffTrue(BranchArgKind) = 87,
-    HandoffTrueLabel(u7) = 88,
-    HandoffFalse(BranchArgKind) = 89,
-    HandoffFalseLabel(u7) = 90,
-    HandoffExpr(BranchArgKind) = 91,
-    Consult(BranchArgKind) = 92,
-    ConsultLabel(u7) = 93,
-    ConsultEq(BranchArgKind) = 94,
-    ConsultEqLabel(u7) = 95,
-    ConsultNe(BranchArgKind) = 96,
-    ConsultNeLabel(u7) = 97,
-    ConsultLt(BranchArgKind) = 98,
-    ConsultLtLabel(u7) = 99,
-    ConsultGt(BranchArgKind) = 100,
-    ConsultGtLabel(u7) = 101,
-    ConsultLe(BranchArgKind) = 102,
-    ConsultLeLabel(u7) = 103,
-    ConsultGe(BranchArgKind) = 104,
-    ConsultGeLabel(u7) = 105,
-    ConsultTrue(BranchArgKind) = 106,
-    ConsultTrueLabel(u7) = 107,
-    ConsultFalse(BranchArgKind) = 108,
-    ConsultFalseLabel(u7) = 109,
-    ConsultExpr(BranchArgKind) = 110,
-    ShelveData = 111,
-    ShelveChar(asciichar) = 112,
-    ShelveImmediate(ImmediateArgKind) = 113,
-    ShelveLabel(u7) = 114,
-    ShelveExtended(ExtendedArgKind) = 115,
-    UnshelveData(bool) = 116,
-    UnshelveImmediate(ImmediateArgKind) = 117,
-    UnshelveLabel(u7) = 118,
-    UnshelveExtended(ExtendedArgKind) = 119,
-    /// Dispatch a statically resolved syscall ID from the opcode payload.
-    DispatchSyscall(u7) = 120,
-    /// Dispatch a raw ID from the following immediate operand.
-    DispatchImmediate(ImmediateArgKind) = 121,
-    /// Read the syscall ID from the label index in the opcode payload.
-    DispatchLabel(u7) = 122,
-    /// Read the syscall ID from the following record-path operand.
-    DispatchExtended(ExtendedArgKind) = 123,
-    UnshelveAsImmediate(ImmediateArgKind) = 124,
-    UnshelveAsLabel(u7) = 125,
-    UnshelveAsExtended(ExtendedArgKind) = 126,
-    /// Unshelve by interpreting the stack payload as the data-pointer type.
-    UnshelveAsData = 127,
+    BookBool(bool) = 12,
+    BookChar(asciichar) = 13,
+    BookU7(u7) = 14,
+    BookI7(i7) = 15,
+    BookImmediate(ImmediateArgKind) = 16,
+    BookLabel(u7) = 17,
+    BookExtended(ExtendedArgKind) = 18,
+    BookNotData = 19,
+    BookNotBool(bool) = 20,
+    BookNotChar(asciichar) = 21,
+    BookNotU7(u7) = 22,
+    BookNotI7(i7) = 23,
+    BookNotImmediate(ImmediateArgKind) = 24,
+    BookNotLabel(u7) = 25,
+    BookNotExtended(ExtendedArgKind) = 26,
+    BookFlipData = 27,
+    BookFlipBool(bool) = 28,
+    BookFlipChar(asciichar) = 29,
+    BookFlipU7(u7) = 30,
+    BookFlipI7(i7) = 31,
+    BookFlipImmediate(ImmediateArgKind) = 32,
+    BookFlipLabel(u7) = 33,
+    BookFlipExtended(ExtendedArgKind) = 34,
+    FreeBool(bool) = 35,
+    FreeChar(asciichar) = 36,
+    FreeU7(u7) = 37,
+    FreeI7(i7) = 38,
+    FreeImmediate(ImmediateArgKind) = 39,
+    FreeLabel(u7) = 40,
+    FreeExtended(ExtendedArgKind) = 41,
+    Merge(MergeArgKind) = 42,
+    SwapImmediate(ImmediateArgKind) = 43,
+    SwapLabel(u7) = 44,
+    SwapExtended(ExtendedArgKind) = 45,
+    OverbookBool(bool) = 46,
+    OverbookChar(asciichar) = 47,
+    OverbookU7(u7) = 48,
+    OverbookI7(i7) = 49,
+    OverbookImmediate(ImmediateArgKind) = 50,
+    OverbookLabel(u7) = 51,
+    OverbookExtended(ExtendedArgKind) = 52,
+    UnderbookBool(bool) = 53,
+    UnderbookChar(asciichar) = 54,
+    UnderbookU7(u7) = 55,
+    UnderbookI7(i7) = 56,
+    UnderbookImmediate(ImmediateArgKind) = 57,
+    UnderbookLabel(u7) = 58,
+    UnderbookExtended(ExtendedArgKind) = 59,
+    RecurBool(bool) = 60,
+    RecurChar(asciichar) = 61,
+    RecurU7(u7) = 62,
+    RecurI7(i7) = 63,
+    RecurImmediate(ImmediateArgKind) = 64,
+    RecurLabel(u7) = 65,
+    RecurExtended(ExtendedArgKind) = 66,
+    Settle = 67,
+    SettleImmediate(ImmediateArgKind) = 68,
+    SettleLabel(u7) = 69,
+    SettleExtended(ExtendedArgKind) = 70,
+    ShiftBool(bool) = 71,
+    ShiftChar(asciichar) = 72,
+    ShiftU7(u7) = 73,
+    ShiftI7(i7) = 74,
+    ShiftImmediate(ImmediateArgKind) = 75,
+    ShiftLabel(u7) = 76,
+    ShiftExtended(ExtendedArgKind) = 77,
+    ShiftRollBool(bool) = 78,
+    ShiftRollChar(asciichar) = 79,
+    ShiftRollU7(u7) = 80,
+    ShiftRollI7(i7) = 81,
+    ShiftRollImmediate(ImmediateArgKind) = 82,
+    ShiftRollLabel(u7) = 83,
+    ShiftRollExtended(ExtendedArgKind) = 84,
+    CompareBool(bool) = 85,
+    CompareChar(asciichar) = 86,
+    CompareU7(u7) = 87,
+    CompareI7(i7) = 88,
+    CompareImmediate(ImmediateArgKind) = 89,
+    CompareLabel(u7) = 90,
+    CompareExtended(ExtendedArgKind) = 91,
+    Handoff(BranchArgKind) = 92,
+    Consult(BranchArgKind) = 93,
+    DispatchSyscall(u7) = 94,
+    DispatchImmediate(ImmediateArgKind) = 95,
+    DispatchLabel(u7) = 96,
+    DispatchExtended(ExtendedArgKind) = 97,
+    ShelveData = 98,
+    ShelveBool(bool) = 99,
+    ShelveChar(asciichar) = 100,
+    ShelveU7(u7) = 101,
+    ShelveI7(i7) = 102,
+    ShelveImmediate(ImmediateArgKind) = 103,
+    ShelveLabel(u7) = 104,
+    ShelveExtended(ExtendedArgKind) = 105,
+    UnshelveData(bool) = 106,
+    UnshelveImmediate(ImmediateArgKind) = 107,
+    UnshelveLabel(u7) = 108,
+    UnshelveExtended(ExtendedArgKind) = 109,
+    UnshelveAsData = 110,
+    UnshelveAsImmediate(ImmediateArgKind) = 111,
+    UnshelveAsLabel(u7) = 112,
+    UnshelveAsExtended(ExtendedArgKind) = 113,
 }
 
 /// Kind of payload stored in the program word following an `Extended` opcode.
@@ -501,18 +550,62 @@ pub enum ImmediateArgKind {
     I14,
     F14,
     Label,
+    Char,
+    U7,
+    I7,
+    Bool,
 }
 
 /// Addressing form carried by a handoff or consult opcode.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TryFromPrimitive)]
 #[repr(u8)]
 pub enum BranchArgKind {
-    ImmediateLabel,
-    ExtendedRecordField,
+    AlwaysLabel,
+    AlwaysRecordField,
+    EqualLabel,
+    EqualRecordField,
+    NotEqualLabel,
+    NotEqualRecordField,
+    LessLabel,
+    LessRecordField,
+    GreaterLabel,
+    GreaterRecordField,
+    LessEqualLabel,
+    LessEqualRecordField,
+    GreaterEqualLabel,
+    GreaterEqualRecordField,
+    TrueLabel,
+    TrueRecordField,
+    FalseLabel,
+    FalseRecordField,
+    ExprLabel,
+    ExprRecordField,
+}
+
+impl BranchArgKind {
+    pub fn condition(self) -> BranchCondition {
+        use BranchArgKind::*;
+        match self {
+            AlwaysLabel | AlwaysRecordField => BranchCondition::Always,
+            EqualLabel | EqualRecordField => BranchCondition::CompareEq,
+            NotEqualLabel | NotEqualRecordField => BranchCondition::CompareNe,
+            LessLabel | LessRecordField => BranchCondition::CompareLt,
+            GreaterLabel | GreaterRecordField => BranchCondition::CompareGt,
+            LessEqualLabel | LessEqualRecordField => BranchCondition::CompareLe,
+            GreaterEqualLabel | GreaterEqualRecordField => BranchCondition::CompareGe,
+            TrueLabel | TrueRecordField => BranchCondition::CompareTrue,
+            FalseLabel | FalseRecordField => BranchCondition::CompareFalse,
+            ExprLabel | ExprRecordField => BranchCondition::CompareExpr,
+        }
+    }
+
+    pub fn is_record_field(self) -> bool {
+        matches!(self as u8 % 2, 1)
+    }
 }
 
 /// Number of assigned opcodes.
-pub const BYTECODE_OPCODE_COUNT: usize = 128;
+pub const BYTECODE_OPCODE_COUNT: usize = 114;
 const _: () = assert!(BYTECODE_OPCODE_COUNT <= 1 << 8);
 const _: [(); 2] = [(); core::mem::size_of::<Bytecode>()];
 
@@ -544,12 +637,113 @@ impl Bytecode {
     pub fn opcode_has_argument(id: u14) -> bool {
         matches!(
             id,
-            0..=10
-                | 12..=15
-                | 17..=20
-                | 22..=56
-                | 58..=110
-                | 112..=126
+            0 | 1
+                | 2
+                | 3
+                | 4
+                | 5
+                | 6
+                | 7
+                | 8
+                | 9
+                | 10
+                | 12
+                | 13
+                | 14
+                | 15
+                | 16
+                | 17
+                | 18
+                | 20
+                | 21
+                | 22
+                | 23
+                | 24
+                | 25
+                | 26
+                | 28
+                | 29
+                | 30
+                | 31
+                | 32
+                | 33
+                | 34
+                | 35
+                | 36
+                | 37
+                | 38
+                | 39
+                | 40
+                | 41
+                | 42
+                | 43
+                | 44
+                | 45
+                | 46
+                | 47
+                | 48
+                | 49
+                | 50
+                | 51
+                | 52
+                | 53
+                | 54
+                | 55
+                | 56
+                | 57
+                | 58
+                | 59
+                | 60
+                | 61
+                | 62
+                | 63
+                | 64
+                | 65
+                | 66
+                | 68
+                | 69
+                | 70
+                | 71
+                | 72
+                | 73
+                | 74
+                | 75
+                | 76
+                | 77
+                | 78
+                | 79
+                | 80
+                | 81
+                | 82
+                | 83
+                | 84
+                | 85
+                | 86
+                | 87
+                | 88
+                | 89
+                | 90
+                | 91
+                | 92
+                | 93
+                | 94
+                | 95
+                | 96
+                | 97
+                | 99
+                | 100
+                | 101
+                | 102
+                | 103
+                | 104
+                | 105
+                | 106
+                | 107
+                | 108
+                | 109
+                | 111
+                | 112
+                | 113
         )
     }
 
@@ -573,19 +767,20 @@ impl Bytecode {
         // enum. This keeps malformed package data from creating an invalid enum.
         let valid_payload = match tag {
             0 | 1 => BranchCondition::try_from(value).is_ok(),
-            2 | 5 | 8 | 13 | 18 | 23 | 27 | 31 | 35 | 39 | 42 | 46 | 50 | 54 | 58 | 62 | 66
-            | 70 | 113 | 117 | 121 | 124 => ImmediateArgKind::try_from(value).is_ok(),
-            4 | 7 | 10 | 15 | 20 | 25 | 29 | 33 | 37 | 41 | 44 | 48 | 52 | 56 | 60 | 64 | 68
-            | 72 | 115 | 119 | 123 | 126 => ExtendedArgKind::try_from(value).is_ok(),
-            12 | 17 | 22 | 26 | 30 | 34 | 38 | 45 | 49 | 53 | 61 | 65 | 69 | 112 => value <= 0x7f, // Character literal
-            73 | 75 | 77 | 79 | 81 | 83 | 85 | 87 | 89 | 91 | 92 | 94 | 96 | 98 | 100 | 102
-            | 104 | 106 | 108 | 110 => BranchArgKind::try_from(value).is_ok(),
-            74 | 76 | 78 | 80 | 82 | 84 | 86 | 88 | 90 | 93 | 95 | 97 | 99 | 101 | 103 | 105
-            | 107 | 109 => value <= U7_MAX,
-            116 => value <= 1, // bool
-            3 | 6 | 9 | 14 | 19 | 24 | 28 | 32 | 36 | 40 | 43 | 47 | 51 | 55 | 59 | 63 | 67
-            | 71 | 114 | 118 | 120 | 122 | 125 => value <= U7_MAX,
-            11 | 16 | 21 | 57 | 111 | 127 => true,
+            2 | 5 | 8 | 16 | 24 | 32 | 39 | 43 | 50 | 57 | 64 | 68 | 75 | 82 | 89 | 95 | 103
+            | 107 | 111 => ImmediateArgKind::try_from(value).is_ok(),
+            4 | 7 | 10 | 18 | 26 | 34 | 41 | 45 | 52 | 59 | 66 | 70 | 77 | 84 | 91 | 97 | 105
+            | 109 | 113 => ExtendedArgKind::try_from(value).is_ok(),
+            13 | 21 | 29 | 36 | 47 | 54 | 61 | 72 | 79 | 86 | 100 => value <= 0x7f,
+            3 | 6 | 9 | 14 | 17 | 22 | 25 | 30 | 33 | 37 | 40 | 44 | 48 | 51 | 55 | 58 | 62
+            | 65 | 69 | 73 | 76 | 80 | 83 | 87 | 90 | 94 | 96 | 101 | 104 | 108 | 112 => {
+                value <= U7_MAX
+            }
+            15 | 23 | 31 | 38 | 49 | 56 | 63 | 74 | 81 | 88 | 102 => value <= 0x7f,
+            12 | 20 | 28 | 35 | 46 | 53 | 60 | 71 | 78 | 85 | 99 | 106 => value <= 1,
+            92 | 93 => BranchArgKind::try_from(value).is_ok(),
+            42 => MergeArgKind::try_from(value).is_ok(),
+            11 | 19 | 27 | 67 | 98 | 110 => true,
             _ => return None,
         };
         if !valid_payload {
@@ -626,9 +821,6 @@ impl Bytecode {
             | BookNotExtended(k)
             | BookFlipExtended(k)
             | FreeExtended(k)
-            | MergeExtended(k)
-            | MergeOnlyOrExtended(k)
-            | MergeOnlyAndExtended(k)
             | SwapExtended(k)
             | OverbookExtended(k)
             | UnderbookExtended(k)
@@ -641,7 +833,11 @@ impl Bytecode {
             | UnshelveExtended(k)
             | UnshelveAsExtended(k) => Some(k),
             DispatchExtended(kind) => Some(kind),
-            _ if self.branch_arg_kind() == Some(BranchArgKind::ExtendedRecordField) => {
+            Merge(kind) if kind.is_record_field() => Some(ExtendedArgKind::RecordField),
+            _ if self
+                .branch_arg_kind()
+                .is_some_and(BranchArgKind::is_record_field) =>
+            {
                 Some(ExtendedArgKind::RecordField)
             }
             _ => None,
@@ -652,12 +848,10 @@ impl Bytecode {
         use Bytecode::*;
         match self {
             OnLabel(_) | IncLabel(_) | DecLabel(_) | BookLabel(_) | BookNotLabel(_)
-            | BookFlipLabel(_) | FreeLabel(_) | MergeLabel(_) | MergeOnlyOrLabel(_)
-            | MergeOnlyAndLabel(_) | SwapLabel(_) | OverbookLabel(_) | UnderbookLabel(_)
-            | RecurLabel(_) | SettleLabel(_) | ShiftLabel(_) | ShiftRollLabel(_)
-            | CompareLabel(_) | ShelveLabel(_) | UnshelveLabel(_) | UnshelveAsLabel(_) => {
-                Some(ImmediateArgKind::Label)
-            }
+            | BookFlipLabel(_) | FreeLabel(_) | SwapLabel(_) | OverbookLabel(_)
+            | UnderbookLabel(_) | RecurLabel(_) | SettleLabel(_) | ShiftLabel(_)
+            | ShiftRollLabel(_) | CompareLabel(_) | ShelveLabel(_) | UnshelveLabel(_)
+            | UnshelveAsLabel(_) => Some(ImmediateArgKind::Label),
             OnImmediate(kind) | DispatchImmediate(kind) => Some(kind),
             IncImmediate(kind) => Some(kind),
             DecImmediate(kind) => Some(kind),
@@ -665,9 +859,7 @@ impl Bytecode {
             BookNotImmediate(kind) => Some(kind),
             BookFlipImmediate(kind) => Some(kind),
             FreeImmediate(kind) => Some(kind),
-            MergeImmediate(kind) => Some(kind),
-            MergeOnlyOrImmediate(kind) => Some(kind),
-            MergeOnlyAndImmediate(kind) => Some(kind),
+            Merge(kind) => kind.immediate_kind(),
             SwapImmediate(kind) => Some(kind),
             OverbookImmediate(kind) => Some(kind),
             UnderbookImmediate(kind) => Some(kind),
@@ -676,22 +868,10 @@ impl Bytecode {
             ShiftImmediate(kind) => Some(kind),
             ShiftRollImmediate(kind) => Some(kind),
             CompareImmediate(kind) => Some(kind),
-            HandoffLabel(_) | HandoffEqLabel(_) | HandoffNeLabel(_) | HandoffLtLabel(_)
-            | HandoffGtLabel(_) | HandoffLeLabel(_) | HandoffGeLabel(_) | ConsultLabel(_)
-            | ConsultEqLabel(_) | ConsultNeLabel(_) | ConsultLtLabel(_) | ConsultGtLabel(_)
-            | ConsultLeLabel(_) | ConsultGeLabel(_) | HandoffTrueLabel(_)
-            | HandoffFalseLabel(_) | ConsultTrueLabel(_) | ConsultFalseLabel(_) => {
-                Some(ImmediateArgKind::Label)
-            }
-            Handoff(_) | HandoffEq(_) | HandoffNe(_) | HandoffLt(_) | HandoffGt(_)
-            | HandoffLe(_) | HandoffGe(_) | HandoffTrue(_) | HandoffFalse(_) | HandoffExpr(_)
-            | Consult(_) | ConsultEq(_) | ConsultNe(_) | ConsultLt(_) | ConsultGt(_)
-            | ConsultLe(_) | ConsultGe(_) | ConsultTrue(_) | ConsultFalse(_) | ConsultExpr(_) => {
-                match self.branch_arg_kind()? {
-                    BranchArgKind::ImmediateLabel => Some(ImmediateArgKind::Label),
-                    BranchArgKind::ExtendedRecordField => None,
-                }
-            }
+            Handoff(_) | Consult(_) => self
+                .branch_arg_kind()
+                .filter(|kind| !kind.is_record_field())
+                .map(|_| ImmediateArgKind::Label),
             ShelveImmediate(kind) => Some(kind),
             UnshelveImmediate(kind) => Some(kind),
             UnshelveAsImmediate(kind) => Some(kind),
@@ -700,7 +880,7 @@ impl Bytecode {
     }
 
     pub fn has_operand(self) -> bool {
-        matches!(self, Self::DispatchImmediate(_))
+        matches!(self, Self::DispatchImmediate(_) | Self::Merge(_))
             || self.extended_kind().is_some()
             || self.immediate_kind().is_some() && self.small_label_index().is_none()
     }
@@ -716,9 +896,6 @@ impl Bytecode {
             | BookNotLabel(index)
             | BookFlipLabel(index)
             | FreeLabel(index)
-            | MergeLabel(index)
-            | MergeOnlyOrLabel(index)
-            | MergeOnlyAndLabel(index)
             | SwapLabel(index)
             | OverbookLabel(index)
             | UnderbookLabel(index)
@@ -731,30 +908,7 @@ impl Bytecode {
             | UnshelveLabel(index)
             | UnshelveAsLabel(index)
             | DispatchLabel(index) => Some(index),
-            HandoffLabel(index)
-            | HandoffEqLabel(index)
-            | HandoffNeLabel(index)
-            | HandoffLtLabel(index)
-            | HandoffGtLabel(index)
-            | HandoffLeLabel(index)
-            | HandoffGeLabel(index)
-            | ConsultLabel(index)
-            | ConsultEqLabel(index)
-            | ConsultNeLabel(index)
-            | ConsultLtLabel(index)
-            | ConsultGtLabel(index)
-            | ConsultLeLabel(index)
-            | ConsultGeLabel(index)
-            | HandoffTrueLabel(index)
-            | HandoffFalseLabel(index)
-            | ConsultTrueLabel(index)
-            | ConsultFalseLabel(index) => Some(index),
-            Handoff(_) | HandoffEq(_) | HandoffNe(_) | HandoffLt(_) | HandoffGt(_)
-            | HandoffLe(_) | HandoffGe(_) | HandoffTrue(_) | HandoffFalse(_) | HandoffExpr(_)
-            | Consult(_) | ConsultEq(_) | ConsultNe(_) | ConsultLt(_) | ConsultGt(_)
-            | ConsultLe(_) | ConsultGe(_) | ConsultTrue(_) | ConsultFalse(_) | ConsultExpr(_) => {
-                None
-            }
+            Handoff(_) | Consult(_) => None,
             _ => None,
         }
     }
@@ -762,26 +916,7 @@ impl Bytecode {
     pub fn branch_arg_kind(self) -> Option<BranchArgKind> {
         use Bytecode::*;
         match self {
-            Handoff(argument)
-            | HandoffEq(argument)
-            | HandoffNe(argument)
-            | HandoffLt(argument)
-            | HandoffGt(argument)
-            | HandoffLe(argument)
-            | HandoffGe(argument)
-            | HandoffTrue(argument)
-            | HandoffFalse(argument)
-            | HandoffExpr(argument)
-            | Consult(argument)
-            | ConsultEq(argument)
-            | ConsultNe(argument)
-            | ConsultLt(argument)
-            | ConsultGt(argument)
-            | ConsultLe(argument)
-            | ConsultGe(argument)
-            | ConsultTrue(argument)
-            | ConsultFalse(argument)
-            | ConsultExpr(argument) => Some(argument),
+            Handoff(argument) | Consult(argument) => Some(argument),
             _ => None,
         }
     }
@@ -797,9 +932,6 @@ impl Bytecode {
             BookNotImmediate(ImmediateArgKind::Label) => BookNotLabel(index),
             BookFlipImmediate(ImmediateArgKind::Label) => BookFlipLabel(index),
             FreeImmediate(ImmediateArgKind::Label) => FreeLabel(index),
-            MergeImmediate(ImmediateArgKind::Label) => MergeLabel(index),
-            MergeOnlyOrImmediate(ImmediateArgKind::Label) => MergeOnlyOrLabel(index),
-            MergeOnlyAndImmediate(ImmediateArgKind::Label) => MergeOnlyAndLabel(index),
             SwapImmediate(ImmediateArgKind::Label) => SwapLabel(index),
             OverbookImmediate(ImmediateArgKind::Label) => OverbookLabel(index),
             UnderbookImmediate(ImmediateArgKind::Label) => UnderbookLabel(index),
@@ -816,40 +948,12 @@ impl Bytecode {
         })
     }
 
-    /// Convert a full direct-label branch to its 7-bit compact opcode form.
-    pub fn with_compact_branch_label(self, index: u7) -> Option<Self> {
-        use Bytecode::*;
-        Some(match self {
-            Handoff(_) => HandoffLabel(index),
-            HandoffEq(_) => HandoffEqLabel(index),
-            HandoffNe(_) => HandoffNeLabel(index),
-            HandoffLt(_) => HandoffLtLabel(index),
-            HandoffGt(_) => HandoffGtLabel(index),
-            HandoffLe(_) => HandoffLeLabel(index),
-            HandoffGe(_) => HandoffGeLabel(index),
-            HandoffTrue(_) => HandoffTrueLabel(index),
-            HandoffFalse(_) => HandoffFalseLabel(index),
-            Consult(_) => ConsultLabel(index),
-            ConsultEq(_) => ConsultEqLabel(index),
-            ConsultNe(_) => ConsultNeLabel(index),
-            ConsultLt(_) => ConsultLtLabel(index),
-            ConsultGt(_) => ConsultGtLabel(index),
-            ConsultLe(_) => ConsultLeLabel(index),
-            ConsultGe(_) => ConsultGeLabel(index),
-            ConsultTrue(_) => ConsultTrueLabel(index),
-            ConsultFalse(_) => ConsultFalseLabel(index),
-            _ => return None,
-        })
-    }
-
     pub fn has_branch_expression(self) -> bool {
         match self {
-            Self::HandoffExpr(_) | Self::ConsultExpr(_)
-                if self.small_label_index().is_some()
-                    || matches!(
-                        self.branch_arg_kind(),
-                        Some(BranchArgKind::ImmediateLabel | BranchArgKind::ExtendedRecordField)
-                    ) =>
+            Self::Handoff(_) | Self::Consult(_)
+                if self
+                    .branch_arg_kind()
+                    .is_some_and(|kind| kind.condition() == BranchCondition::CompareExpr) =>
             {
                 true
             }
@@ -872,58 +976,13 @@ impl Bytecode {
     }
 
     pub fn branch_info(self) -> Option<(BranchCondition, bool)> {
-        use BranchCondition::*;
-        use Bytecode::*;
-        let valid_target = self.small_label_index().is_some()
-            || matches!(
-                self.branch_arg_kind(),
-                Some(BranchArgKind::ImmediateLabel | BranchArgKind::ExtendedRecordField)
-            );
-        if !valid_target {
-            return None;
+        if let Self::Handoff(kind) = self {
+            return Some((kind.condition(), false));
         }
-        let condition = match self {
-            Handoff(_) | Consult(_) | HandoffLabel(_) | ConsultLabel(_) => Always,
-            HandoffEq(_) | ConsultEq(_) => CompareEq,
-            HandoffNe(_) | ConsultNe(_) => CompareNe,
-            HandoffLt(_) | ConsultLt(_) => CompareLt,
-            HandoffGt(_) | ConsultGt(_) => CompareGt,
-            HandoffLe(_) | ConsultLe(_) => CompareLe,
-            HandoffGe(_) | ConsultGe(_) => CompareGe,
-            HandoffEqLabel(_) | ConsultEqLabel(_) => CompareEq,
-            HandoffNeLabel(_) | ConsultNeLabel(_) => CompareNe,
-            HandoffLtLabel(_) | ConsultLtLabel(_) => CompareLt,
-            HandoffGtLabel(_) | ConsultGtLabel(_) => CompareGt,
-            HandoffLeLabel(_) | ConsultLeLabel(_) => CompareLe,
-            HandoffGeLabel(_) | ConsultGeLabel(_) => CompareGe,
-            HandoffTrue(_) | ConsultTrue(_) => CompareTrue,
-            HandoffFalse(_) | ConsultFalse(_) => CompareFalse,
-            HandoffTrueLabel(_) | ConsultTrueLabel(_) => CompareTrue,
-            HandoffFalseLabel(_) | ConsultFalseLabel(_) => CompareFalse,
-            _ => return None,
-        };
-        let consult = matches!(
-            self,
-            Consult(_)
-                | ConsultEq(_)
-                | ConsultNe(_)
-                | ConsultLt(_)
-                | ConsultGt(_)
-                | ConsultLe(_)
-                | ConsultGe(_)
-                | ConsultLabel(_)
-                | ConsultEqLabel(_)
-                | ConsultNeLabel(_)
-                | ConsultLtLabel(_)
-                | ConsultGtLabel(_)
-                | ConsultLeLabel(_)
-                | ConsultGeLabel(_)
-                | ConsultTrue(_)
-                | ConsultFalse(_)
-                | ConsultTrueLabel(_)
-                | ConsultFalseLabel(_)
-        );
-        Some((condition, consult))
+        if let Self::Consult(kind) = self {
+            return Some((kind.condition(), true));
+        }
+        None
     }
 }
 

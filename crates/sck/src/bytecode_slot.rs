@@ -91,18 +91,49 @@ impl<P> BytecodeSlot<P> {
     pub fn immediate_value(&self) -> Option<Numeric> {
         use Bytecode::*;
         let small = match self.bytecode {
-            BookChar(v) | BookNotChar(v) | BookFlipChar(v) | FreeChar(v) | MergeChar(v)
-            | MergeOnlyOrChar(v) | MergeOnlyAndChar(v) | OverbookChar(v) | UnderbookChar(v)
-            | RecurChar(v) | ShiftChar(v) | ShiftRollChar(v) | CompareChar(v) | ShelveChar(v) => {
-                Some(v)
-            }
+            BookChar(v) | BookNotChar(v) | BookFlipChar(v) | FreeChar(v) | OverbookChar(v)
+            | UnderbookChar(v) | RecurChar(v) | ShiftChar(v) | ShiftRollChar(v)
+            | CompareChar(v) | ShelveChar(v) => Some(v),
             _ => None,
         };
         if let Some(value) = small {
             return Some(Numeric::Char(types::Char { value }));
         }
+        let small_u7 = match self.bytecode {
+            BookU7(v) | BookNotU7(v) | BookFlipU7(v) | FreeU7(v) | OverbookU7(v)
+            | UnderbookU7(v) | RecurU7(v) | ShiftU7(v) | ShiftRollU7(v) | CompareU7(v)
+            | ShelveU7(v) => Some(v),
+            _ => None,
+        };
+        if let Some(value) = small_u7 {
+            return Some(Numeric::U7(types::U7 { value }));
+        }
+        let small_i7 = match self.bytecode {
+            BookI7(v) | BookNotI7(v) | BookFlipI7(v) | FreeI7(v) | OverbookI7(v)
+            | UnderbookI7(v) | RecurI7(v) | ShiftI7(v) | ShiftRollI7(v) | CompareI7(v)
+            | ShelveI7(v) => Some(v),
+            _ => None,
+        };
+        if let Some(value) = small_i7 {
+            return Some(Numeric::I7(types::I7 { value }));
+        }
+        let small_bool = match self.bytecode {
+            BookBool(v) | BookNotBool(v) | BookFlipBool(v) | FreeBool(v) | OverbookBool(v)
+            | UnderbookBool(v) | RecurBool(v) | ShiftBool(v) | ShiftRollBool(v)
+            | CompareBool(v) | ShelveBool(v) => Some(v),
+            _ => None,
+        };
+        if let Some(value) = small_bool {
+            return Some(Numeric::Bool(types::Bool { value }));
+        }
         let raw = self.operand?;
         match self.bytecode.immediate_kind()? {
+            ImmediateArgKind::Bool => Some(Numeric::Bool(types::Bool { value: raw != 0 })),
+            ImmediateArgKind::Char => Some(Numeric::Char(types::Char { value: raw as u8 })),
+            ImmediateArgKind::U7 => Some(Numeric::U7(types::U7 { value: raw as u8 })),
+            ImmediateArgKind::I7 => Some(Numeric::I7(types::I7 {
+                value: nineto5_core::decode_i7(raw as u8),
+            })),
             ImmediateArgKind::U14 | ImmediateArgKind::Type => {
                 Some(Numeric::U14(types::U14 { value: raw }))
             }

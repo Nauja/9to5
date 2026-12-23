@@ -1979,6 +1979,10 @@ fn decode_instruction_args(
 
 fn format_immediate(kind: ImmediateArgKind, value: u14) -> String {
     match kind {
+        ImmediateArgKind::Bool => format!("bool({})", value != 0),
+        ImmediateArgKind::Char => format!("char({})", value as u8 as char),
+        ImmediateArgKind::U7 => format!("u7({value})"),
+        ImmediateArgKind::I7 => format!("i7({})", nineto5_core::decode_i7(value as u8)),
         ImmediateArgKind::U14 => format!("u14({value})"),
         ImmediateArgKind::Type => format!("Type({value})"),
         ImmediateArgKind::I14 => format!("i14({})", nineto5_core::decode_i14(value)),
