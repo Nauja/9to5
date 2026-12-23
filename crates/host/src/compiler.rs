@@ -62,6 +62,7 @@ pub fn builtin_syscall_mapping() -> SyscallMapping {
     let mut mapping = SyscallMapping::new();
     let mut add =
         |name: &str, syscall: Syscall, inputs: Vec<SyscallStackInputSpec>, outputs: &[T]| {
+            let inputs = document_builtin_inputs(name, inputs);
             let effect = SyscallStackEffect::builder()
                 .inputs(inputs)
                 .outputs(
@@ -210,4 +211,87 @@ pub fn builtin_syscall_mapping() -> SyscallMapping {
     );
 
     mapping
+}
+
+fn document_builtin_inputs(
+    syscall: &str,
+    inputs: Vec<SyscallStackInputSpec>,
+) -> Vec<SyscallStackInputSpec> {
+    let docs: &[(&str, &str)] = match syscall {
+        "print" | "println" => &[("values", "Values to format in order, separated by spaces.")],
+        "type" => &[(
+            "value",
+            "Value whose runtime type is returned; remains on the stack.",
+        )],
+        "isinstance" => &[
+            ("expected", "Type value to match against."),
+            ("value", "Value whose type is checked."),
+        ],
+        "span" => &[("type", "Type whose storage span is returned.")],
+        "length" => &[("type", "Type whose array length is returned.")],
+        "ffrom" => &[("value", "Numeric value converted to f14.")],
+        "ftou" => &[("value", "f14 value converted to u14.")],
+        "ftoi" => &[("value", "f14 value converted to i14.")],
+        "fcmp" => &[
+            ("left", "Left numeric operand."),
+            ("right", "Right numeric operand."),
+        ],
+        "fadd" => &[
+            ("left", "Left numeric operand."),
+            ("right", "Right numeric operand."),
+        ],
+        "fsub" => &[
+            ("left", "Value to subtract from."),
+            ("right", "Value to subtract."),
+        ],
+        "fmul" => &[
+            ("left", "Left numeric factor."),
+            ("right", "Right numeric factor."),
+        ],
+        "fdiv" => &[
+            ("dividend", "Numeric value to divide."),
+            ("divisor", "Numeric divisor."),
+        ],
+        "flerp" => &[
+            ("start", "Starting f14 value."),
+            ("end", "Ending f14 value."),
+            (
+                "amount",
+                "Interpolation amount; values outside 0–1 extrapolate.",
+            ),
+        ],
+        "fsqrt" => &[("value", "Numeric value whose square root is returned.")],
+        "ffloor" => &[("value", "Numeric value rounded down.")],
+        "fceil" => &[("value", "Numeric value rounded up.")],
+        "fmod" => &[
+            ("dividend", "Numeric value whose remainder is calculated."),
+            ("divisor", "Numeric divisor."),
+        ],
+        "isnumeric" | "isstring" | "isbool" | "istype" | "isfloat" | "issigned" | "isunsigned"
+        | "isint" | "ispointer" | "isrecord" | "isarray" | "ischar" | "islabel" => {
+            &[("type", "Type value to inspect.")]
+        }
+        "gpioget" => &[("pin", "Seven-bit GPIO pin number to read.")],
+        "gpioset" => &[
+            ("state", "Boolean output level to set."),
+            ("pin", "Seven-bit GPIO pin number to update."),
+        ],
+        "gpiorelease" => &[("pin", "Seven-bit GPIO pin to release back to input mode.")],
+        "sleep" => &[("duration", "Delay duration in milliseconds.")],
+        "div" => &[
+            ("dividend", "Integer value to divide."),
+            ("divisor", "Integer divisor; zero produces zero results."),
+        ],
+        _ => &[],
+    };
+    assert_eq!(
+        inputs.len(),
+        docs.len(),
+        "missing argument descriptions for syscall {syscall}"
+    );
+    inputs
+        .into_iter()
+        .zip(docs.iter().copied())
+        .map(|(input, (name, description))| input.documented(name, description))
+        .collect()
 }

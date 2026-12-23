@@ -2313,23 +2313,57 @@ fn syscall_stack_signature(definition: &SyscallDefinition) -> String {
             .inputs
             .iter()
             .map(|input| {
-                let (access, kind) = match input {
+                let (name, access, kind, description) = match input {
                     SyscallStackInputSpec::Input(input) => {
                         let access = match input.access {
                             StackInputAccess::Consume => "pop",
                             StackInputAccess::Peek => "peek",
                         };
-                        (access, syscall_input_type_name(input.kind))
+                        (
+                            input.name.to_owned(),
+                            access,
+                            syscall_input_type_name(input.kind),
+                            input.description,
+                        )
                     }
-                    SyscallStackInputSpec::OneOf { access, kinds } => {
+                    SyscallStackInputSpec::OneOf {
+                        name,
+                        description,
+                        access,
+                        kinds,
+                    } => {
                         let access = match access {
                             StackInputAccess::Consume => "pop",
                             StackInputAccess::Peek => "peek",
                         };
-                        (access, host_field_types_name(kinds.iter()))
+                        (
+                            String::from(*name),
+                            access,
+                            host_field_types_name(kinds.iter()),
+                            *description,
+                        )
+                    }
+                    SyscallStackInputSpec::OptionalGroup(inputs) => {
+                        let members = inputs
+                            .iter()
+                            .map(|input| {
+                                format!(
+                                    "{}: {} — {}",
+                                    input.name,
+                                    syscall_input_type_name(input.kind),
+                                    input.description
+                                )
+                            })
+                            .collect::<Vec<_>>()
+                            .join(", ");
+                        (String::new(), "optional", format!("[{members}]"), "")
                     }
                 };
-                format!("{access} {kind}")
+                if access == "optional" {
+                    kind
+                } else {
+                    format!("{name}: {access} {kind} — {description}")
+                }
             })
             .collect::<Vec<_>>();
         let outputs = effect
@@ -3131,11 +3165,64 @@ fn syscall_help(name: &str) -> Option<String> {
         .unwrap_or("No additional description is available.");
     let popped = syscall_popped_types(definition);
     let pushed = syscall_pushed_types(definition);
+    let arguments = syscall_argument_docs(definition);
     Some(format!(
-        "```9to5\n{name}\n```\n\n---\n\n{description}\n\n---\n\n```9to5\nUnshelved: {}\nShelved: {}\n```",
+        "```9to5\n{name}\n```\n\n---\n\n{description}\n\n{}\n\n---\n\n```9to5\nUnshelved: {}\nShelved: {}\n```",
+        if arguments.is_empty() { String::new() } else { format!("**Arguments**\n\n{}", arguments.iter().map(|argument| format!("- {argument}")).collect::<Vec<_>>().join("\n")) },
         syscall_type_list(popped),
         syscall_type_list(pushed),
     ))
+}
+
+fn syscall_argument_docs(definition: &SyscallDefinition) -> Vec<String> {
+    let Some(effect) = &definition.effect else {
+        return definition
+            .inputs
+            .iter()
+            .enumerate()
+            .map(|(index, input)| {
+                format!(
+                    "`argument_{}` (`{}`): Value accepted by this syscall.",
+                    index + 1,
+                    host_field_type_name(input)
+                )
+            })
+            .collect();
+    };
+    effect
+        .inputs
+        .iter()
+        .flat_map(|input| match input {
+            SyscallStackInputSpec::Input(input) => vec![format!(
+                "`{}` (`{}`): {}",
+                input.name,
+                syscall_input_type_name(input.kind),
+                input.description
+            )],
+            SyscallStackInputSpec::OneOf {
+                name,
+                kinds,
+                description,
+                ..
+            } => vec![format!(
+                "`{name}` (`{}`): {description}",
+                host_field_types_name(kinds.iter())
+            )],
+            SyscallStackInputSpec::OptionalGroup(inputs) => vec![format!(
+                "Optional group: {}",
+                inputs
+                    .iter()
+                    .map(|input| format!(
+                        "`{}` (`{}`): {}",
+                        input.name,
+                        syscall_input_type_name(input.kind),
+                        input.description
+                    ))
+                    .collect::<Vec<_>>()
+                    .join("; ")
+            )],
+        })
+        .collect()
 }
 
 fn syscall_popped_types(definition: &SyscallDefinition) -> Vec<String> {
@@ -3146,12 +3233,42 @@ fn syscall_popped_types(definition: &SyscallDefinition) -> Vec<String> {
             .filter(|input| match input {
                 SyscallStackInputSpec::Input(input) => input.access == StackInputAccess::Consume,
                 SyscallStackInputSpec::OneOf { access, .. } => *access == StackInputAccess::Consume,
+                SyscallStackInputSpec::OptionalGroup(inputs) => inputs
+                    .iter()
+                    .any(|input| input.access == StackInputAccess::Consume),
             })
             .flat_map(|input| match input {
-                SyscallStackInputSpec::Input(input) => vec![syscall_input_type_name(input.kind)],
-                SyscallStackInputSpec::OneOf { kinds, .. } => {
-                    kinds.iter().flat_map(host_field_type_lines).collect()
+                SyscallStackInputSpec::Input(input) => vec![format!(
+                    "{}: {} — {}",
+                    input.name,
+                    syscall_input_type_name(input.kind),
+                    input.description
+                )],
+                SyscallStackInputSpec::OneOf {
+                    name,
+                    kinds,
+                    description,
+                    ..
+                } => {
+                    vec![format!(
+                        "{}: {} — {}",
+                        name,
+                        host_field_types_name(kinds.iter()),
+                        description
+                    )]
                 }
+                SyscallStackInputSpec::OptionalGroup(inputs) => inputs
+                    .iter()
+                    .filter(|input| input.access == StackInputAccess::Consume)
+                    .map(|input| {
+                        format!(
+                            "{}: {} — {}",
+                            input.name,
+                            syscall_input_type_name(input.kind),
+                            input.description
+                        )
+                    })
+                    .collect(),
             })
             .collect()
     } else {

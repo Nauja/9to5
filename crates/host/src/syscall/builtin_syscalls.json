@@ -5,12 +5,12 @@
     [24, "trace", "Print the current call stack, from the most recent caller through the active instruction."]
   ]],
   ["GPIO", [
-    [38, "gpioget", "Pop a u7 pin number and push a bool indicating whether the pin is high; hosts without GPIO support report low."],
-    [39, "gpioset", "Pop a bool high/low value, then a u7 pin number, and set that host GPIO pin; hosts without GPIO support ignore the write."],
-    [45, "gpiorelease", "Pop a u7 pin number and return that GPIO pin to input mode, releasing the output driver; hosts without GPIO support ignore the request."]
+    [38, "gpioget", "Pop pin as u7 and push a bool indicating whether pin is high; hosts without GPIO support report low."],
+    [39, "gpioset", "Pop state as a bool high/low value, then pin as u7, and set that host GPIO pin; hosts without GPIO support ignore the write."],
+    [45, "gpiorelease", "Pop pin as u7 and return that GPIO pin to input mode, releasing the output driver; hosts without GPIO support ignore the request."]
   ]],
   ["Timing", [
-    [40, "sleep", "Pop a duration as u14 milliseconds and ask the host to wait that long. Hosts without delay support continue immediately."],
+    [40, "sleep", "Pop duration as u14 milliseconds and ask the host to wait that long. Hosts without delay support continue immediately."],
     [41, "time", "Push one Bcd record (host tag 12) with u7 fields second, minute, and hour in that layout order, each encoded as packed BCD. The fields come from the host's local wall clock; browser and standard OS hosts use the user's local timezone. Embedded hosts return their device clock value. For 23:45:59 the fields are 0x59, 0x45, and 0x23. A host without a wall clock raises a runtime error."],
     [42, "millis", "Shelve monotonic milliseconds as high then low u14 values. The low part is on top, so unshelve low then high. The origin is unspecified; the 28-bit count wraps every 268,435,456 ms. Resolution and behavior during system sleep depend on the host; a host without a monotonic clock raises a runtime error."]
   ]],
@@ -50,11 +50,11 @@
     [16, "fsub", "Convert two numeric operands and push their difference as f14."],
     [17, "fmul", "Convert two numeric operands and push their product as f14."],
     [18, "fdiv", "Convert two numeric operands and push their quotient as f14."],
-    [19, "flerp", "Shelve A, B, and t as f14; interpolate A + (B − A) × t and push f14. t is not clamped."],
+    [19, "flerp", "Shelve start, end, and amount as f14; interpolate start + (end − start) × amount and push f14. amount is not clamped."],
     [20, "fsqrt", "Take the square root of a numeric operand and push f14; negative inputs produce NaN."],
     [21, "ffloor", "Round a numeric operand down to the nearest integer and push the result as f14."],
     [22, "fceil", "Round a numeric operand up to the nearest integer and push the result as f14."],
-    [23, "fmod", "Shelve A then B; push the floating-point remainder A % B as f14."]
+    [23, "fmod", "Shelve dividend then divisor; push the floating-point remainder dividend % divisor as f14."]
   ]],
   ["Integer arithmetic", [
     [44, "div", "Pop a divisor and dividend as u14 values; push the quotient followed by the remainder, with the remainder on top. A zero divisor pushes 0, 0."]

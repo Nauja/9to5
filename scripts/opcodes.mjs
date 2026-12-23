@@ -78,13 +78,13 @@ const opcodeFamilies = [
 const bytecodeSource = readFileSync(join(root, "crates/lang/src/bytecode.rs"), "utf8");
 const bytecodeEnum = bytecodeSource.split("pub enum Bytecode {")[1]?.split("\n}")[0];
 if (!bytecodeEnum) throw new Error("Could not find the Bytecode enum");
-const bytecodeVariants = [...bytecodeEnum.matchAll(/^\s{4}([A-Za-z][A-Za-z0-9_]*)\s*(?:\(([^)]*)\)|\{([^}]*)\})?\s*(?:=\s*(\d+))?\s*,/gm)].map((match, index) => {
+const bytecodeVariants = [...bytecodeEnum.matchAll(/^\s{4}([A-Za-z][A-Za-z0-9_]*)\s*(?:\(([^)]*)\)|\{([^}]*)\})?\s*(?:=\s*([^,]+))?\s*,/gm)].map((match, index) => {
   const fields = (match[2] ?? match[3] ?? "").split(",").map((field) => field.trim()).filter(Boolean)
     .map((field) => field.includes(":") ? field.split(":").at(-1).trim() : field);
   const boolCount = fields.filter((type) => type === "bool").length;
   return {
     name: match[1],
-    opcode: match[4] === undefined ? index : Number(match[4]),
+    opcode: /^\d+$/.test(match[4] ?? "") ? Number(match[4]) : index,
     bytes: match[1] === "Merge" ? "4+" : match[1] === "DispatchExtended" ? "6+" : match[1] === "DispatchWord" ? "5+" : match[1] === "DispatchSyscall" || match[1] === "DispatchLabel" ? "4+" : match[1].endsWith("Extended") ? "6+" : match[1].endsWith("Word") ? 4 : 2,
     boolCount,
     boolBytes: Array(boolCount).fill("00"),
@@ -600,6 +600,7 @@ function syscallDisplayEntries(calls) {
           names: [name, unsigned[1]],
           name: `i/u${name.slice(1)}`,
           effect: INTEGER_SYSCALL_SUMMARIES[name.slice(1)],
+          signature: [name, `u${name.slice(1)}`].map((syscallName) => syscallSignature(syscallName)).join(" / "),
           schema: name === "isurplus"
             ? ["integer factor", "signed or unsigned high product half stored at data pointer (i14 / u14)"]
             : [SYSCALL_STACK_SCHEMAS[name][0], `${SYSCALL_STACK_SCHEMAS[name][1]} / ${SYSCALL_STACK_SCHEMAS[unsigned[1]][1]}`],
@@ -608,10 +609,64 @@ function syscallDisplayEntries(calls) {
       }
     }
     if (!pairedUnsignedNames.has(name)) {
-      entries.push({ ids: [id], names: [name], name, effect, schema: SYSCALL_STACK_SCHEMAS[name] });
+      entries.push({ ids: [id], names: [name], name, effect, schema: SYSCALL_STACK_SCHEMAS[name], signature: syscallSignature(name) });
     }
   }
   return entries.sort((a, b) => a.ids[0] - b.ids[0]);
+}
+
+const SYSCALL_ARGUMENT_DOCS = {
+  noop: [], break: [], trace: [], brief: [], peek: [], flush: [], datatype: [], time: [], millis: [],
+  print: [["any", "value", "Value to format. Multiple values are separated by spaces."]],
+  println: [["any", "value", "Value to format before appending a newline."]],
+  sleep: [["u14", "duration", "Number of milliseconds to delay execution."]],
+  gpioget: [["u7", "pin", "GPIO pin number to read."]],
+  gpioset: [["u7", "pin", "GPIO pin number to update."], ["bool", "state", "High or low output level."]],
+  gpiorelease: [["u7", "pin", "GPIO pin to return to input mode."]],
+  type: [["any", "value", "Value whose runtime type is returned; the value stays on the stack."]],
+  isinstance: [["type", "expected", "Type to compare against."], ["type", "value", "Type value whose represented type is checked."]],
+  span: [["type", "value", "Type whose storage span is returned."]],
+  length: [["type", "value", "Type whose array length is returned, or one for a non-array."]],
+  isnumeric: [["type", "value", "Type value to inspect for an integer or floating-point type."]],
+  isstring: [["type", "value", "Type value to inspect for an array of char."]],
+  isbool: [["type", "value", "Type value to inspect for bool."]],
+  istype: [["type", "value", "Type value to inspect for type."]],
+  isfloat: [["type", "value", "Type value to inspect for f14."]],
+  issigned: [["type", "value", "Type value to inspect for a signed integer type."]],
+  isunsigned: [["type", "value", "Type value to inspect for an unsigned integer type."]],
+  isint: [["type", "value", "Type value to inspect for an integer type."]],
+  ispointer: [["type", "value", "Type value to inspect for a pointer type."]],
+  isrecord: [["type", "value", "Type value to inspect for a record type."]],
+  isarray: [["type", "value", "Type value to inspect for an array type."]],
+  ischar: [["type", "value", "Type value to inspect for char."]],
+  islabel: [["type", "value", "Type value to inspect for label."]],
+  ffrom: [["numeric", "value", "Numeric value converted to f14."]],
+  ftou: [["f14", "value", "Floating-point value converted to u14."]],
+  ftoi: [["f14", "value", "Floating-point value converted to i14."]],
+  fcmp: [["numeric", "left", "Left value to compare."], ["numeric", "right", "Right value to compare."]],
+  fadd: [["numeric", "left", "Left value to add."], ["numeric", "right", "Right value to add."]],
+  fsub: [["numeric", "left", "Value to subtract from."], ["numeric", "right", "Value to subtract."]],
+  fmul: [["numeric", "left", "Left factor."], ["numeric", "right", "Right factor."]],
+  fdiv: [["numeric", "dividend", "Value to divide."], ["numeric", "divisor", "Divisor; zero produces zero."]],
+  flerp: [["f14", "start", "Starting value."], ["f14", "end", "Ending value."], ["f14", "amount", "Interpolation amount; values outside 0–1 extrapolate."]],
+  fsqrt: [["numeric", "value", "Value whose square root is returned."]],
+  ffloor: [["numeric", "value", "Value rounded down to an integer-valued f14."]],
+  fceil: [["numeric", "value", "Value rounded up to an integer-valued f14."]],
+  fmod: [["numeric", "dividend", "Value whose remainder is calculated."], ["numeric", "divisor", "Divisor for the remainder operation."]],
+  div: [["integer", "dividend", "Integer value to divide."], ["integer", "divisor", "Divisor; zero produces quotient and remainder zero."]],
+};
+
+function syscallArguments(name) {
+  const args = SYSCALL_ARGUMENT_DOCS[name];
+  if (!args) throw new Error(`Missing argument documentation for syscall ${name}`);
+  return args;
+}
+
+function syscallSignature(name) {
+  const args = syscallArguments(name);
+  const rendered = args.map(([type, argument]) => `${type} ${argument}`);
+  if (["print", "println"].includes(name)) rendered.push("...");
+  return `${name}(${rendered.join(", ")})`;
 }
 
 const syscallIconPath = (name) => `icons/syscalls/${name}.svg`;
@@ -629,15 +684,11 @@ function writeSyscallIcons() {
 }
 
 function renderSyscallTable() {
-  return `<p class="description syscall-stack-note">Stack diagrams show value payloads. Each value also has a topmost <code>LabelKind</code> tag; strings and arrays include a U14 payload-cell length after the tag.</p>${[...DISPATCH_SYSCALLS].sort((a, b) =>
+  return `${[...DISPATCH_SYSCALLS].sort((a, b) =>
     Math.min(...a[1].map(([id]) => id)) - Math.min(...b[1].map(([id]) => id)),
   ).map(([category, calls]) =>
     `<h2 class="opcode-family" id="syscall-category-${slug(category)}">${escapeHtml(category)}</h2>${syscallDisplayEntries(calls).map(
-      ({ ids, names, name, effect, schema }) => {
-        if (!schema) throw new Error(`Missing stack schema for syscall ${name}`);
-        const renderCells = (items) => items === "—"
-          ? `<span class="stack-cell stack-empty">—</span>`
-          : items.split(", ").map((item) => `<span class="stack-cell"><code>${escapeHtml(item)}</code></span>`).join("");
+      ({ ids, names, name, signature, effect }) => {
         const icon = `<span class="syscall-icon${names.length > 1 ? " syscall-icon-pair" : ""}" aria-hidden="true">${names.map((iconName) => `<img src="${escapeHtml(syscallIconPath(iconName))}" alt="">`).join("")}</span>`;
         const timeBits = name === "time" ? `<p class="description">The built-in Bcd record (host tag 12) has u7 fields in second, minute, hour layout order. Each field uses bits 6–4 for the BCD tens digit and bits 3–0 for the ones digit.</p><pre class="time-bits"><code>                high / tens  low / ones
 bit position:      6 5 4  |  3 2 1 0
@@ -649,7 +700,11 @@ second (SS):       S S S  |  S S S S
 hour   23 = 0x23:  0 1 0  |  0 0 1 1
 minute 45 = 0x45:  1 0 0  |  0 1 0 1
 second 59 = 0x59:  1 0 1  |  1 0 0 1</code></pre>` : "";
-        return `<section class="opcode syscall-entry" id="syscall-${slug(name)}"><div class="opcode-title">${icon}<h2>${escapeHtml(name)}</h2><span class="syscall-number">ID ${ids.join(" / ")}</span></div><p class="description action-summary">${escapeHtml(effect)}</p>${timeBits}<div class="syscall-schema"><div class="stack-row"><strong class="stack-label">Shelve</strong><div class="stack-cells">${renderCells(schema[0])}<span class="stack-top">TOP</span></div></div><div class="stack-row"><strong class="stack-label">Unshelve</strong><div class="stack-cells">${renderCells(schema[1])}</div></div></div></section>`;
+        const args = syscallArguments(names[0]);
+        const argumentList = args.length
+          ? `<dl class="syscall-arguments">${args.map(([type, argument, description]) => `<div class="syscall-argument"><dt><code>${escapeHtml(type)} ${escapeHtml(argument)}</code></dt><dd>${escapeHtml(description)}</dd></div>`).join("")}</dl>`
+          : "";
+        return `<section class="opcode syscall-entry" id="syscall-${slug(name)}"><div class="opcode-title">${icon}<h2>${escapeHtml(name)}</h2><span class="syscall-number">ID ${ids.join(" / ")}</span></div><p class="description action-summary">${escapeHtml(effect)}</p><hr class="syscall-details-separator"><p class="syscall-signature"><code>${escapeHtml(signature)}</code></p>${argumentList}${timeBits}</section>`;
       },
     ).join("\n")}`,
   ).join("\n")}`;
@@ -680,7 +735,7 @@ ${JSON.stringify(entry.before) !== JSON.stringify(entry.after) ? `  <p class="tr
 </section>`;
 const opcodeSections = opcodeFamilies.map(([family, names]) => `<h2 class="opcode-family" id="${slug(family)}">${escapeHtml(family)}</h2>\n${names.map((name) => renderOpcodeSection(cards.find((entry) => entry.name === name))).join("\n")}`).join("\n");
 const opcodeToc = `<nav class="opcode-toc" aria-label="Opcode sections"><table><thead><tr><th>Category</th><th>Opcodes</th></tr></thead><tbody>${opcodeFamilies.map(([family, names]) => `<tr><th scope="row"><a href="#${slug(family)}">${escapeHtml(family)}</a></th><td>${names.map((name) => `<a href="#${slug(name)}">${escapeHtml(name)}</a>`).join("<span class=\"opcode-toc-separator\"> · </span>")}</td></tr>`).join("")}</tbody></table></nav>`;
-const syscallToc = `<nav class="opcode-toc" aria-label="System call categories"><table><thead><tr><th>Category</th><th>System calls</th></tr></thead><tbody>${[...DISPATCH_SYSCALLS].sort((a, b) => Math.min(...a[1].map(([id]) => id)) - Math.min(...b[1].map(([id]) => id))).map(([category, calls]) => `<tr><th scope="row"><a href="#syscall-category-${slug(category)}">${escapeHtml(category)}</a></th><td>${syscallDisplayEntries(calls).map(({ name }) => `<a href="#syscall-${slug(name)}">${escapeHtml(name)}</a>`).join("<span class=\"opcode-toc-separator\"> · </span>")}</td></tr>`).join("")}</tbody></table></nav>`;
+const syscallToc = `<nav class="opcode-toc" aria-label="System call categories"><table><thead><tr><th>Category</th><th>System calls</th></tr></thead><tbody>${[...DISPATCH_SYSCALLS].sort((a, b) => Math.min(...a[1].map(([id]) => id)) - Math.min(...b[1].map(([id]) => id))).map(([category, calls]) => `<tr><th scope="row"><a href="#syscall-category-${slug(category)}">${escapeHtml(category)}</a></th><td>${syscallDisplayEntries(calls).map(({ name, signature }) => `<a href="#syscall-${slug(name)}">${escapeHtml(signature)}</a>`).join("<span class=\"opcode-toc-separator\"> · </span>")}</td></tr>`).join("")}</tbody></table></nav>`;
 const documentToc = `<nav class="document-toc" aria-label="Table of contents"><h2>Contents</h2><ol><li><a href="#opcode-map">Opcode map</a></li><li><a href="#tiny-program">A tiny 9to5 program</a></li><li><a href="#data-types">Data types</a></li><li><a href="#address-forms">Address forms</a></li><li><a href="#compare-register">Compare register</a></li><li><a href="#opcodes">Opcodes</a><ol>${opcodeFamilies.map(([family]) => `<li><a href="#${slug(family)}">${escapeHtml(family)}</a></li>`).join("")}</ol></li><li><a href="#system-calls">System calls</a><ol>${[...DISPATCH_SYSCALLS].sort((a, b) => Math.min(...a[1].map(([id]) => id)) - Math.min(...b[1].map(([id]) => id))).map(([category]) => `<li><a href="#syscall-category-${slug(category)}">${escapeHtml(category)}</a></li>`).join("")}</ol></li></ol></nav>`;
 
 const generatedDate = new Date().toISOString().slice(0, 10);
@@ -703,7 +758,7 @@ main{max-width:1080px;margin:32px auto;padding:48px 56px 80px}header.hero{border
 .program-example{display:grid;grid-template-columns:minmax(0,1.1fr) minmax(220px,.9fr);gap:14px;align-items:start;margin-top:10px;padding:14px 16px;background:var(--panel);border-left:4px solid var(--accent)}.program-example pre{margin:0;padding:12px;background:#f5f0e3;overflow-x:auto;font:.9rem/1.55 var(--font-mono)}.program-example p{margin:0}.program-example code{font:inherit}@media(max-width:650px){.program-example{grid-template-columns:1fr}}
 .opcode{background:var(--panel);border-left:4px solid var(--accent);padding:14px 16px;margin:16px 0;break-inside:avoid}.opcode-family{margin:26px 0 8px;padding-bottom:5px;border-bottom:2px solid var(--accent);font:800 1rem var(--font-display);letter-spacing:.04em;text-transform:uppercase;color:var(--accent)}.opcode-title{display:flex;align-items:center;gap:9px}.opcode-title h2{font-size:1.25rem;margin:0}.opcode-icon img{display:block;width:32px;height:32px}.syntax{color:var(--accent);font:600 .9rem/1.4 var(--font-mono)}.description{margin:7px 0 9px}.action-summary{margin-bottom:2px}.warning-note{margin:10px 0;padding:10px 12px;background:#fff3cd;border:1px solid #e6b94a;border-left:5px solid #d99a00;border-radius:4px;color:#4a3900}.warning-note strong{display:block;margin-bottom:3px;text-transform:uppercase;font-size:.78rem;letter-spacing:.04em}.warning-note p{margin:0}.examples{display:grid;grid-template-columns:1fr 1fr;gap:12px}.examples>div{padding:8px;background:#f5f0e3}.examples h3{font-size:.72rem;letter-spacing:.08em;text-transform:uppercase;color:var(--muted);margin:0 0 5px}.examples>div:nth-child(2) h3{color:var(--accent)}.calendar{width:100%;border-collapse:collapse;table-layout:fixed;font:12px/1.1 var(--font-mono)}.calendar th,.calendar td{border:1px solid var(--line);height:20px;text-align:center;padding:2px}.calendar thead th,.calendar tbody th{background:#e7dfca;font-weight:600}.calendar th:first-child{width:56px;text-align:right;padding-right:5px}.calendar td.empty{background:var(--empty)}.calendar td.event{background:var(--active);color:var(--accent);font-weight:800}.variant-table-wrap{overflow-x:auto;margin-top:10px;border-top:1px solid var(--line);padding-top:12px}.syscall-table-wrap{border-top:0;padding-top:0;margin:8px 0 10px}.variants{width:100%;border-collapse:collapse;font-size:.8rem}.variants th,.variants td{border:1px solid var(--line);padding:5px 8px;text-align:left;vertical-align:top}.variants thead th{background:#e7dfca;font-size:.72rem;text-transform:uppercase;letter-spacing:.04em}.variants td code{font:inherit}.variants .opcode-number{font:700 .8rem var(--font-mono);color:var(--accent)}.syscalls td:first-child{width:3.5rem;text-align:right;font-variant-numeric:tabular-nums}.syscalls td:nth-child(2){white-space:nowrap}.trace{padding:0;margin:9px 0 0;font-size:.87rem}.trace strong{color:var(--accent);font-size:.72rem;letter-spacing:.07em;text-transform:uppercase}
 footer{display:flex;justify-content:space-between;align-items:center;border-top:1px solid var(--line);margin-top:28px;padding-top:10px;color:var(--muted);font-size:.8rem}
-.syscall-number{margin-left:auto;color:var(--muted);font:600 .78rem var(--font-mono);white-space:nowrap}.syscall-icon img{display:block;width:32px;height:32px}.syscall-icon-pair{display:flex;gap:2px}.syscall-icon-pair img{width:28px;height:28px}.syscall-entry .opcode-title h2{color:var(--ink);text-transform:none;letter-spacing:-0.01em}.syscall-entry .action-summary{margin-bottom:8px}.syscall-schema{display:grid;gap:5px}.stack-row{display:grid;grid-template-columns:76px minmax(0,1fr);align-items:stretch;gap:6px}.stack-label{display:flex;align-items:center;color:var(--muted);font-size:.7rem;text-transform:uppercase;letter-spacing:.04em}.stack-cells{display:flex;align-items:stretch;gap:3px;min-width:0;overflow-x:auto}.stack-cell{display:flex;align-items:center;justify-content:center;min-height:30px;padding:4px 8px;border:1px solid var(--line);background:var(--paper);font-size:.72rem;white-space:nowrap}.stack-cell code{font:inherit}.stack-empty{color:var(--muted);min-width:38px}.stack-top{display:flex;align-items:center;padding:0 5px;color:var(--accent);font:700 .62rem var(--font-mono);letter-spacing:.04em}
+.syscall-number{margin-left:auto;color:var(--muted);font:600 .78rem var(--font-mono);white-space:nowrap}.syscall-icon img{display:block;width:32px;height:32px}.syscall-icon-pair{display:flex;gap:2px}.syscall-icon-pair img{width:28px;height:28px}.syscall-entry .opcode-title h2{color:var(--ink);text-transform:none;letter-spacing:-0.01em}.syscall-entry .action-summary{margin-bottom:8px}.syscall-details-separator{border:0;border-top:1px solid var(--line);margin:10px 0 7px}.syscall-signature{display:block;margin:9px 0 8px;padding:8px 11px;border-left:3px solid var(--accent);overflow-x:auto}.syscall-signature code{color:var(--accent);font:600 .88rem/1.5 var(--font-mono);white-space:nowrap}.syscall-arguments{margin:0 0 10px}.syscall-argument{display:grid;grid-template-columns:minmax(150px,30%) minmax(0,1fr);gap:12px;padding:7px 9px;border-top:1px solid var(--line);align-items:start}.syscall-argument:last-child{border-bottom:1px solid var(--line)}.syscall-argument dt,.syscall-argument dd{margin:0}.syscall-argument dt code{font:.78rem var(--font-mono);color:var(--ink)}.syscall-argument dd{font-size:.83rem;color:var(--muted)}@media(max-width:560px){.syscall-argument{grid-template-columns:1fr;gap:3px}}
 .time-bits{overflow-x:auto;margin:8px 0;padding:10px;background:var(--paper);font:.8rem/1.4 var(--font-mono)}
 @media(max-width:650px){main{margin:12px;padding:28px 20px 48px}.examples{grid-template-columns:1fr}.opcode{padding:12px}.calendar th:first-child{width:52px}}
 .calendar tr.disabled-slot th,.calendar td.disabled{background:repeating-linear-gradient(135deg,#ddd6c8,#ddd6c8 4px,#e8e2d6 4px,#e8e2d6 8px);color:#827b70;font-weight:700}

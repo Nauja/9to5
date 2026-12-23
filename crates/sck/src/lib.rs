@@ -160,24 +160,35 @@ impl From<CalendarTypeDescriptor> for SyscallStackInputType {
     }
 }
 
-/// One syscall input, ordered from the top of the stack downward.
+/// One named syscall input, ordered from the top of the stack downward.
 #[cfg(feature = "parser")]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SyscallStackInput {
+    /// Name shown in syscall signatures, documentation, and LSP help.
+    pub name: &'static str,
+    /// What this argument means, shown in syscall documentation and LSP help.
+    pub description: &'static str,
     pub access: StackInputAccess,
     pub kind: SyscallStackInputType,
 }
 
-/// Input specification for contracts that accept a dynamically sized set of
-/// host field layouts, such as arrays or pointers.
+/// Input specification for a syscall contract. Optional groups must be wholly
+/// present or wholly absent, and groups are considered in declaration order.
+/// For example, `drawcircle(x, y, [w, h], [col])` can be described with two
+/// required inputs followed by two optional groups. This accepts argument
+/// counts 2, 4, and 5, while rejecting 3.
 #[cfg(feature = "parser")]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SyscallStackInputSpec {
     Input(SyscallStackInput),
     OneOf {
+        name: &'static str,
+        description: &'static str,
         access: StackInputAccess,
         kinds: Vec<HostFieldType>,
     },
+    /// Inputs that are either all omitted or all supplied together.
+    OptionalGroup(Vec<SyscallStackInput>),
 }
 
 #[cfg(feature = "parser")]
@@ -195,9 +206,46 @@ impl From<CalendarTypeDescriptor> for SyscallStackInputSpec {
 }
 
 #[cfg(feature = "parser")]
+impl SyscallStackInputSpec {
+    /// Assign a source-level name used in syscall signatures and LSP help.
+    pub fn named(self, name: &'static str) -> Self {
+        match self {
+            Self::OneOf {
+                access,
+                kinds,
+                description,
+                ..
+            } => Self::OneOf {
+                name,
+                description,
+                access,
+                kinds,
+            },
+            other => other,
+        }
+    }
+
+    /// Set a parameter name and its user-facing description.
+    pub fn documented(self, name: &'static str, description: &'static str) -> Self {
+        match self {
+            Self::Input(input) => Self::Input(input.documented(name, description)),
+            Self::OneOf { access, kinds, .. } => Self::OneOf {
+                name,
+                description,
+                access,
+                kinds,
+            },
+            Self::OptionalGroup(inputs) => Self::OptionalGroup(inputs),
+        }
+    }
+}
+
+#[cfg(feature = "parser")]
 impl SyscallStackInput {
     pub fn consume(kind: impl Into<SyscallStackInputType>) -> Self {
         Self {
+            name: "value",
+            description: "",
             access: StackInputAccess::Consume,
             kind: kind.into(),
         }
@@ -226,27 +274,52 @@ impl SyscallStackInput {
     }
     pub fn consume_any() -> Self {
         Self {
+            name: "value",
+            description: "",
             access: StackInputAccess::Consume,
             kind: SyscallStackInputType::Any,
         }
     }
     pub fn peek_any() -> Self {
         Self {
+            name: "value",
+            description: "",
             access: StackInputAccess::Peek,
             kind: SyscallStackInputType::Any,
         }
     }
     pub fn consume_one_of(kinds: impl Into<Vec<HostFieldType>>) -> SyscallStackInputSpec {
         SyscallStackInputSpec::OneOf {
+            name: "value",
+            description: "",
             access: StackInputAccess::Consume,
             kinds: kinds.into(),
         }
     }
     pub fn peek_one_of(kinds: impl Into<Vec<HostFieldType>>) -> SyscallStackInputSpec {
         SyscallStackInputSpec::OneOf {
+            name: "value",
+            description: "",
             access: StackInputAccess::Peek,
             kinds: kinds.into(),
         }
+    }
+
+    pub fn named(mut self, name: &'static str) -> Self {
+        self.name = name;
+        self
+    }
+
+    /// Set a parameter name and its user-facing description.
+    pub fn documented(mut self, name: &'static str, description: &'static str) -> Self {
+        self.name = name;
+        self.description = description;
+        self
+    }
+
+    /// Declare parameters that can only be supplied together.
+    pub fn optional_group(inputs: impl Into<Vec<SyscallStackInput>>) -> SyscallStackInputSpec {
+        SyscallStackInputSpec::OptionalGroup(inputs.into())
     }
 }
 
@@ -323,6 +396,7 @@ impl SyscallMapping {
     /// Register a syscall assembled with [`SyscallDefinitionBuilder`].
     pub fn register(&mut self, definition: SyscallDefinition) -> Result<Option<SyscallDefinition>> {
         if let Some(effect) = &definition.effect {
+            let mut saw_optional = false;
             for (index, input) in effect.inputs.iter().enumerate() {
                 if matches!(
                     input,
@@ -338,6 +412,62 @@ impl SyscallMapping {
                         index + 1 == effect.inputs.len(),
                         "a repeated syscall input must be the final input"
                     );
+                }
+                match input {
+                    SyscallStackInputSpec::OptionalGroup(inputs) => {
+                        ensure!(
+                            !inputs.is_empty(),
+                            "an optional syscall input group cannot be empty"
+                        );
+                        ensure!(
+                            inputs.iter().all(
+                                |input| !input.name.is_empty() && !input.description.is_empty()
+                            ),
+                            "all syscall inputs must have names and descriptions"
+                        );
+                        ensure!(
+                            inputs.iter().all(|input| matches!(
+                                input.kind,
+                                SyscallStackInputType::Any | SyscallStackInputType::Value(_)
+                            )),
+                            "optional syscall group members must be single-value inputs"
+                        );
+                        saw_optional = true;
+                    }
+                    SyscallStackInputSpec::Input(input) => {
+                        ensure!(
+                            !input.name.is_empty() && !input.description.is_empty(),
+                            "all syscall inputs must have names and descriptions"
+                        );
+                        if saw_optional {
+                            ensure!(
+                                matches!(
+                                    input.kind,
+                                    SyscallStackInputType::ZeroOrMore(_)
+                                        | SyscallStackInputType::OneOrMore(_)
+                                        | SyscallStackInputType::ZeroOrMoreAny
+                                        | SyscallStackInputType::OneOrMoreAny
+                                ),
+                                "required syscall inputs cannot follow optional groups"
+                            );
+                            ensure!(
+                                index + 1 == effect.inputs.len(),
+                                "a repeated syscall input must be the final input"
+                            );
+                        }
+                    }
+                    SyscallStackInputSpec::OneOf {
+                        name, description, ..
+                    } => {
+                        ensure!(
+                            !name.is_empty() && !description.is_empty(),
+                            "all syscall inputs must have names and descriptions"
+                        );
+                        ensure!(
+                            !saw_optional,
+                            "required syscall inputs cannot follow optional groups"
+                        );
+                    }
                 }
             }
         }
@@ -485,6 +615,14 @@ impl SyscallDefinition {
                             .iter()
                             .filter_map(|kind| host_field_type_expr(kind, records)),
                     ),
+                    SyscallStackInputSpec::OptionalGroup(inputs) => {
+                        types.extend(inputs.iter().filter_map(|input| match input.kind {
+                            SyscallStackInputType::Value(kind) => {
+                                host_field_type_expr(&HostFieldType::Value(kind), records)
+                            }
+                            _ => None,
+                        }))
+                    }
                 }
             }
             for output in &effect.outputs {
@@ -547,44 +685,99 @@ fn syscall_effect_to_internal(
     argument_count: u7,
 ) -> StackEffect {
     let mut expanded_inputs = Vec::new();
-    let repeated = effect.inputs.last().and_then(|input| match input {
-        SyscallStackInputSpec::Input(input) => match input.kind {
-            SyscallStackInputType::OneOrMore(kind) => {
-                Some((input.access, SyscallStackInputType::Value(kind), true))
+    let first_optional = effect
+        .inputs
+        .iter()
+        .position(|input| matches!(input, SyscallStackInputSpec::OptionalGroup(_)));
+    if let Some(first_optional) = first_optional {
+        let fixed = &effect.inputs[..first_optional];
+        let fixed_len = fixed.len();
+        let mut remaining = usize::from(argument_count).saturating_sub(fixed_len);
+        expanded_inputs.extend(
+            fixed
+                .iter()
+                .map(|input| internal_stack_input(input, records)),
+        );
+        let mut group_mismatch = false;
+        for input in &effect.inputs[first_optional..] {
+            let SyscallStackInputSpec::OptionalGroup(group) = input else {
+                // A repeated tail is intentionally not combined with optional groups.
+                group_mismatch = true;
+                break;
+            };
+            if remaining == 0 {
+                break;
             }
-            SyscallStackInputType::ZeroOrMore(kind) => {
-                Some((input.access, SyscallStackInputType::Value(kind), false))
+            if remaining < group.len() {
+                expanded_inputs.extend(group.iter().map(|input| {
+                    internal_stack_input(&SyscallStackInputSpec::Input(*input), records)
+                }));
+                remaining = 0;
+                group_mismatch = true;
+                break;
             }
-            SyscallStackInputType::OneOrMoreAny => {
-                Some((input.access, SyscallStackInputType::Any, true))
-            }
-            SyscallStackInputType::ZeroOrMoreAny => {
-                Some((input.access, SyscallStackInputType::Any, false))
-            }
-            _ => None,
-        },
-        _ => None,
-    });
-    let fixed_len = effect.inputs.len() - usize::from(repeated.is_some());
-    for input in effect.inputs.iter().take(fixed_len) {
-        expanded_inputs.push(internal_stack_input(input, records));
-    }
-    if let Some((access, kind, required)) = repeated {
-        let declared_count = usize::from(argument_count).saturating_sub(fixed_len);
-        let repeat_count = if required {
-            declared_count.max(1)
-        } else {
-            declared_count
-        };
-        for _ in 0..repeat_count {
-            expanded_inputs.push(internal_stack_input(
-                &SyscallStackInputSpec::Input(SyscallStackInput { access, kind }),
-                records,
-            ));
+            expanded_inputs.extend(
+                group.iter().map(|input| {
+                    internal_stack_input(&SyscallStackInputSpec::Input(*input), records)
+                }),
+            );
+            remaining -= group.len();
+        }
+        if remaining != 0 || group_mismatch {
+            // Empty type sets are deliberately unmatchable by any stack value.
+            let extra = remaining.max(usize::from(group_mismatch && remaining == 0));
+            expanded_inputs.extend((0..extra).map(|_| StackInput {
+                access: StackInputAccess::Consume,
+                kind: StackInputType::OneOf(Vec::new()),
+            }));
         }
     } else {
-        for input in effect.inputs.iter().skip(fixed_len) {
-            expanded_inputs.push(internal_stack_input(input, records));
+        let repeated = effect.inputs.last().and_then(|input| match input {
+            SyscallStackInputSpec::Input(input) => match input.kind {
+                SyscallStackInputType::OneOrMore(kind) => {
+                    Some((input.access, SyscallStackInputType::Value(kind), true))
+                }
+                SyscallStackInputType::ZeroOrMore(kind) => {
+                    Some((input.access, SyscallStackInputType::Value(kind), false))
+                }
+                SyscallStackInputType::OneOrMoreAny => {
+                    Some((input.access, SyscallStackInputType::Any, true))
+                }
+                SyscallStackInputType::ZeroOrMoreAny => {
+                    Some((input.access, SyscallStackInputType::Any, false))
+                }
+                _ => None,
+            },
+            _ => None,
+        });
+        let fixed_len = effect.inputs.len() - usize::from(repeated.is_some());
+        let remaining = usize::from(argument_count).saturating_sub(fixed_len);
+        expanded_inputs.extend(
+            effect
+                .inputs
+                .iter()
+                .take(fixed_len)
+                .map(|input| internal_stack_input(input, records)),
+        );
+        if let Some((access, kind, required)) = repeated {
+            let repeat_count = if required {
+                remaining.max(1)
+            } else {
+                remaining
+            };
+            for _ in 0..repeat_count {
+                expanded_inputs.push(internal_stack_input(
+                    &SyscallStackInputSpec::Input(SyscallStackInput {
+                        name: "values",
+                        description: "Repeated syscall argument.",
+                        access,
+                        kind,
+                    }),
+                    records,
+                ));
+            }
+        } else if remaining != 0 {
+            return StackEffect::unknown();
         }
     }
     StackEffect {
@@ -623,7 +816,7 @@ fn internal_stack_input(input: &SyscallStackInputSpec, records: &[LinkedRecordTy
             };
             (input.access, kind)
         }
-        SyscallStackInputSpec::OneOf { access, kinds } => (
+        SyscallStackInputSpec::OneOf { access, kinds, .. } => (
             *access,
             StackInputType::OneOf(
                 kinds
@@ -632,6 +825,9 @@ fn internal_stack_input(input: &SyscallStackInputSpec, records: &[LinkedRecordTy
                     .collect(),
             ),
         ),
+        SyscallStackInputSpec::OptionalGroup(_) => {
+            unreachable!("optional groups are expanded before input conversion")
+        }
     };
     StackInput { access, kind }
 }
