@@ -4,7 +4,7 @@ use nineto5_host::syscall::{
 };
 use nineto5_lang::{
     Calendar32k, CalendarRecordType, CalendarTypeDescriptor, Machine, MachineError, MachineOptions,
-    Stack, SyscallFlow,
+    ReturnFrame, Stack, SyscallFlow,
 };
 
 fn host_calendar() -> Calendar32k {
@@ -34,7 +34,9 @@ impl TimeService for FixedMillis {
 #[test]
 fn datatype_shelves_the_data_pointer_type() {
     let mut machine = Machine::from_bytecode_calendar(host_calendar(), MachineOptions);
-    machine.data_pointer_type = CalendarTypeDescriptor::U14;
+    machine
+        .frame
+        .set_data_pointer_type(CalendarTypeDescriptor::U14);
     let handler = BuiltinSyscallHandlerBuilder::default()
         .print_service(NullPrintService)
         .read_service(NullReadService)

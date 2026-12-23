@@ -7,7 +7,8 @@ use anyhow::{anyhow, bail, Context, Result};
 use nineto5_core::CalendarDay;
 use nineto5_host::value_format::format_value_at;
 use nineto5_lang::{
-    CalendarType, Machine, MachineOptions, MachineStatus, Memory, Package, SourceMap, Stack,
+    CalendarType, Machine, MachineOptions, MachineStatus, Memory, Package, ReturnFrame, SourceMap,
+    Stack,
 };
 use nineto5_sck::{packer_from_path_with_home, unpack_path};
 use serde_json::{json, Value};
@@ -248,8 +249,14 @@ impl Session {
 
     fn stack_trace(&self) -> Value {
         let map = &self.source_map;
-        let frames: Vec<_> = std::iter::once(self.machine.instruction_pointer)
-            .chain(self.machine.return_stack_frames().iter().rev().map(|frame| frame.call_site))
+        let frames: Vec<_> = std::iter::once(self.machine.frame.instruction_pointer())
+            .chain(
+                self.machine
+                    .return_stack_frames()
+                    .iter()
+                    .rev()
+                    .map(|frame| frame.call_site()),
+            )
             .enumerate()
             .map(|(index, pc)| {
                 let mut frame = json!({"id":index + 1, "name":format!("Instruction {pc}"), "line":0, "column":0});
@@ -316,12 +323,12 @@ impl Session {
                 protocol.event("terminated", json!({}))?;
                 return Ok(true);
             }
-            let at_breakpoint = self.location(self.machine.instruction_pointer).is_some_and(
-                |(schedule, line, _)| {
+            let at_breakpoint = self
+                .location(self.machine.frame.instruction_pointer())
+                .is_some_and(|(schedule, line, _)| {
                     u32::try_from(schedule).ok() == Some(self.source_map.entry)
                         && u64::try_from(line).is_ok_and(|line| self.breakpoints.contains(&line))
-                },
-            );
+                });
             if at_breakpoint && !std::mem::take(&mut self.skip_breakpoint) {
                 self.stopped(protocol, "breakpoint")?;
                 return Ok(false);
@@ -551,9 +558,9 @@ impl Session {
                 let values = [
                     (
                         "Instruction pointer",
-                        machine.instruction_pointer.to_string(),
+                        machine.frame.instruction_pointer().to_string(),
                     ),
-                    ("Data pointer", machine.data_pointer.to_string()),
+                    ("Data pointer", machine.frame.data_pointer().to_string()),
                     ("Stack pointer", machine.position().to_string()),
                     ("Steps", machine.steps.to_string()),
                 ];

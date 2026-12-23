@@ -34,7 +34,8 @@ use nineto5_host::syscall::{
 };
 use nineto5_host::{SdBlockDevice, SdMemory, SD_BLOCK_SIZE};
 use nineto5_lang::{
-    Machine, MachineOptions, MachineStatus, Memory, MemoryError, SyscallFlow, SyscallHandler,
+    Machine, MachineOptions, MachineStatus, Memory, MemoryError, ReturnFrame, ReturnStack,
+    SyscallFlow, SyscallHandler,
 };
 use panic_halt as _;
 use rp2040_hal as hal;
@@ -579,11 +580,11 @@ impl<P: PrintService, R: ReadService, G: GpioService, T: TimeService>
         }
     }
 
-    fn dispatch<M: Memory>(
+    fn dispatch<M: Memory, F: ReturnFrame, S: ReturnStack<F> + Default>(
         &self,
         id: nineto5_core::u14,
         argument_count: nineto5_core::u7,
-        machine: &mut Machine<M>,
+        machine: &mut Machine<M, F, S>,
     ) -> Result<Option<SyscallFlow>, nineto5_lang::MachineError> {
         if let Some(result) = self.dispatch_extra(id, machine)? {
             return Ok(Some(result));
@@ -591,8 +592,10 @@ impl<P: PrintService, R: ReadService, G: GpioService, T: TimeService>
         self.language.dispatch(id, argument_count, machine)
     }
 
-    fn report_error<M: Memory>(&self, machine: &Machine<M>)
-    where
+    fn report_error<M: Memory, F: ReturnFrame, S: ReturnStack<F> + Default>(
+        &self,
+        machine: &Machine<M, F, S>,
+    ) where
         for<'a> &'a P: core::fmt::Write,
     {
         let mut output = self.language.print_service();
@@ -600,10 +603,10 @@ impl<P: PrintService, R: ReadService, G: GpioService, T: TimeService>
         self.language.print_service().flush();
     }
 
-    fn dispatch_extra<M: Memory>(
+    fn dispatch_extra<M: Memory, F: ReturnFrame, S: ReturnStack<F> + Default>(
         &self,
         _id: nineto5_core::u14,
-        _machine: &mut Machine<M>,
+        _machine: &mut Machine<M, F, S>,
     ) -> Result<Option<SyscallFlow>, nineto5_lang::MachineError> {
         Ok(None)
     }
@@ -612,11 +615,11 @@ impl<P: PrintService, R: ReadService, G: GpioService, T: TimeService>
 impl<P: PrintService, R: ReadService, G: GpioService, T: TimeService> SyscallHandler
     for PicoSyscallHandler<P, R, G, T>
 {
-    fn dispatch<M: Memory>(
+    fn dispatch<M: Memory, F: ReturnFrame, S: ReturnStack<F> + Default>(
         &self,
         id: nineto5_core::u14,
         argument_count: nineto5_core::u7,
-        machine: &mut Machine<M>,
+        machine: &mut Machine<M, F, S>,
     ) -> Result<Option<SyscallFlow>, nineto5_lang::MachineError> {
         PicoSyscallHandler::dispatch(self, id, argument_count, machine)
     }

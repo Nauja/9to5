@@ -1,6 +1,6 @@
 //! The host syscall dispatch interface.
 
-use crate::{Machine, MachineError, Memory, SyscallFlow};
+use crate::{Machine, MachineError, Memory, ReturnFrame, ReturnStack, SyscallFlow};
 use nineto5_core::{u14, u7};
 
 /// Host-provided syscall dispatch. The language crate defines the execution
@@ -9,10 +9,10 @@ use nineto5_core::{u14, u7};
 /// opcode. The runtime also places it on the stack; the host dispatch loop
 /// pops that copy before calling this method.
 pub trait SyscallHandler {
-    fn dispatch<M: Memory>(
+    fn dispatch<M: Memory, F: ReturnFrame, S: ReturnStack<F> + Default>(
         &self,
         id: u14,
         argument_count: u7,
-        machine: &mut Machine<M>,
+        machine: &mut Machine<M, F, S>,
     ) -> Result<Option<SyscallFlow>, MachineError>;
 }

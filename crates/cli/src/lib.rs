@@ -18,7 +18,7 @@ pub mod tui;
 #[cfg(feature = "std")]
 use nineto5_core::{u14, working_hour_at};
 #[cfg(feature = "std")]
-use nineto5_lang::{Machine, Package, SourceMap, WORK_START};
+use nineto5_lang::{Machine, Package, ReturnFrame, SourceMap, WORK_START};
 
 /// Find the source slot corresponding to an instruction pointer for CLI diagnostics.
 #[cfg(feature = "std")]
@@ -90,8 +90,8 @@ pub fn format_trace(instruction_pointers: &[u14], source_map: &SourceMap) -> Str
 /// Build a human-readable traceback from the CLI's calendar source map.
 /// Runtime memory deliberately exposes no source-text lookup API.
 #[cfg(feature = "std")]
-pub fn stack_trace(
-    machine: &Machine<Package>,
+pub fn stack_trace<F: ReturnFrame>(
+    machine: &Machine<Package, F>,
     source_map: &SourceMap,
 ) -> Vec<((u14, u8), Option<String>)> {
     let mut trace = machine
@@ -99,7 +99,7 @@ pub fn stack_trace(
         .iter()
         .rev()
         .filter_map(|frame| {
-            let slot = slot_for_program_counter(source_map, frame.call_site)?;
+            let slot = slot_for_program_counter(source_map, frame.call_site())?;
             let source = source_map
                 .source_for_slot(slot.0, slot.1)
                 .map(|source| source.raw.clone());
@@ -107,7 +107,8 @@ pub fn stack_trace(
         })
         .collect::<Vec<_>>();
 
-    let slot = slot_for_program_counter(source_map, machine.instruction_pointer).unwrap_or((0, 0));
+    let slot =
+        slot_for_program_counter(source_map, machine.frame.instruction_pointer()).unwrap_or((0, 0));
     let source = source_map
         .source_for_slot(slot.0, slot.1)
         .map(|source| source.raw.clone());

@@ -1,8 +1,8 @@
 //! Runtime diagnostic formatting helpers.
 
 use crate::{
-    u14, CalendarTypeDescriptor, Machine, MachineError, MachineStatus, Memory, ReturnStack,
-    RETURN_STACK_CAPACITY,
+    u14, CalendarTypeDescriptor, Machine, MachineError, MachineStatus, Memory, ReturnFrame,
+    ReturnStack, RETURN_STACK_CAPACITY,
 };
 use core::fmt;
 
@@ -28,6 +28,7 @@ where
         InstructionMemoryEnded => output.write_str("instruction memory ended before a return"),
         InstructionAddressOverflow => output.write_str("instruction address overflow"),
         StackOverflow => output.write_str("stack overflow"),
+        ReturnStackOverflow => output.write_str("return stack overflow"),
         StackUnderflow => output.write_str("stack underflow"),
         UnshelveAsTypeTooLargeForStack { type_index } => {
             write!(output, "type index {type_index}")?;
@@ -124,7 +125,10 @@ pub fn report_machine_error<W: fmt::Write>(
 }
 
 /// Write the retained machine error and its address-only traceback.
-pub fn report_error<W: fmt::Write, M: Memory>(output: &mut W, machine: &Machine<M>) -> fmt::Result {
+pub fn report_error<W: fmt::Write, M: Memory, F: ReturnFrame, S: ReturnStack<F> + Default>(
+    output: &mut W,
+    machine: &Machine<M, F, S>,
+) -> fmt::Result {
     let MachineStatus::Error(error) = machine.status else {
         return Ok(());
     };
@@ -132,10 +136,10 @@ pub fn report_error<W: fmt::Write, M: Memory>(output: &mut W, machine: &Machine<
     let mut len = 0;
     let stack_len = machine.size().min(RETURN_STACK_CAPACITY);
     for frame in machine.frames()[..stack_len].iter().rev() {
-        trace[len] = frame.call_site;
+        trace[len] = frame.call_site();
         len += 1;
     }
-    trace[len] = machine.instruction_pointer;
+    trace[len] = machine.frame.instruction_pointer();
     len += 1;
     report_machine_error(output, &trace[..len], error)
 }

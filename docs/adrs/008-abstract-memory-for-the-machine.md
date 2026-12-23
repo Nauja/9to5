@@ -21,11 +21,13 @@ machine's layout or execution logic.
 Define a `Memory` trait for the low-level reads and writes required by the
 runtime. Make `Machine` generic over that trait, and provide `Calendar16k` as
 one implementation. Other hosts can provide implementations backed by SRAM,
-SPI storage, or a banked address space without changing `Machine`.
+SPI storage, or a banked address space without changing `Machine`. The machine
+also accepts a return-frame type and return-stack storage type, so hosts can
+preserve additional execution state or choose a different stack capacity.
 
 ```text
                  Memory API
-Machine<M>  ---------------------->  M: Memory
+Machine<M, F, S>  ---------------->  M: Memory
                                           |
                       +-------------------+-------------------+
                       |                   |                   |

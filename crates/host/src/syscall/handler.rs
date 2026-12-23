@@ -10,7 +10,7 @@ use nineto5_core::{u14, u7};
 use nineto5_lang::machine::{MachineStatus, RETURN_STACK_CAPACITY};
 use nineto5_lang::types::{CalendarType, CalendarTypeDescriptor, Type, TypeType, F14};
 use nineto5_lang::{
-    CalendarTypeIndex, Machine, MachineError, Memory, ReturnStack, Stack, SyscallFlow,
+    CalendarTypeIndex, Machine, MachineError, Memory, ReturnFrame, ReturnStack, Stack, SyscallFlow,
     SyscallHandler,
 };
 
@@ -37,11 +37,11 @@ impl<P: PrintService, R: ReadService, G: GpioService, T: TimeService>
         &self.print_service
     }
 
-    pub fn dispatch<M: Memory>(
+    pub fn dispatch<M: Memory, F: ReturnFrame, S: ReturnStack<F> + Default>(
         &self,
         id: u14,
         argument_count: u7,
-        machine: &mut Machine<M>,
+        machine: &mut Machine<M, F, S>,
     ) -> Result<Option<SyscallFlow>, MachineError> {
         let syscall = Syscall::try_from(id);
         if syscall.is_err() {
@@ -74,10 +74,10 @@ impl<P: PrintService, R: ReadService, G: GpioService, T: TimeService>
                 let mut len = 0;
                 let stack_len = machine.size().min(RETURN_STACK_CAPACITY);
                 for frame in machine.frames()[..stack_len].iter().rev() {
-                    trace[len] = frame.call_site;
+                    trace[len] = frame.call_site();
                     len += 1;
                 }
-                trace[len] = machine.instruction_pointer;
+                trace[len] = machine.frame.instruction_pointer();
                 len += 1;
                 self.print_service.print_trace(&trace[..len]);
                 Ok(Some(SyscallFlow::Advance))
@@ -150,7 +150,7 @@ impl<P: PrintService, R: ReadService, G: GpioService, T: TimeService>
             }
             Ok(Syscall::DataType) => {
                 machine.push_value(&Type {
-                    value: u14::from(machine.data_pointer_type.type_index),
+                    value: u14::from(machine.frame.data_pointer_type().type_index),
                 })?;
                 Ok(Some(SyscallFlow::Advance))
             }
@@ -378,18 +378,18 @@ impl<P: PrintService, R: ReadService, G: GpioService, T: TimeService>
 impl<P: PrintService, R: ReadService, G: GpioService, T: TimeService> SyscallHandler
     for BuiltinSyscallHandler<P, R, G, T>
 {
-    fn dispatch<M: Memory>(
+    fn dispatch<M: Memory, F: ReturnFrame, S: ReturnStack<F> + Default>(
         &self,
         id: u14,
         argument_count: u7,
-        machine: &mut Machine<M>,
+        machine: &mut Machine<M, F, S>,
     ) -> Result<Option<SyscallFlow>, MachineError> {
         BuiltinSyscallHandler::dispatch(self, id, argument_count, machine)
     }
 }
 
-fn stack_type_argument<M: Memory>(
-    machine: &mut Machine<M>,
+fn stack_type_argument<M: Memory, F: ReturnFrame, S: ReturnStack<F> + Default>(
+    machine: &mut Machine<M, F, S>,
     syscall: Syscall,
 ) -> Result<CalendarTypeIndex, MachineError> {
     let value_type = machine
@@ -412,10 +412,10 @@ fn stack_type_argument<M: Memory>(
     }
 }
 
-fn type_predicate<M: Memory>(
-    machine: &mut Machine<M>,
+fn type_predicate<M: Memory, F: ReturnFrame, S: ReturnStack<F> + Default>(
+    machine: &mut Machine<M, F, S>,
     syscall: Syscall,
-    predicate: impl FnOnce(&mut Machine<M>, CalendarTypeDescriptor) -> Result<bool, MachineError>,
+    predicate: impl FnOnce(&mut Machine<M, F, S>, CalendarTypeDescriptor) -> Result<bool, MachineError>,
 ) -> Result<Option<SyscallFlow>, MachineError> {
     let type_index = stack_type_argument(machine, syscall)?;
     let kind = *machine

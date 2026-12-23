@@ -178,7 +178,41 @@ and call `complete_pending_syscall` before running the machine again. This
 lets the host use futures, an event loop, interrupts, or a blocking device API
 without putting those scheduling choices in the language runtime.
 
-## 6. Integrate and validate the host
+## 6. Configure execution frames and return-stack storage
+
+`Machine` uses `DefaultReturnFrame` and a 128-entry `ReturnStackArray` unless
+you select different types. To change only the capacity, choose another array
+size:
+
+```rust,ignore
+type SmallMachine<M> = Machine<
+    M,
+    DefaultReturnFrame,
+    ReturnStackArray<DefaultReturnFrame, 64>,
+>;
+
+let mut machine = SmallMachine::from_bytecode_calendar_with_return_frame(
+    memory,
+    MachineOptions,
+);
+```
+
+The active `machine.frame` and frames saved by `consult` share the same `F`
+type. A custom frame can store additional host state that must be cloned on
+calls and restored on returns. It implements `Clone`, `Default`, and
+`ReturnFrame`, whose getters and setters expose the current and next
+instruction positions, call site, compare value, and data pointer with its
+type. The frame can store these values directly or compose them into its own
+private representation.
+
+The machine's third type parameter is its return-stack storage. Custom storage
+implements `ReturnStack<F>`; `ReturnStackArray<F, N>` is the provided fixed
+capacity implementation. It tracks its own active length, so `Machine` does
+not maintain a separate stack length. A full return stack reports
+`MachineError::ReturnStackOverflow`; `MachineError::StackOverflow` refers to
+the normal value stack used by `shelve` and `unshelve`.
+
+## 7. Integrate and validate the host
 
 Add the crate to the workspace if it belongs in this repository, document its
 build and launch steps, and expose any hardware setup separately from runtime

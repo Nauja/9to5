@@ -8,7 +8,7 @@ use std::time::Instant;
 
 use crate::host_services::{BriefQueue, CliReader, CliWriter};
 use nineto5_core::u14;
-use nineto5_lang::{CalendarType, Machine, MachineOptions, MachineStatus, Memory};
+use nineto5_lang::{CalendarType, Machine, MachineOptions, MachineStatus, Memory, ReturnFrame};
 use nineto5_lang::{Package, SourceMap, WORK_START};
 #[cfg(feature = "sck")]
 use nineto5_sck::SourcePacker;
@@ -533,13 +533,16 @@ impl Runtime {
             (MachineStatus::Halted, _) => RunStatus::Halted,
             (MachineStatus::Error(_), _) => RunStatus::Error,
         };
-        let cursor = crate::slot_for_program_counter(&l.package.source_map, m.instruction_pointer)
-            .map(|slot| {
-                let cursor_day = source_day_for_slot(m, &l.package.source_map, slot);
-                cursor_day * 24
-                    + nineto5_core::working_hour_at(u32::from(slot.1)).unwrap_or(WORK_START) as i64
-            });
-        let data_day = source_day_for_address(m, &l.package.source_map, i32::from(m.data_pointer));
+        let cursor =
+            crate::slot_for_program_counter(&l.package.source_map, m.frame.instruction_pointer())
+                .map(|slot| {
+                    let cursor_day = source_day_for_slot(m, &l.package.source_map, slot);
+                    cursor_day * 24
+                        + nineto5_core::working_hour_at(u32::from(slot.1)).unwrap_or(WORK_START)
+                            as i64
+                });
+        let data_day =
+            source_day_for_address(m, &l.package.source_map, i32::from(m.frame.data_pointer()));
         let stack = crate::stack_trace(m, &l.package.source_map)
             .into_iter()
             .map(|(slot, instruction)| {

@@ -15,7 +15,7 @@ use nineto5_host::syscall::{
 use nineto5_lang::types::CalendarPrimitiveValue;
 use nineto5_lang::{
     CalendarType, CalendarTypeDescriptor, Machine, MachineError, MachineOptions, MachineStatus,
-    Memory, SourceMap, Stack, SyscallFlow, SyscallHandler,
+    Memory, RecordType, ReturnFrame, ReturnStack, SourceMap, Stack, SyscallFlow, SyscallHandler,
 };
 use nineto5_sck::{compile_packer_with_setup, MemPacker, Package};
 use serde::de::DeserializeOwned;
@@ -232,11 +232,11 @@ impl BrowserSyscallHandler {
         }
     }
 
-    fn dispatch<M: Memory>(
+    fn dispatch<M: Memory, F: ReturnFrame, S: ReturnStack<F> + Default>(
         &self,
         id: nineto5_core::u14,
         argument_count: u7,
-        machine: &mut Machine<M>,
+        machine: &mut Machine<M, F, S>,
     ) -> Result<Option<SyscallFlow>, MachineError> {
         if let Some(result) = self.dispatch_extra(id, machine)? {
             return Ok(Some(result));
@@ -244,21 +244,21 @@ impl BrowserSyscallHandler {
         self.language.dispatch(id, argument_count, machine)
     }
 
-    fn dispatch_extra<M: Memory>(
+    fn dispatch_extra<M: Memory, F: ReturnFrame, S: ReturnStack<F> + Default>(
         &self,
         _id: nineto5_core::u14,
-        _machine: &mut Machine<M>,
+        _machine: &mut Machine<M, F, S>,
     ) -> Result<Option<SyscallFlow>, MachineError> {
         Ok(None)
     }
 }
 
 impl SyscallHandler for BrowserSyscallHandler {
-    fn dispatch<M: Memory>(
+    fn dispatch<M: Memory, F: ReturnFrame, S: ReturnStack<F> + Default>(
         &self,
         id: nineto5_core::u14,
         argument_count: u7,
-        machine: &mut Machine<M>,
+        machine: &mut Machine<M, F, S>,
     ) -> Result<Option<SyscallFlow>, MachineError> {
         BrowserSyscallHandler::dispatch(self, id, argument_count, machine)
     }
@@ -490,7 +490,7 @@ impl WasmMachine {
                     .iter()
                     .position(|slot| {
                         slot.instruction != 0
-                            && slot.instruction == self.machine.instruction_pointer
+                            && slot.instruction == self.machine.frame.instruction_pointer()
                     })
                     .map(|hour| serde_json::json!({ "day": day, "hour": hour }))
             });
@@ -573,7 +573,7 @@ impl WasmMachine {
             "status": status,
             "steps": self.machine.steps,
             "cursor": cursor,
-            "dataCursor": { "day": self.machine.data_pointer, "hour": 0 },
+            "dataCursor": { "day": self.machine.frame.data_pointer(), "hour": 0 },
             "flags": 0,
             "width": self.machine.int_width(),
             "entry": self.package.source_map.schedules.get(

@@ -4212,11 +4212,15 @@ mod tests {
     struct NoSyscalls;
 
     impl nineto5_lang::SyscallHandler for NoSyscalls {
-        fn dispatch<M: nineto5_lang::Memory>(
+        fn dispatch<
+            M: nineto5_lang::Memory,
+            F: nineto5_lang::ReturnFrame,
+            S: nineto5_lang::ReturnStack<F> + Default,
+        >(
             &self,
             _id: nineto5_core::u14,
             _argument_count: nineto5_core::u7,
-            _machine: &mut nineto5_lang::Machine<M>,
+            _machine: &mut nineto5_lang::Machine<M, F, S>,
         ) -> Result<Option<nineto5_lang::SyscallFlow>, nineto5_lang::MachineError> {
             Ok(None)
         }

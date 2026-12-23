@@ -12,7 +12,8 @@ stream ends, execution halts.
 
 `handoff` transfers the PC to a code label. `consult` transfers control in the
 same way but saves a return frame. `return` restores the saved PC, data pointer,
-and compare register. The machine has a fixed 128-frame return stack.
+and compare register. The default machine uses a 128-frame return stack; hosts
+can configure a different capacity or provide their own return-stack storage.
 
 This program branches around a call when `Value` is zero. Otherwise, it calls
 `Increment`, which updates the value and returns:

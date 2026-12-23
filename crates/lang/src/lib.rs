@@ -78,7 +78,7 @@ pub use memory::{Memory, MemoryError};
 #[cfg(feature = "alloc")]
 pub use package::{MemoryType, Package, PackageDecodeError};
 #[cfg(feature = "alloc")]
-pub use return_stack::ReturnStack;
+pub use return_stack::{ReturnStack, ReturnStackArray};
 #[cfg(feature = "alloc")]
 pub use schedule::{InstructionRef, Schedule, ScheduleHeader, ScheduleHeaderValue};
 #[cfg(feature = "alloc")]
@@ -104,7 +104,7 @@ pub use diagnostic::{
 };
 #[cfg(feature = "alloc")]
 pub use machine::{
-    BranchCond, CombineOp, ExecutionContextState, Machine, MachineError, MachineOptions,
+    BranchCond, CombineOp, DefaultReturnFrame, Machine, MachineError, MachineOptions,
     MachineStatus, ReturnFrame, SyscallFlow, RETURN_STACK_CAPACITY,
 };
 #[cfg(feature = "alloc")]

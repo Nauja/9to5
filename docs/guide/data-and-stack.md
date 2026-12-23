@@ -63,8 +63,11 @@ calendar-word addresses. Typed pointer labels such as
 `u7* Pointer` store that two-cell address; `Pointer->field` follows it and
 recovers the pointer's target type before continuing through the record path.
 
-`consult` and `return` use a fixed 128-frame return stack. Each frame stores
-the caller's next instruction, data pointer, and compare register.
+`consult` and `return` use the machine's return stack. Its default storage is a
+fixed 128-frame array. Each saved frame stores the caller's return instruction
+position, call site, data pointer and type, and compare value.
+The return stack reports `ReturnStackOverflow` when it fills; `StackOverflow`
+is reserved for the normal value stack used by `shelve` and `unshelve`.
 
 ## Syscall stack convention
 

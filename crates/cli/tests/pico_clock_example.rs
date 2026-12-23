@@ -4,7 +4,7 @@ use std::rc::Rc;
 use nineto5_host::syscall::{
     BuiltinSyscallHandlerBuilder, GpioService, NullPrintService, NullReadService, TimeService,
 };
-use nineto5_lang::{Machine, MachineOptions, MachineStatus};
+use nineto5_lang::{Machine, MachineOptions, MachineStatus, ReturnFrame};
 
 struct Clock(u32);
 impl TimeService for Clock {
@@ -127,13 +127,13 @@ fn pico_time_sends_bcd_hours_and_minutes_to_tm1637() {
             "display did not complete a frame: status {:?}, steps {}, pc {}, source {:?}",
             machine.status,
             machine.steps,
-            machine.instruction_pointer,
+            machine.frame.instruction_pointer(),
             package
                 .source_map
                 .days
                 .values()
                 .flat_map(|day| &day.slots)
-                .find(|slot| slot.instruction == machine.instruction_pointer)
+                .find(|slot| slot.instruction == machine.frame.instruction_pointer())
                 .map(|slot| &slot.source.raw),
         );
         assert_eq!(display.frames[0], [0x40]);

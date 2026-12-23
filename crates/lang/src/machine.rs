@@ -5,7 +5,7 @@ use crate::bytecode::{
 };
 use crate::bytecode::{Bytecode, ExtendedArgKind};
 use crate::memory::MemoryError;
-use crate::return_stack::ReturnStack;
+use crate::return_stack::{ReturnStack, ReturnStackArray};
 use crate::stack::Stack;
 use crate::types::{
     CalendarPrimitiveType, CalendarPrimitiveValue, CalendarType, CalendarTypeTag, CalendarValue,
@@ -163,6 +163,8 @@ pub enum MachineError {
     InstructionAddressOverflow,
     #[error("stack overflow")]
     StackOverflow,
+    #[error("return stack overflow")]
+    ReturnStackOverflow,
     #[error("stack underflow")]
     StackUnderflow,
     #[error("type index {type_index} is too large for the available stack in unshelve as")]
@@ -247,24 +249,44 @@ pub enum CombineOp {
     Intersect,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct ExecutionContextState {
-    pub pc: u14,
+/// State a frame must preserve while a nested call is running. Hosts may add
+/// their own data to a frame, but these accessors are required by the machine.
+pub trait ReturnFrame: Clone + Default {
+    fn instruction_pointer(&self) -> u14;
+    fn set_instruction_pointer(&mut self, value: u14);
+
+    fn next_instruction_pointer(&self) -> u14;
+    fn set_next_instruction_pointer(&mut self, value: u14);
+
+    fn call_site(&self) -> u14;
+    fn set_call_site(&mut self, value: u14);
+
+    fn compare_value(&self) -> Numeric;
+    fn set_compare_value(&mut self, value: Numeric);
+
+    fn data_pointer(&self) -> DataPointer;
+    fn set_data_pointer(&mut self, value: DataPointer);
+
+    fn data_pointer_type(&self) -> CalendarTypeDescriptor;
+    fn set_data_pointer_type(&mut self, value: CalendarTypeDescriptor);
 }
 
+/// Built-in return frame used by default by [`Machine`].
 #[derive(Debug, Clone, Copy)]
-pub struct ReturnFrame {
-    pub instruction_pointer: u14,
-    pub call_site: u14,
-    pub compare_value: Numeric,
-    pub data_pointer: DataPointer,
-    pub data_pointer_type: CalendarTypeDescriptor,
+pub struct DefaultReturnFrame {
+    instruction_pointer: u14,
+    next_instruction_pointer: u14,
+    call_site: u14,
+    compare_value: Numeric,
+    data_pointer: DataPointer,
+    data_pointer_type: CalendarTypeDescriptor,
 }
 
-impl Default for ReturnFrame {
+impl Default for DefaultReturnFrame {
     fn default() -> Self {
         Self {
             instruction_pointer: 0,
+            next_instruction_pointer: 0,
             call_site: 0,
             compare_value: Numeric::U7(crate::types::U7 { value: 0 }),
             data_pointer: 0,
@@ -273,12 +295,55 @@ impl Default for ReturnFrame {
     }
 }
 
+impl ReturnFrame for DefaultReturnFrame {
+    fn instruction_pointer(&self) -> u14 {
+        self.instruction_pointer
+    }
+    fn set_instruction_pointer(&mut self, value: u14) {
+        self.instruction_pointer = value;
+    }
+    fn next_instruction_pointer(&self) -> u14 {
+        self.next_instruction_pointer
+    }
+    fn set_next_instruction_pointer(&mut self, value: u14) {
+        self.next_instruction_pointer = value;
+    }
+    fn call_site(&self) -> u14 {
+        self.call_site
+    }
+    fn set_call_site(&mut self, value: u14) {
+        self.call_site = value;
+    }
+    fn compare_value(&self) -> Numeric {
+        self.compare_value
+    }
+    fn set_compare_value(&mut self, value: Numeric) {
+        self.compare_value = value;
+    }
+    fn data_pointer(&self) -> DataPointer {
+        self.data_pointer
+    }
+    fn set_data_pointer(&mut self, value: DataPointer) {
+        self.data_pointer = value;
+    }
+    fn data_pointer_type(&self) -> CalendarTypeDescriptor {
+        self.data_pointer_type
+    }
+    fn set_data_pointer_type(&mut self, value: CalendarTypeDescriptor) {
+        self.data_pointer_type = value;
+    }
+}
+
 /// Maximum number of nested calls supported by the machine.
 pub const RETURN_STACK_CAPACITY: usize = 128;
 
-/// Portable bytecode machine. Host I/O and other effects are delegated to `H`;
-/// program storage is accessed only through `M`.
-pub struct Machine<M: Memory> {
+/// Portable bytecode machine. Program and data storage are provided by `M`,
+/// and host effects are handled through the syscall interface.
+pub struct Machine<
+    M: Memory,
+    F: ReturnFrame = DefaultReturnFrame,
+    S: ReturnStack<F> = ReturnStackArray<F, RETURN_STACK_CAPACITY>,
+> {
     /// Kept private so callers interact with the backend through `Machine`'s
     /// `Memory` implementation.
     memory: M,
@@ -288,46 +353,50 @@ pub struct Machine<M: Memory> {
     pub blocked: bool,
     /// Small reserved message buffer so malformed bytecode can be reported
     /// even when decoding has nearly exhausted the allocator.
-    /// Zero-based RAM byte address selected for data operations.
-    pub data_pointer: DataPointer,
-    pub data_pointer_type: CalendarTypeDescriptor,
-    pub compare_value: Numeric,
     pending_task_root_return: bool,
-    pub instruction_pointer: u14,
-    next_instruction_pointer: u14,
+    /// Active execution state. Calls save a clone of this frame on the return
+    /// stack, so state shared by active execution and return frames lives here
+    /// only once.
+    pub frame: F,
     /// Payload address of the top value on the downward-growing stack.
     /// `stack_pointer_start()` is the empty-stack boundary.
     pub stack_pointer: CalendarDay,
-    pub return_stack: [ReturnFrame; RETURN_STACK_CAPACITY],
-    pub return_stack_len: usize,
+    /// Return-frame storage, restored by return instructions.
+    pub return_stack: S,
 }
 
 #[derive(Debug, Default, Clone, Copy)]
 pub struct MachineOptions;
 
-impl<M: Memory> Machine<M> {
-    pub fn from_bytecode_calendar(memory: M, _options: MachineOptions) -> Self {
+fn initial_frame<F: ReturnFrame>(instruction_pointer: u14) -> F {
+    let mut frame = F::default();
+    frame.set_instruction_pointer(instruction_pointer);
+    frame.set_next_instruction_pointer(instruction_pointer);
+    frame.set_call_site(0);
+    frame.set_compare_value(Numeric::U7(crate::types::U7 { value: 0 }));
+    frame.set_data_pointer(0);
+    frame.set_data_pointer_type(CalendarTypeDescriptor::U7);
+    frame
+}
+
+impl<M: Memory, F: ReturnFrame, S: ReturnStack<F> + Default> Machine<M, F, S> {
+    pub fn from_bytecode_calendar_with_return_frame(memory: M, _options: MachineOptions) -> Self {
         let pc = u14::from(memory.start_address());
         let stack_pointer = memory.stack_pointer_start();
         Self {
             memory,
+            frame: initial_frame(pc),
             status: MachineStatus::Running,
             #[cfg(feature = "source-map")]
             steps: 0,
             blocked: false,
-            data_pointer: 0,
-            data_pointer_type: CalendarTypeDescriptor::U7,
-            compare_value: Numeric::U7(crate::types::U7 { value: 0 }),
             pending_task_root_return: false,
-            instruction_pointer: pc,
-            next_instruction_pointer: pc,
             stack_pointer,
-            return_stack: [ReturnFrame::default(); RETURN_STACK_CAPACITY],
-            return_stack_len: 0,
+            return_stack: S::default(),
         }
     }
 
-    pub fn new_empty(_options: MachineOptions) -> Self
+    pub fn new_empty_with_return_frame(_options: MachineOptions) -> Self
     where
         M: Default,
     {
@@ -335,24 +404,19 @@ impl<M: Memory> Machine<M> {
         let stack_pointer = memory.stack_pointer_start();
         Self {
             memory,
+            frame: initial_frame(0),
             status: MachineStatus::Halted,
             #[cfg(feature = "source-map")]
             steps: 0,
             blocked: false,
-            data_pointer: 0,
-            data_pointer_type: CalendarTypeDescriptor::U7,
-            compare_value: Numeric::U7(crate::types::U7 { value: 0 }),
             pending_task_root_return: false,
-            instruction_pointer: 0,
-            next_instruction_pointer: 0,
             stack_pointer,
-            return_stack: [ReturnFrame::default(); RETURN_STACK_CAPACITY],
-            return_stack_len: 0,
+            return_stack: S::default(),
         }
     }
 
-    pub fn return_stack_frames(&self) -> &[ReturnFrame] {
-        &self.return_stack[..self.return_stack_len]
+    pub fn return_stack_frames(&self) -> &[F] {
+        self.return_stack.frames()
     }
 
     /// Restart execution from the entry address in the current memory image.
@@ -360,24 +424,38 @@ impl<M: Memory> Machine<M> {
     /// [`Self::new_empty`].
     pub fn start(&mut self) {
         let pc = u14::from(self.start_address());
-        self.instruction_pointer = pc;
-        self.next_instruction_pointer = pc;
+        self.frame = initial_frame(pc);
+        self.frame.set_next_instruction_pointer(pc);
         self.status = MachineStatus::Running;
         #[cfg(feature = "source-map")]
         {
             self.steps = 0;
         }
         self.blocked = false;
-        self.data_pointer = 0;
-        self.data_pointer_type = CalendarTypeDescriptor::U7;
-        self.compare_value = Numeric::U7(crate::types::U7 { value: 0 });
         self.pending_task_root_return = false;
         self.stack_pointer = self.stack_pointer_start();
-        self.return_stack_len = 0;
+        self.return_stack.clear();
     }
 }
 
-impl<M: Memory> Machine<M> {
+impl<M: Memory>
+    Machine<M, DefaultReturnFrame, ReturnStackArray<DefaultReturnFrame, RETURN_STACK_CAPACITY>>
+{
+    /// Create a machine using the standard return-frame representation.
+    pub fn from_bytecode_calendar(memory: M, options: MachineOptions) -> Self {
+        Self::from_bytecode_calendar_with_return_frame(memory, options)
+    }
+
+    /// Create an empty machine using the standard return-frame representation.
+    pub fn new_empty(options: MachineOptions) -> Self
+    where
+        M: Default,
+    {
+        Self::new_empty_with_return_frame(options)
+    }
+}
+
+impl<M: Memory, F: ReturnFrame, S: ReturnStack<F> + Default> Machine<M, F, S> {
     /// Run until the program blocks, halts, fails, or reaches a host syscall.
     /// A [`MachineStatus::DispatchRequired`] result must be serviced by the
     /// host before execution can continue.
@@ -408,13 +486,11 @@ impl<M: Memory> Machine<M> {
             return Err(MachineError::InvalidControlTransferTarget);
         }
         let target_pc = u14::from(target.day);
-        self.push_frame(ReturnFrame {
-            instruction_pointer: self.next_instruction_pointer,
-            call_site: self.instruction_pointer,
-            compare_value: self.compare_value,
-            data_pointer: self.data_pointer,
-            data_pointer_type: self.data_pointer_type,
-        })?;
+        let mut frame = self.frame.clone();
+        frame.set_instruction_pointer(self.frame.next_instruction_pointer());
+        frame.set_next_instruction_pointer(self.frame.next_instruction_pointer());
+        frame.set_call_site(self.frame.instruction_pointer());
+        self.push_frame(frame)?;
         self.commit_pc(target_pc);
         self.status = MachineStatus::Running;
         self.blocked = false;
@@ -423,7 +499,7 @@ impl<M: Memory> Machine<M> {
 
     /// Syscall at the current instruction when it has a statically encoded ID.
     pub fn next_static_syscall(&self) -> Option<u14> {
-        let mut cursor = usize::from(self.instruction_pointer);
+        let mut cursor = usize::from(self.frame.instruction_pointer());
         let opcode_word = read_program_word(self, &mut cursor)?;
         let bytecode = Bytecode::from_opcode_word(opcode_word)?;
         let operand = if bytecode.has_operand() {
@@ -481,11 +557,11 @@ impl<M: Memory> Machine<M> {
         match flow {
             Ok(SyscallFlow::Advance) => self.commit(),
             Ok(SyscallFlow::Keep) => {
-                self.commit_pc(self.instruction_pointer);
+                self.commit_pc(self.frame.instruction_pointer());
                 self.status = MachineStatus::Paused;
             }
             Ok(SyscallFlow::WaitForInput) => {
-                self.commit_pc(self.instruction_pointer);
+                self.commit_pc(self.frame.instruction_pointer());
                 self.status = MachineStatus::WaitingForInput;
             }
             Ok(SyscallFlow::Transferred) => {}
@@ -511,10 +587,8 @@ impl<M: Memory> Machine<M> {
             Ok(())
         } else {
             if let Some(frame) = self.pop_frame() {
-                self.compare_value = frame.compare_value;
-                self.data_pointer = frame.data_pointer;
-                self.restore_data_pointer_type(frame.data_pointer_type);
-                self.commit_pc(frame.instruction_pointer);
+                self.frame = frame;
+                self.commit_pc(self.frame.instruction_pointer());
                 self.status = MachineStatus::Running;
                 Ok(())
             } else {
@@ -536,15 +610,17 @@ impl<M: Memory> Machine<M> {
         self.data_type().width_bits().unwrap_or(7)
     }
     fn commit(&mut self) {
-        self.instruction_pointer = self.next_instruction_pointer;
+        self.frame
+            .set_instruction_pointer(self.frame.next_instruction_pointer());
     }
     fn commit_pc(&mut self, pc: u14) {
-        self.instruction_pointer = pc;
-        self.next_instruction_pointer = pc;
+        self.frame.set_instruction_pointer(pc);
+        self.frame.set_next_instruction_pointer(pc);
     }
     fn set_next_instruction_pointer(&mut self, cursor: usize) -> Result<(), MachineError> {
-        self.next_instruction_pointer =
-            u14::try_from(cursor).map_err(|_| MachineError::InstructionAddressOverflow)?;
+        self.frame.set_next_instruction_pointer(
+            u14::try_from(cursor).map_err(|_| MachineError::InstructionAddressOverflow)?,
+        );
         Ok(())
     }
     fn halt(&mut self) {
@@ -557,13 +633,10 @@ impl<M: Memory> Machine<M> {
         self.status == MachineStatus::Running
     }
     pub(crate) fn data_type_index(&self) -> CalendarTypeIndex {
-        self.data_pointer_type.type_index
+        self.frame.data_pointer_type().type_index
     }
     fn data_type(&self) -> CalendarTypeDescriptor {
-        self.data_pointer_type
-    }
-    fn restore_data_pointer_type(&mut self, kind: CalendarTypeDescriptor) {
-        self.data_pointer_type = kind;
+        self.frame.data_pointer_type()
     }
     fn push_bytes_with_type_index(
         &mut self,
@@ -590,8 +663,8 @@ impl<M: Memory> Machine<M> {
         if target.label_kind.is_label() {
             return Err(MachineError::InvalidDataPointerTarget);
         }
-        self.data_pointer = target.day;
-        self.data_pointer_type = target.label_kind;
+        self.frame.set_data_pointer(target.day);
+        self.frame.set_data_pointer_type(target.label_kind);
         Ok(())
     }
     fn resolve_target(&self, base: LabelBase) -> Result<Resolved, MachineError> {
@@ -629,7 +702,8 @@ impl<M: Memory> Machine<M> {
         self.cast_to_data_type(value)
     }
     fn read_data_primitive(&self) -> Result<Primitive, MachineError> {
-        PrimitiveType::try_from(self.data_type())?.decode_value_from(self, self.data_pointer)
+        PrimitiveType::try_from(self.data_type())?
+            .decode_value_from(self, self.frame.data_pointer())
     }
     fn cast_to_data_type(&self, value: Primitive) -> Result<Primitive, MachineError> {
         self.cast_primitive_to_type(value, self.data_type())
@@ -652,7 +726,7 @@ impl<M: Memory> Machine<M> {
 
     fn store_book_result(&mut self, value: u14) -> Result<(), MachineError> {
         let kind = self.data_type();
-        let start = self.data_pointer;
+        let start = self.frame.data_pointer();
         let span = self.type_span(self.data_type_index())?;
         self.clear_ram_range(start, span)
             .map_err(MachineError::Memory)?;
@@ -675,7 +749,7 @@ impl<M: Memory> Machine<M> {
         } else {
             current - value
         };
-        self.write_value(self.data_pointer, &result)
+        self.write_value(self.frame.data_pointer(), &result)
     }
     fn arith_book_from_addr(&mut self, address: LabelBase, add: bool) -> Result<(), MachineError> {
         let source = self.resolve_target(address)?;
@@ -713,9 +787,9 @@ impl<M: Memory> Machine<M> {
                 destination_kind,
             )?;
             let span = self.type_span(self.data_type_index())?;
-            self.clear_ram_range(self.data_pointer, span)
+            self.clear_ram_range(self.frame.data_pointer(), span)
                 .map_err(MachineError::Memory)?;
-            return self.write_value(self.data_pointer, &value);
+            return self.write_value(self.frame.data_pointer(), &value);
         }
         let source_declared = source.label_kind;
         if source_declared.is_composite() && destination_kind.is_composite() {
@@ -727,7 +801,7 @@ impl<M: Memory> Machine<M> {
             }
             let span = self.type_span(self.data_type_index())?;
             return self
-                .copy_ram_range(source.day, self.data_pointer, span)
+                .copy_ram_range(source.day, self.frame.data_pointer(), span)
                 .map_err(MachineError::Memory);
         }
         if source_declared.is_record() || destination_kind.is_record() {
@@ -741,9 +815,9 @@ impl<M: Memory> Machine<M> {
             PrimitiveType::try_from(source.label_kind)?.decode_value_from(self, source.day)?;
         let value = self.cast_primitive_to_type(value, destination_kind)?;
         let span = self.type_span(self.data_type_index())?;
-        self.clear_ram_range(self.data_pointer, span)
+        self.clear_ram_range(self.frame.data_pointer(), span)
             .map_err(MachineError::Memory)?;
-        self.write_value(self.data_pointer, &value)
+        self.write_value(self.frame.data_pointer(), &value)
     }
     fn combine(&mut self, op: CombineOp, address: LabelBase) -> Result<(), MachineError> {
         let source = self.resolve_target(address)?;
@@ -757,7 +831,7 @@ impl<M: Memory> Machine<M> {
             CombineOp::Xor => left ^ right,
             CombineOp::Intersect => left & right,
         };
-        self.write_value(self.data_pointer, &value)
+        self.write_value(self.frame.data_pointer(), &value)
     }
     fn swap(&mut self, address: LabelBase) -> Result<(), MachineError> {
         let source = self.resolve_target(address)?;
@@ -771,7 +845,7 @@ impl<M: Memory> Machine<M> {
         let value_a = self.cast_primitive_to_type(vb, kind_a)?;
         let value_b = self.cast_primitive_to_type(va, kind_b)?;
         self.write_value(a.day, &value_a)?;
-        self.write_value(self.data_pointer, &value_b)
+        self.write_value(self.frame.data_pointer(), &value_b)
     }
     fn shift_events_hours(&mut self, shift: Primitive, roll: bool) -> Result<(), MachineError> {
         let width = self.int_width();
@@ -792,7 +866,7 @@ impl<M: Memory> Machine<M> {
         } else {
             value >> count
         };
-        self.write_value(self.data_pointer, &result)
+        self.write_value(self.frame.data_pointer(), &result)
     }
     fn record_path_target(
         &self,
@@ -939,13 +1013,11 @@ impl<M: Memory> Machine<M> {
         }
         let target_pc = u14::from(day);
         if consult {
-            self.push_frame(ReturnFrame {
-                instruction_pointer: self.next_instruction_pointer,
-                call_site: here,
-                compare_value: self.compare_value,
-                data_pointer: self.data_pointer,
-                data_pointer_type: self.data_pointer_type,
-            })?;
+            let mut frame = self.frame.clone();
+            frame.set_instruction_pointer(self.frame.next_instruction_pointer());
+            frame.set_next_instruction_pointer(self.frame.next_instruction_pointer());
+            frame.set_call_site(here);
+            self.push_frame(frame)?;
         }
         self.commit_pc(target_pc);
         Ok(())
@@ -989,7 +1061,7 @@ fn read_branch_expression<M: Memory>(memory: &M, cursor: &mut usize) -> Option<B
     decode_branch_expression(&words[..operand_words + 1]).map(|(expression, _)| expression)
 }
 
-impl<M: Memory> Machine<M> {
+impl<M: Memory, F: ReturnFrame, S: ReturnStack<F> + Default> Machine<M, F, S> {
     pub(crate) fn stack_value_type_index(&self) -> Result<CalendarTypeIndex, MachineError> {
         if self.is_empty() {
             return Err(MachineError::StackUnderflow);
@@ -1005,7 +1077,7 @@ impl<M: Memory> Machine<M> {
     }
 }
 
-impl<M: Memory> Memory for Machine<M> {
+impl<M: Memory, F: ReturnFrame, S: ReturnStack<F> + Default> Memory for Machine<M, F, S> {
     fn start_address(&self) -> u14 {
         self.memory.start_address()
     }
@@ -1067,7 +1139,9 @@ impl<M: Memory> Memory for Machine<M> {
     }
 }
 
-impl<M: Memory> crate::stack::Stack for Machine<M> {
+impl<M: Memory, F: ReturnFrame, S: ReturnStack<F> + Default> crate::stack::Stack
+    for Machine<M, F, S>
+{
     fn is_empty(&self) -> bool {
         self.stack_pointer == self.stack_pointer_start()
     }
@@ -1293,39 +1367,34 @@ impl<M: Memory> crate::stack::Stack for Machine<M> {
     }
 }
 
-impl<M: Memory> ReturnStack for Machine<M> {
-    fn frames(&self) -> &[ReturnFrame] {
-        &self.return_stack[..self.return_stack_len]
+impl<M: Memory, F: ReturnFrame, S: ReturnStack<F> + Default> ReturnStack<F> for Machine<M, F, S> {
+    fn frames(&self) -> &[F] {
+        self.return_stack.frames()
     }
 
     fn size(&self) -> usize {
-        self.return_stack_len
+        self.return_stack.size()
     }
 
-    fn push_frame(&mut self, frame: ReturnFrame) -> Result<(), MachineError> {
-        if self.return_stack_len == RETURN_STACK_CAPACITY {
-            return Err(MachineError::StackOverflow);
-        }
-        self.return_stack[self.return_stack_len] = frame;
-        self.return_stack_len += 1;
-        Ok(())
+    fn push_frame(&mut self, frame: F) -> Result<(), MachineError> {
+        self.return_stack.push_frame(frame)
     }
 
-    fn pop_frame(&mut self) -> Option<ReturnFrame> {
-        if self.return_stack_len == 0 {
-            return None;
-        }
-        self.return_stack_len -= 1;
-        Some(self.return_stack[self.return_stack_len])
+    fn pop_frame(&mut self) -> Option<F> {
+        self.return_stack.pop_frame()
+    }
+
+    fn clear(&mut self) {
+        self.return_stack.clear();
     }
 }
 
-impl<M: Memory> Machine<M> {
+impl<M: Memory, F: ReturnFrame, S: ReturnStack<F> + Default> Machine<M, F, S> {
     fn recur(&mut self, value: Primitive) -> Result<(), MachineError> {
         let value = self.cast_to_data_type(value)?;
         let current = self.read_data_primitive()?;
         let product = current * value;
-        self.write_value(self.data_pointer, &product)
+        self.write_value(self.frame.data_pointer(), &product)
     }
     fn recur_from_addr(&mut self, address: LabelBase) -> Result<(), MachineError> {
         let source = self.resolve_target(address)?;
@@ -1350,7 +1419,7 @@ impl<M: Memory> Machine<M> {
         let src = self.resolve_target(address)?;
         let kind = src.label_kind;
         let value = NumericType::try_from(kind)?.decode_value_from(self, src.day)?;
-        self.compare_value = value;
+        self.frame.set_compare_value(value);
         Ok(())
     }
 
@@ -1363,8 +1432,8 @@ impl<M: Memory> Machine<M> {
         // elements do not carry their own type-index byte, so decode using
         // the type already selected by `on` instead of reading a serialized
         // value header from the preceding byte.
-        let lhs =
-            NumericType::try_from(self.data_type())?.decode_value_from(self, self.data_pointer)?;
+        let lhs = NumericType::try_from(self.data_type())?
+            .decode_value_from(self, self.frame.data_pointer())?;
         match condition {
             CompareTrue => return Ok(u14::from(Primitive::from(lhs)) != 0),
             CompareFalse => return Ok(u14::from(Primitive::from(lhs)) == 0),
@@ -1375,7 +1444,7 @@ impl<M: Memory> Machine<M> {
         }
         let (rhs, relation) = match condition {
             CompareEq | CompareNe | CompareLt | CompareGt | CompareLe | CompareGe => {
-                (self.compare_value, condition)
+                (self.frame.compare_value(), condition)
             }
             CompareTrue | CompareFalse => unreachable!(),
             CompareExpr => unreachable!("expression conditions use the program operand"),
@@ -1452,8 +1521,8 @@ impl<M: Memory> Machine<M> {
                 (BranchCondition::CompareGe, None, Some(base), true)
             }
         };
-        let lhs =
-            NumericType::try_from(self.data_type())?.decode_value_from(self, self.data_pointer)?;
+        let lhs = NumericType::try_from(self.data_type())?
+            .decode_value_from(self, self.frame.data_pointer())?;
         let rhs = if let Some(immediate) = immediate {
             immediate
         } else {
@@ -1474,7 +1543,7 @@ impl<M: Memory> Machine<M> {
         // An expression branch is also a comparison instruction: save its
         // resolved, typed RHS even when the condition is false. A following
         // handoff/consult without an expression then reuses this comparison.
-        self.compare_value = rhs;
+        self.frame.set_compare_value(rhs);
         Ok(match relation {
             BranchCondition::CompareEq => lhs == rhs,
             BranchCondition::CompareNe => lhs != rhs,
@@ -1500,7 +1569,7 @@ impl<M: Memory> Machine<M> {
         if byte_count == 0 || byte_count > digits.len() {
             return Err(MachineError::InvalidValueSize);
         }
-        self.clear_ram_bits(self.data_pointer, &digits[..byte_count])
+        self.clear_ram_bits(self.frame.data_pointer(), &digits[..byte_count])
             .map_err(MachineError::Memory)
     }
     fn free_from_addr(&mut self, address: LabelBase) -> Result<(), MachineError> {
@@ -1540,7 +1609,11 @@ impl<M: Memory> Machine<M> {
                 type_index: source_type,
             }
         })?;
-        self.pop_bytes_into(self.data_pointer, destination_type, Some(source_type))
+        self.pop_bytes_into(
+            self.frame.data_pointer(),
+            destination_type,
+            Some(source_type),
+        )
     }
     fn unshelve_as_type_value(&mut self, source: &Resolved) -> Result<(), MachineError> {
         let type_kind = source.label_kind;
@@ -1630,11 +1703,11 @@ impl<M: Memory> Machine<M> {
                 } else if source.reference {
                     let kind = self.data_type();
                     let span = self.type_span(self.data_type_index())?;
-                    self.clear_ram_range(self.data_pointer, span)
+                    self.clear_ram_range(self.frame.data_pointer(), span)
                         .map_err(MachineError::Memory)?;
                     let value = self
                         .cast_primitive_to_type(Primitive::from(Numeric::from(source.day)), kind)?;
-                    self.write_value(self.data_pointer, &value)?;
+                    self.write_value(self.frame.data_pointer(), &value)?;
                 } else {
                     self.transfer_targets(source, false)?;
                 }
@@ -1682,13 +1755,13 @@ impl<M: Memory> Machine<M> {
                 )?;
             }
             B::CompareExtended(ExtendedArgKind::RecordField) => {
-                self.compare_value = if source.reference {
+                self.frame.set_compare_value(if source.reference {
                     Numeric::from(source.day)
                 } else if let Some(value) = source.resolved_value {
                     value
                 } else {
                     Numeric::from(self.read_operand(&source)?)
-                };
+                });
             }
             B::ShelveExtended(ExtendedArgKind::RecordField) => {
                 if source.resolved_value.is_some() {
@@ -1921,7 +1994,7 @@ impl<M: Memory> Machine<M> {
                     if op.is_halt() {
                         self.halt();
                     } else {
-                        if self.return_stack_len == 0 {
+                        if self.return_stack.size() == 0 {
                             self.pending_task_root_return = true;
                             self.status = MachineStatus::TaskRootReturnRequired;
                             return Ok(());
@@ -1929,17 +2002,15 @@ impl<M: Memory> Machine<M> {
                         let frame = self
                             .pop_frame()
                             .ok_or_else(|| MachineError::StackUnderflow)?;
-                        self.compare_value = frame.compare_value;
-                        self.data_pointer = frame.data_pointer;
-                        self.restore_data_pointer_type(frame.data_pointer_type);
-                        self.commit_pc(frame.instruction_pointer);
+                        self.frame = frame;
+                        self.commit_pc(self.frame.instruction_pointer());
                     }
                 } else {
                     self.commit();
                 }
             }
             B::BookData => {
-                let d = self.data_pointer;
+                let d = self.frame.data_pointer();
                 self.or_ram_byte(d, 1).map_err(MachineError::Memory)?;
                 self.commit();
             }
@@ -1957,7 +2028,7 @@ impl<M: Memory> Machine<M> {
                 self.commit();
             }
             B::ShelveData => {
-                let address = self.data_pointer;
+                let address = self.frame.data_pointer();
                 let type_index = self.data_type_index();
                 self.push_bytes_with_type_index(address, type_index)?;
                 self.commit();
@@ -1967,13 +2038,13 @@ impl<M: Memory> Machine<M> {
                     self.pop_discard()?;
                 } else {
                     let k = self.data_type_index();
-                    self.pop_bytes_into(self.data_pointer, k, None)?;
+                    self.pop_bytes_into(self.frame.data_pointer(), k, None)?;
                 }
                 self.commit();
             }
             B::UnshelveAsData => {
                 let kind = self.data_type_index();
-                self.pop_bytes_into(self.data_pointer, kind, Some(kind))?;
+                self.pop_bytes_into(self.frame.data_pointer(), kind, Some(kind))?;
                 self.commit();
             }
             B::DispatchSyscall(id) => {
@@ -2018,7 +2089,7 @@ impl<M: Memory> Machine<M> {
                     ) => {
                         let dest = self.data_type();
                         let span = self.type_span(self.data_type_index())?;
-                        self.clear_ram_range(self.data_pointer, span)
+                        self.clear_ram_range(self.frame.data_pointer(), span)
                             .map_err(MachineError::Memory)?;
                         let source_value = if let Some(value) = value {
                             Primitive::from(value)
@@ -2026,7 +2097,7 @@ impl<M: Memory> Machine<M> {
                             PrimitiveType::try_from(value_type)?.from_raw(raw)?
                         };
                         let value = self.cast_primitive_to_type(source_value, dest)?;
-                        self.write_value(self.data_pointer, &value)?;
+                        self.write_value(self.frame.data_pointer(), &value)?;
                     }
                     B::BookNotChar(_)
                     | B::BookNotU7(_)
@@ -2078,7 +2149,7 @@ impl<M: Memory> Machine<M> {
                             MergeMode::Xor => lhs ^ rhs,
                             MergeMode::And => lhs & rhs,
                         };
-                        self.write_value(self.data_pointer, &result)?;
+                        self.write_value(self.frame.data_pointer(), &result)?;
                     }
                     B::OverbookChar(_)
                     | B::OverbookU7(_)
@@ -2139,12 +2210,12 @@ impl<M: Memory> Machine<M> {
                     | B::CompareWord(
                         WordArgKind::U14 | WordArgKind::Type | WordArgKind::I14 | WordArgKind::F14,
                     ) => {
-                        self.compare_value = match value {
+                        self.frame.set_compare_value(match value {
                             Some(value) => value,
                             None => Numeric::from(
                                 PrimitiveType::try_from(value_type)?.from_raw(raw as u14)?,
                             ),
-                        };
+                        });
                     }
                     B::ShelveChar(_)
                     | B::ShelveU7(_)
@@ -2174,11 +2245,13 @@ impl<M: Memory> Machine<M> {
 }
 
 /// Read and execute one instruction directly from the program at the current PC.
-fn step_machine<M: Memory>(machine: &mut Machine<M>) {
+fn step_machine<M: Memory, F: ReturnFrame, S: ReturnStack<F> + Default>(
+    machine: &mut Machine<M, F, S>,
+) {
     if !machine.is_running() {
         return;
     }
-    let pc = machine.instruction_pointer;
+    let pc = machine.frame.instruction_pointer();
     let opcode_word = match machine.read_rom_word(pc) {
         Ok(word) => word,
         // Falling off executable ROM is the implicit Halt Always at the end
