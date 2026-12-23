@@ -35,7 +35,7 @@ use nineto5_host::syscall::{
 use nineto5_host::{HostReturnFrame, SdBlockDevice, SdMemory, SD_BLOCK_SIZE};
 use nineto5_lang::{
     Machine, MachineOptions, MachineStatus, Memory, MemoryError, ReturnFrame, ReturnStack,
-    SyscallFlow, SyscallHandler,
+    ReturnStackArray, SyscallFlow, SyscallHandler,
 };
 use panic_halt as _;
 use rp2040_hal as hal;
@@ -79,6 +79,7 @@ use nineto5_lang::CalendarRam512 as PicoCalendar;
 use nineto5_lang::CalendarRam8k as PicoCalendar;
 
 const XOSC_CRYSTAL_HZ: u32 = 12_000_000;
+const PICO_RETURN_STACK_CAPACITY: usize = 128;
 const HEAP_SIZE: usize = 128 * 1024;
 #[cfg(not(feature = "embedded-calendar"))]
 const CALENDAR_FILENAME: &str = "CALENDAR.9T5C";
@@ -841,11 +842,12 @@ fn main() -> ! {
         memory.copy_to_calendar(&mut calendar).unwrap();
     }
 
-    let mut machine =
-        Machine::<_, HostReturnFrame, _, HostServiceError>::from_bytecode_calendar_with_return_frame(
-            calendar,
-            MachineOptions,
-        );
+    let mut machine = Machine::<
+        _,
+        HostReturnFrame,
+        ReturnStackArray<HostReturnFrame, PICO_RETURN_STACK_CAPACITY>,
+        HostServiceError,
+    >::from_bytecode_calendar_with_return_frame(calendar, MachineOptions);
     machine.start();
 
     loop {

@@ -14,7 +14,7 @@ use alloc::boxed::Box;
 use alloc::vec::Vec;
 use core::any::Any;
 use nineto5_core::{u14, u7};
-use nineto5_lang::machine::{MachineStatus, RETURN_STACK_CAPACITY};
+use nineto5_lang::machine::MachineStatus;
 use nineto5_lang::types::{CalendarType, CalendarTypeDescriptor, PtrType, Type, TypeType, F14};
 use nineto5_lang::{
     CalendarTypeIndex, Machine, MachineError, Memory, ReturnFrame, ReturnStack, Stack, SyscallFlow,
@@ -90,16 +90,10 @@ impl<P: PrintService, R: ReadService, G: GpioService, T: TimeService>
                 Ok(Some(SyscallFlow::Advance))
             }
             Ok(Syscall::Trace) => {
-                let mut trace = [0; RETURN_STACK_CAPACITY + 1];
-                let mut len = 0;
-                let stack_len = machine.size().min(RETURN_STACK_CAPACITY);
-                for frame in machine.frames()[..stack_len].iter().rev() {
-                    trace[len] = frame.call_site();
-                    len += 1;
-                }
-                trace[len] = machine.frame.instruction_pointer();
-                len += 1;
-                self.print_service.print_trace(&trace[..len]);
+                let mut trace = Vec::with_capacity(machine.size() + 1);
+                trace.extend(machine.frames().iter().rev().map(ReturnFrame::call_site));
+                trace.push(machine.frame.instruction_pointer());
+                self.print_service.print_trace(&trace);
                 Ok(Some(SyscallFlow::Advance))
             }
             Ok(Syscall::Brief) => match { self.read_service.read() } {

@@ -5,7 +5,8 @@ use crate::bytecode::{
 };
 use crate::bytecode::{Bytecode, ExtendedArgKind};
 use crate::memory::MemoryError;
-use crate::return_stack::{ReturnStack, ReturnStackArray};
+use crate::return_stack::ReturnStack;
+pub use crate::return_stack::{DefaultReturnFrame, ReturnFrame};
 use crate::stack::Stack;
 use crate::types::{
     CalendarPrimitiveType, CalendarPrimitiveValue, CalendarType, CalendarTypeTag, CalendarValue,
@@ -14,7 +15,7 @@ use crate::types::{
 use crate::{CalendarTypeDescriptor, CalendarTypeIndex, Memory, TypedMemory};
 #[cfg(test)]
 use alloc::string::String;
-use nineto5_core::{decode_i14, f14, u14, u7, CalendarDay, DataPointer, U14_MAX};
+use nineto5_core::{decode_i14, f14, u14, u7, CalendarDay, U14_MAX};
 
 pub use crate::error::{HostError, MachineError, MachineStatus};
 
@@ -154,102 +155,12 @@ pub enum CombineOp {
     Intersect,
 }
 
-/// State a frame must preserve while a nested call is running. Hosts may add
-/// their own data to a frame, but these accessors are required by the machine.
-/// `Any` lets host-side syscall adapters inspect optional host-specific frame
-/// state without adding device concepts to the language runtime.
-pub trait ReturnFrame: Clone + Default + core::any::Any {
-    fn instruction_pointer(&self) -> u14;
-    fn set_instruction_pointer(&mut self, value: u14);
-
-    fn next_instruction_pointer(&self) -> u14;
-    fn set_next_instruction_pointer(&mut self, value: u14);
-
-    fn call_site(&self) -> u14;
-    fn set_call_site(&mut self, value: u14);
-
-    fn compare_value(&self) -> Numeric;
-    fn set_compare_value(&mut self, value: Numeric);
-
-    fn data_pointer(&self) -> DataPointer;
-    fn set_data_pointer(&mut self, value: DataPointer);
-
-    fn data_pointer_type(&self) -> CalendarTypeDescriptor;
-    fn set_data_pointer_type(&mut self, value: CalendarTypeDescriptor);
-}
-
-/// Built-in return frame used by default by [`Machine`].
-#[derive(Debug, Clone, Copy)]
-pub struct DefaultReturnFrame {
-    instruction_pointer: u14,
-    next_instruction_pointer: u14,
-    call_site: u14,
-    compare_value: Numeric,
-    data_pointer: DataPointer,
-    data_pointer_type: CalendarTypeDescriptor,
-}
-
-impl Default for DefaultReturnFrame {
-    fn default() -> Self {
-        Self {
-            instruction_pointer: 0,
-            next_instruction_pointer: 0,
-            call_site: 0,
-            compare_value: Numeric::U7(crate::types::U7 { value: 0 }),
-            data_pointer: 0,
-            data_pointer_type: CalendarTypeDescriptor::U7,
-        }
-    }
-}
-
-impl ReturnFrame for DefaultReturnFrame {
-    fn instruction_pointer(&self) -> u14 {
-        self.instruction_pointer
-    }
-    fn set_instruction_pointer(&mut self, value: u14) {
-        self.instruction_pointer = value;
-    }
-    fn next_instruction_pointer(&self) -> u14 {
-        self.next_instruction_pointer
-    }
-    fn set_next_instruction_pointer(&mut self, value: u14) {
-        self.next_instruction_pointer = value;
-    }
-    fn call_site(&self) -> u14 {
-        self.call_site
-    }
-    fn set_call_site(&mut self, value: u14) {
-        self.call_site = value;
-    }
-    fn compare_value(&self) -> Numeric {
-        self.compare_value
-    }
-    fn set_compare_value(&mut self, value: Numeric) {
-        self.compare_value = value;
-    }
-    fn data_pointer(&self) -> DataPointer {
-        self.data_pointer
-    }
-    fn set_data_pointer(&mut self, value: DataPointer) {
-        self.data_pointer = value;
-    }
-    fn data_pointer_type(&self) -> CalendarTypeDescriptor {
-        self.data_pointer_type
-    }
-    fn set_data_pointer_type(&mut self, value: CalendarTypeDescriptor) {
-        self.data_pointer_type = value;
-    }
-}
-
-/// Maximum number of nested calls supported by the machine.
-pub const RETURN_STACK_CAPACITY: usize = 128;
-
 /// Portable bytecode machine. Program and data storage are provided by `M`,
 /// and host effects are handled through the syscall interface.
 pub struct Machine<
     M: Memory,
     F: ReturnFrame = DefaultReturnFrame,
-    S: ReturnStack<F> = ReturnStackArray<F, RETURN_STACK_CAPACITY>,
+    S: ReturnStack<F> = crate::return_stack::ReturnStackVec<F>,
     E: HostError = core::convert::Infallible,
 > {
     /// Kept private so callers interact with the backend through `Machine`'s
@@ -347,7 +258,7 @@ impl<M: Memory, F: ReturnFrame, S: ReturnStack<F> + Default, E: HostError> Machi
 }
 
 impl<M: Memory>
-    Machine<M, DefaultReturnFrame, ReturnStackArray<DefaultReturnFrame, RETURN_STACK_CAPACITY>>
+    Machine<M, DefaultReturnFrame, crate::return_stack::ReturnStackVec<DefaultReturnFrame>>
 {
     /// Create a machine using the standard return-frame representation.
     pub fn from_bytecode_calendar(memory: M, options: MachineOptions) -> Self {

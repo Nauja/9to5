@@ -26,10 +26,7 @@ pub use return_frame::HostReturnFrame;
 pub type HostMachine<M> = nineto5_lang::Machine<
     M,
     HostReturnFrame,
-    nineto5_lang::ReturnStackArray<
-        HostReturnFrame,
-        { nineto5_lang::machine::RETURN_STACK_CAPACITY },
-    >,
+    nineto5_lang::ReturnStackVec<HostReturnFrame>,
     syscall::HostServiceError,
 >;
 #[cfg(feature = "embedded")]

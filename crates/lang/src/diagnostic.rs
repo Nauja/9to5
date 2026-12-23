@@ -2,8 +2,9 @@
 
 use crate::{
     u14, CalendarTypeDescriptor, DecodeError, ExecutionError, Machine, MachineError, MachineStatus,
-    Memory, ReturnFrame, ReturnStack, StackError, TypeError, RETURN_STACK_CAPACITY,
+    Memory, ReturnFrame, ReturnStack, StackError, TypeError,
 };
+use alloc::vec::Vec;
 use core::fmt;
 
 /// Write a runtime error without allocating.
@@ -173,14 +174,9 @@ pub fn report_error<
     let MachineStatus::Error(error) = machine.status else {
         return Ok(());
     };
-    let mut trace = [0; RETURN_STACK_CAPACITY + 1];
-    let mut len = 0;
-    let stack_len = machine.size().min(RETURN_STACK_CAPACITY);
-    for frame in machine.frames()[..stack_len].iter().rev() {
-        trace[len] = frame.call_site();
-        len += 1;
-    }
-    trace[len] = machine.frame.instruction_pointer();
-    len += 1;
-    report_machine_error(output, &trace[..len], error)
+    let stack_len = machine.size();
+    let mut trace = Vec::with_capacity(stack_len + 1);
+    trace.extend(machine.frames().iter().rev().map(ReturnFrame::call_site));
+    trace.push(machine.frame.instruction_pointer());
+    report_machine_error(output, &trace, error)
 }
