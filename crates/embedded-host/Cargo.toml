@@ -1,0 +1,23 @@
+[package]
+name = "nineto5-embedded-host"
+version = "0.3.0"
+edition.workspace = true
+license.workspace = true
+documentation = "https://docs.rs/nineto5-embedded-host"
+homepage.workspace = true
+repository.workspace = true
+description = "Embedded hardware services and machine runner for 9to5"
+readme = "README.md"
+keywords = ["9to5", "embedded", "runtime", "embedded-hal"]
+categories = ["embedded", "no-std"]
+
+[features]
+default = []
+
+[dependencies]
+embedded-hal.workspace = true
+embedded-io.workspace = true
+embedded-sdmmc.workspace = true
+nineto5-core.workspace = true
+nineto5-host.workspace = true
+nineto5-lang.workspace = true

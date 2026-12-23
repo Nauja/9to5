@@ -15,8 +15,6 @@ pub mod compiler;
 ))]
 pub use nineto5_sck as schedule_compiler;
 pub mod return_frame;
-#[cfg(feature = "embedded")]
-pub mod spi;
 pub mod syscall;
 pub mod types;
 #[cfg(feature = "source-map")]
@@ -29,9 +27,3 @@ pub type HostMachine<M> = nineto5_lang::Machine<
     nineto5_lang::ReturnStackVec<HostReturnFrame>,
     syscall::HostServiceError,
 >;
-#[cfg(feature = "embedded")]
-pub use spi::{SdBlockDevice, SdMemory, SpiMemory, SpiZeroMemory, SD_BLOCK_SIZE};
-#[cfg(feature = "embedded")]
-pub use syscall::HalI2cService;
-#[cfg(feature = "embedded")]
-pub use syscall::HalSpiService;

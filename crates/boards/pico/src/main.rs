@@ -23,25 +23,26 @@ use hal::gpio::FunctionSpi;
 #[cfg(feature = "rtc-clock")]
 use hal::i2c::I2C;
 use hal::pac;
+use hal::sio::Sio;
 #[cfg(not(feature = "embedded-calendar"))]
 use hal::spi::Spi;
 use hal::uart::{DataBits, StopBits, UartConfig, UartPeripheral};
 use nineto5_core::u7;
-use nineto5_host::syscall::{
-    EmbeddedReadService, EmptyCalendarCustomTypeRegistry, GpioService, HostServiceError,
-    HostSyscallHandler, HostSyscallHandlerBuilder, PrintService, ReadService, TimeService,
-    WritePrintServiceBuilder,
+use nineto5_embedded_host::{
+    run_machine, ClockService, Ds3231Clock, EmbeddedReadService, RtcStartupStatus, SdBlockDevice,
+    SdMemory, SD_BLOCK_SIZE,
 };
-use nineto5_host::{HostReturnFrame, SdBlockDevice, SdMemory, SD_BLOCK_SIZE};
+use nineto5_host::syscall::{
+    GpioService, HostServiceError, HostSyscallHandler, HostSyscallHandlerBuilder, PrintService,
+    ReadService, TimeService, WritePrintServiceBuilder,
+};
+use nineto5_host::HostReturnFrame;
 use nineto5_lang::{
-    Machine, MachineOptions, MachineStatus, Memory, MemoryError, ReturnFrame, ReturnStack,
-    ReturnStackArray, SyscallFlow, SyscallHandler,
+    EmptyCalendarCustomTypeRegistry, Machine, MachineOptions, MachineStatus, Memory, MemoryError,
+    ReturnFrame, ReturnStack, ReturnStackArray, SyscallFlow, SyscallHandler,
 };
 use panic_halt as _;
 use rp2040_hal as hal;
-
-#[cfg(feature = "rtc-clock")]
-mod clock;
 
 #[cfg(pico_calendar_64)]
 use nineto5_lang::Calendar128 as PicoCalendar;
@@ -99,6 +100,8 @@ static mut HEAP_STORAGE: HeapStorage = HeapStorage([0; HEAP_SIZE]);
 #[used]
 pub static BOOT2: [u8; 256] = rp2040_boot2::BOOT_LOADER_W25Q080;
 
+type PicoTimer = hal::Timer;
+
 type PicoInputPin =
     hal::gpio::Pin<hal::gpio::DynPinId, hal::gpio::FunctionSioInput, hal::gpio::PullNone>;
 type PicoOutputPin =
@@ -144,25 +147,9 @@ impl GpioService for PicoGpioService {
 }
 
 struct PicoTimeService<C> {
-    timer: hal::Timer,
+    timer: PicoTimer,
     clock: C,
-}
-
-trait PicoClockService {
-    fn seconds_since_midnight(&self) -> Option<u32>;
-}
-
-impl PicoClockService for () {
-    fn seconds_since_midnight(&self) -> Option<u32> {
-        None
-    }
-}
-
-#[cfg(feature = "rtc-clock")]
-impl<I: embedded_hal::i2c::I2c> PicoClockService for clock::Ds3231Clock<I> {
-    fn seconds_since_midnight(&self) -> Option<u32> {
-        clock::Ds3231Clock::seconds_since_midnight(self)
-    }
+    cpu_clock_hz: u32,
 }
 
 #[cfg(not(feature = "embedded-calendar"))]
@@ -547,7 +534,7 @@ impl OutputPin for PicoGpioPin {
     }
 }
 
-impl<C: PicoClockService> TimeService for PicoTimeService<C> {
+impl<C: ClockService> TimeService for PicoTimeService<C> {
     fn monotonic_millis(&self) -> Option<u64> {
         Some(self.timer.get_counter().ticks() / 1_000)
     }
@@ -557,8 +544,13 @@ impl<C: PicoClockService> TimeService for PicoTimeService<C> {
     }
 
     fn sleep_ms(&self, millis: nineto5_core::u14) {
-        // RP2040 runs at the configured 125 MHz system clock.
-        cortex_m::asm::delay(u32::from(millis).saturating_mul(125_000));
+        let cycles_per_ms = (self.cpu_clock_hz / 1_000).max(1);
+        let mut remaining = u32::from(millis);
+        while remaining != 0 {
+            let chunk = remaining.min(u32::MAX / cycles_per_ms);
+            cortex_m::asm::delay(chunk * cycles_per_ms);
+            remaining -= chunk;
+        }
     }
 }
 
@@ -614,8 +606,7 @@ impl<P: PrintService, R: ReadService, G: GpioService, T: TimeService>
 }
 
 impl<P: PrintService, R: ReadService, G: GpioService, T: TimeService>
-    SyscallHandler<HostServiceError>
-    for PicoSyscallHandler<P, R, G, T>
+    SyscallHandler<HostServiceError> for PicoSyscallHandler<P, R, G, T>
 {
     fn dispatch<M: Memory, F: ReturnFrame, S: ReturnStack<F> + Default>(
         &self,
@@ -635,7 +626,7 @@ fn main() -> ! {
     }
 
     let mut peripherals = pac::Peripherals::take().unwrap();
-    let sio = hal::Sio::new(peripherals.SIO);
+    let sio = Sio::new(peripherals.SIO);
     let mut watchdog = hal::Watchdog::new(peripherals.WATCHDOG);
     let clocks = hal::clocks::init_clocks_and_plls(
         XOSC_CRYSTAL_HZ,
@@ -710,7 +701,7 @@ fn main() -> ! {
             &mut peripherals.RESETS,
             clocks.peripheral_clock.freq(),
         );
-        let clock = clock::Ds3231Clock::new(i2c);
+        let clock = Ds3231Clock::new(i2c);
         let rtc_startup = clock.ensure_valid();
         (clock, rtc_startup)
     };
@@ -729,13 +720,15 @@ fn main() -> ! {
             &mut peripherals.RESETS,
             clocks.peripheral_clock.freq(),
         );
-        let clock = clock::Ds3231Clock::new(i2c);
+        let clock = Ds3231Clock::new(i2c);
         let rtc_startup = clock.ensure_valid();
         (clock, rtc_startup)
     };
     #[cfg(not(feature = "rtc-clock"))]
     let clock = ();
-    let (uart_reader, mut uart_writer) = uart.split();
+    let (uart_reader, uart_writer) = uart.split();
+    #[cfg(feature = "rtc-clock")]
+    let mut uart_writer = uart_writer;
     #[cfg(feature = "rtc-clock")]
     let (clock, rtc_startup) = clock;
     #[cfg(feature = "rtc-clock")]
@@ -746,16 +739,16 @@ fn main() -> ! {
         #[cfg(not(feature = "pimoroni"))]
         let _ = writeln!(&mut uart_writer, "RTC bus: I2C0 GP4 SDA, GP5 SCL");
         match rtc_startup {
-            clock::RtcStartupStatus::AlreadyValid => {
+            RtcStartupStatus::AlreadyValid => {
                 let _ = writeln!(&mut uart_writer, "RTC: time is valid");
             }
-            clock::RtcStartupStatus::Initialized => {
+            RtcStartupStatus::Initialized => {
                 let _ = writeln!(
                     &mut uart_writer,
                     "RTC: initialized to 2000-01-01 17:00:00 UTC"
                 );
             }
-            clock::RtcStartupStatus::Failed(stage, Some(kind)) => {
+            RtcStartupStatus::Failed(stage, Some(kind)) => {
                 let _ = writeln!(
                     &mut uart_writer,
                     "RTC: initialization failed while {stage}: {kind:?}"
@@ -771,7 +764,7 @@ fn main() -> ! {
                     let _ = writeln!(&mut uart_writer);
                 }
             }
-            clock::RtcStartupStatus::Failed(stage, None) => {
+            RtcStartupStatus::Failed(stage, None) => {
                 let _ = writeln!(&mut uart_writer, "RTC: initialization failed while {stage}");
             }
         }
@@ -786,7 +779,11 @@ fn main() -> ! {
         print_service,
         read_service,
         gpio_service,
-        PicoTimeService { timer, clock },
+        PicoTimeService {
+            timer,
+            clock,
+            cpu_clock_hz: clocks.system_clock.freq().to_Hz(),
+        },
     );
     let mut calendar = PicoCalendar::new();
 
@@ -851,16 +848,7 @@ fn main() -> ! {
     machine.start();
 
     loop {
-        machine.run();
-        match machine.status {
-            MachineStatus::DispatchRequired(id) => {
-                let count = machine.pop_syscall_argument_count()?;
-                let result = handler.dispatch(id, count, &mut machine);
-                let _ = machine.complete_pending_syscall(id, result);
-            }
-            MachineStatus::TaskRootReturnRequired => {
-                let _ = machine.complete_task_root_return(false);
-            }
+        match run_machine(&mut machine, &handler) {
             MachineStatus::WaitingForInput => machine.resume(),
             MachineStatus::Running => {}
             MachineStatus::Error(_) => {
@@ -872,6 +860,9 @@ fn main() -> ! {
             MachineStatus::Paused | MachineStatus::Halted => loop {
                 cortex_m::asm::wfi();
             },
+            MachineStatus::DispatchRequired(_) | MachineStatus::TaskRootReturnRequired => {
+                unreachable!("embedded runner returns only at a stopped machine status")
+            }
         }
     }
 }

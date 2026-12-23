@@ -19,11 +19,6 @@ targets = ["x86_64-unknown-linux-gnu"]
 default = ["std", "source-map"]
 std = ["nineto5-lang/std", "dep:libc"]
 source-map = ["nineto5-lang/source-map"]
-embedded = [
-    "dep:embedded-hal",
-    "dep:embedded-io",
-    "dep:embedded-sdmmc",
-]
 sck = [
     "std",
     "source-map",
@@ -41,9 +36,6 @@ bf = ["packer", "nineto5-sck/bf"]
 nineto5-core.workspace = true
 nineto5-lang = { workspace = true, features = ["alloc"] }
 derive_builder.workspace = true
-embedded-hal = { workspace = true, optional = true }
-embedded-io = { workspace = true, optional = true }
-embedded-sdmmc = { workspace = true, optional = true }
 num_enum.workspace = true
 thiserror.workspace = true
 nineto5-sck = { workspace = true, default-features = false, optional = true }

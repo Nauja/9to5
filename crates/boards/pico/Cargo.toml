@@ -6,7 +6,7 @@ license.workspace = true
 documentation = "https://docs.rs/nineto5-pico"
 homepage.workspace = true
 repository.workspace = true
-description = "9to5 runtime and hardware services for RP2040"
+description = "9to5 runtime and hardware services for Raspberry Pi Pico (RP2040)"
 readme = "README.md"
 keywords = ["9to5", "rp2040", "pico", "embedded"]
 categories = ["embedded", "hardware-support"]
@@ -43,9 +43,10 @@ embedded-hal = { workspace = true, optional = true }
 embedded-hal-bus = { version = "0.3", default-features = false, optional = true }
 embedded-sdmmc = { workspace = true, optional = true }
 nineto5-core.workspace = true
+nineto5-embedded-host.workspace = true
 nineto5-lang.workspace = true
-nineto5-cli = { workspace = true, features = ["embedded"] }
-nineto5-host = { workspace = true, default-features = false, features = ["embedded"] }
+nineto5-cli.workspace = true
+nineto5-host = { workspace = true, default-features = false }
 cortex-m = { version = "0.7.7", optional = true }
 cortex-m-rt = { version = "0.7.5", optional = true }
 embedded-alloc = { version = "0.7", optional = true }

@@ -3,8 +3,8 @@
 Shared host-side syscall IDs, builtin dispatch, and device service interfaces
 for the 9to5 runtime. Use this crate when embedding `nineto5-lang` in an
 application or on a board that needs the standard print, input, GPIO, time, or
-BCD time behavior. The optional `embedded` feature also provides indexed I²C
-buses for the standard I²C syscalls.
+BCD time behavior. Embedded device adapters and the machine run loop are
+provided by `nineto5-embedded-host`.
 
 The language crate deliberately leaves syscall IDs and device behavior to its
 host. `nineto5-host` provides the standard `Syscall` enum and
@@ -18,9 +18,6 @@ crate also provides the matching source mapping and type registrations.
   standard `time` syscall uses the operating system's local timezone.
 - `source-map` (default) enables source-aware trace output and the language
   source-map metadata. It can be disabled for smaller embedded builds.
-- `embedded` enables adapters for `embedded-io` input, `embedded-hal` digital
-  GPIO pins, `embedded-hal` I²C buses, and SPI/SD-card-backed `Memory`
-  implementations. It can be used without `std`.
 - `sck` enables the shared SCK compiler setup and builtin syscall mapping,
   including parsing support. `parser` is an alias for `sck`.
 - `parser`, `png`, `net`, `packer`, and `bf` enable the matching SCK feature
@@ -32,7 +29,8 @@ Disable default features for a `no_std` target:
 ```toml
 [dependencies]
 nineto5-lang = { version = "0.3", default-features = false, features = ["alloc"] }
-nineto5-host = { version = "0.3", default-features = false, features = ["embedded"] }
+nineto5-host = { version = "0.3", default-features = false }
+nineto5-embedded-host = { version = "0.3", default-features = false }
 ```
 
 For source compilation on a `std` host, enable `sck`:
@@ -50,9 +48,9 @@ nineto5-host = { version = "0.3", default-features = false, features = ["parser"
 ## Configure builtin services
 
 The handler builder accepts implementations of `PrintService`, `ReadService`,
-`GpioService`, and `TimeService`. With `embedded`, it can also take an
-`I2cService`. The crate exports standard and null implementations, along with
-embedded adapters where enabled.
+`GpioService`, `TimeService`, `I2cService`, and `SpiService`. The crate exports
+standard and null implementations. `nineto5-embedded-host` provides hardware
+adapters for those service traits.
 
 ```rust,ignore
 use nineto5_host::syscall::{
@@ -127,5 +125,3 @@ for loading calendars, dispatching calls, and resuming the machine.
 - `value_format` formats typed values from calendar memory for debuggers and
   other host-side tools.
 - `types` lists the standard primitive descriptors and builtin host records.
-- `spi` provides `SpiMemory`, `SpiZeroMemory`, and `SdMemory` adapters for
-  embedded calendar storage.

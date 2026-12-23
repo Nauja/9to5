@@ -56,10 +56,10 @@ are presented.
 
 ## Raspberry Pi Pico
 
-The `nineto5-pico` crate is a `no_std` RP2040 host. It connects machine text
-I/O to UART0 and implements GPIO syscalls using the chip's GPIO pins. It has no
-desktop operating system; the firmware initializes the hardware, loads a
-calendar, and runs the machine directly.
+The `nineto5-pico` and `nineto5-pico2` crates are `no_std` hosts for RP2040 and
+RP2350 boards. Each connects machine text I/O to UART0 and implements GPIO
+syscalls using the chip's GPIO pins. The firmware initializes the hardware,
+loads a calendar, and runs the machine directly.
 
 The firmware can load a `.9t5c` package from an SD card at startup, or embed a
 `.9t5` source schedule or `.9t5c` package into flash at build time. The
@@ -93,7 +93,7 @@ embed the hosted player in a page, see [Embed on the web](embed-on-the-web.md).
 ## Choosing an integration
 
 Use the CLI when a program should run as a desktop command or in the terminal
-UI. Use the Pico host when the program should run on RP2040 hardware with
+UI. Use the Pico host when the program should run on RP2040 or RP2350 hardware with
 bounded memory and direct GPIO access. Use the WebAssembly runtime when
 compilation and execution should happen in a browser. In each case, the
 language instructions stay the same; the host determines how input, output,

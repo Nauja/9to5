@@ -14,7 +14,6 @@ categories = ["command-line-utilities", "development-tools"]
 [features]
 default = ["std", "clap", "tui", "sck"]
 std = ["nineto5-core/std", "nineto5-lang/std", "nineto5-host/std", "dep:anyhow", "dep:serde_json"]
-embedded = ["nineto5-host/embedded", "dep:embedded-hal", "dep:embedded-io"]
 compiler = ["std", "nineto5-host/sck", "dep:nineto5-sck", "nineto5-sck/packer"]
 clap = ["std", "dep:clap"]
 tui = ["clap", "dep:crossterm", "dep:ratatui"]
@@ -34,8 +33,6 @@ anyhow = { workspace = true, features = ["std"], optional = true }
 clap = { version = "4", features = ["derive"], optional = true }
 crossterm = { version = "0.28", optional = true }
 derive_builder.workspace = true
-embedded-hal = { workspace = true, optional = true }
-embedded-io = { workspace = true, optional = true }
 nineto5-core = { workspace = true, default-features = false }
 nineto5-lang = { workspace = true, default-features = false, features = ["alloc", "source-map"] }
 nineto5-host = { workspace = true, default-features = false, features = ["source-map"] }

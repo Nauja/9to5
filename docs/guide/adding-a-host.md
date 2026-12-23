@@ -8,20 +8,23 @@ syscall and tells the machine when it can continue.
 
 For the runtime contract behind this design, see
 [ADR 013: Keep syscall dispatch outside the machine](../adrs/013-host-owned-syscall-dispatch.md).
-The [CLI](../../crates/cli/src/main.rs), [Pico firmware](../../crates/pico/src/main.rs),
-and [host integrations](display.md) are working examples.
+The [CLI](../../crates/cli/src/main.rs), [Pico firmware](../../crates/boards/pico/src/main.rs),
+[Pico 2 firmware](../../crates/boards/pico2/src/main.rs), and
+[host integrations](display.md) are working examples.
 
 ## 1. Add the runtime dependency
 
 Add `nineto5-lang` for the machine and `nineto5-host` for the shared builtin
-syscall services and dispatcher. The host crate has `std`, `source-map`,
-`embedded`, and SCK integration features; Pico and WebAssembly use the shared
-host runtime with their own service adapters.
+syscall services and dispatcher. Add `nineto5-embedded-host` when using
+`embedded-hal` devices or its embedded machine runner. The host crate has
+`std`, `source-map`, and SCK integration features; Pico and WebAssembly use the
+shared host runtime with their own service adapters.
 
 ```toml
 [dependencies]
 nineto5-lang = { path = "../lang", default-features = false, features = ["alloc"] }
-nineto5-host = { path = "../host", default-features = false, features = ["embedded"] }
+nineto5-host = { path = "../host", default-features = false }
+nineto5-embedded-host = { path = "../embedded-host" }
 ```
 
 If the host compiles 9to5 source, enable `nineto5-host`'s `sck` feature. It
@@ -50,15 +53,21 @@ The CLI and Pico examples show different loading strategies: the CLI loads a
 package for a desktop process, while Pico can load from an SD card or embed a
 calendar in firmware.
 
-For embedded SPI storage, enable `nineto5-host`'s `embedded` feature and use
-`nineto5_host::spi::{SpiMemory, SpiZeroMemory, SdMemory}`. These backends
-implement the language crate's `Memory` trait; SPI and SD-card support is a
-host concern, so `nineto5-lang` has no SPI module or embedded SPI feature.
+For embedded execution, `nineto5_embedded_host::run_machine` owns the shared
+dispatch loop. It services syscall requests and task-root returns, then returns
+when the machine waits for input, pauses, halts, or fails. The board resumes
+input waits and decides how to report errors or enter a low-power state.
+
+For embedded SPI storage, use the memory backends from
+`nineto5_embedded_host::spi`: `SpiMemory`, `SpiZeroMemory`, and `SdMemory`.
+These backends implement the language crate's `Memory` trait; SPI and SD-card
+support is a host concern, so `nineto5-lang` has no SPI module or embedded SPI
+feature.
 
 ## 3. Implement host services
 
-`HostSyscallHandlerBuilder` needs print, read, GPIO, and time services. With
-the `embedded` feature, it can also take an `I2cService`.
+`HostSyscallHandlerBuilder` needs print, read, GPIO, and time services. It can
+also take `I2cService` and `SpiService` implementations.
 Implement the service traits from `nineto5_host::syscall` that match the host's
 capabilities:
 
@@ -67,7 +76,7 @@ capabilities:
   arrive later; the machine can wait and resume. Use `Eof` for permanent end
   of input.
 - `GpioService` reads and writes numbered pins. `NullGpioService` reads low
-  and ignores writes. `HalGpioService` is a generic adapter when the host uses
+  and ignores writes. `nineto5_embedded_host::HalGpioService` adapts
   `embedded-hal` pins; the host still chooses its concrete pin type and array.
 - `TimeService` supplies sleep, local wall-clock seconds since midnight, and
   monotonic milliseconds as needed. `DefaultTimeService` selects the standard
@@ -92,9 +101,9 @@ These keep the service interface explicit while providing the documented
 no-device behavior.
 
 For embedded I²C, provide a fixed array of `embedded-hal` I²C buses through
-`HalI2cService`. The `i2cselect` syscall selects an array index and device
-address in `HostReturnFrame`; subsequent `i2cread` and `i2cwrite` syscalls
-operate on that selection. A host without the `embedded` feature, a selected
+`nineto5_embedded_host::HalI2cService`. The `i2cselect` syscall selects an
+array index and device address in `HostReturnFrame`; subsequent `i2cread` and `i2cwrite` syscalls
+operate on that selection. A host without a configured I²C service, a selected
 bus, or an available bus reports a runtime error.
 
 ```rust,ignore

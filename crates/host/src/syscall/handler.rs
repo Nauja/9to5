@@ -66,11 +66,11 @@ impl<P: PrintService, R: ReadService, G: GpioService, T: TimeService>
             }
             Ok(syscall @ (Syscall::Print | Syscall::Println)) => {
                 for index in 0..usize::from(argument_count) {
-                    let calendar_type = machine.peek_type()?.ok_or(
-                        MachineError::<HostServiceError>::Stack(
-                            nineto5_lang::StackError::Underflow(None),
-                        ),
-                    )?;
+                    let calendar_type = machine.peek_type()?.ok_or(MachineError::<
+                        HostServiceError,
+                    >::Stack(
+                        nineto5_lang::StackError::Underflow(None),
+                    ))?;
                     let value_address = machine.position();
                     self.print_service
                         .print_value(value_address, machine, calendar_type, false)
@@ -136,12 +136,12 @@ impl<P: PrintService, R: ReadService, G: GpioService, T: TimeService>
                 Ok(Some(SyscallFlow::Advance))
             }
             Ok(Syscall::Time) => {
-                let seconds = self
-                    .time_service
-                    .local_seconds_since_midnight()
-                    .ok_or(MachineError::<HostServiceError>::Execution(
-                        nineto5_lang::ExecutionError::Syscall { id },
-                    ))?
+                let seconds =
+                    self.time_service
+                        .local_seconds_since_midnight()
+                        .ok_or(MachineError::<HostServiceError>::Execution(
+                            nineto5_lang::ExecutionError::Syscall { id },
+                        ))?
                         % 86_400;
                 let bcd = |value: u7| ((value / 10) * 16 + value % 10) as u7;
                 let bcd = Bcd {
@@ -409,90 +409,57 @@ impl<P: PrintService, R: ReadService, G: GpioService, T: TimeService>
                 Ok(Some(SyscallFlow::Advance))
             }
             Ok(Syscall::I2cSelect) => {
-                #[cfg(feature = "embedded")]
-                {
-                    let device_address = machine.pop_primitive::<nineto5_lang::types::U7>()?;
-                    let bus = machine.pop_primitive::<nineto5_lang::types::U14>()?;
-                    if !self
-                        .i2c_service
-                        .as_deref()
-                        .ok_or(MachineError::<HostServiceError>::Execution(
-                            nineto5_lang::ExecutionError::Syscall { id },
-                        ))?
-                        .has_bus(bus)
-                    {
-                        return Err(MachineError::<HostServiceError>::Execution(
-                            nineto5_lang::ExecutionError::Syscall { id },
-                        ));
-                    }
-                    let frame = (&mut machine.frame as &mut dyn Any)
-                        .downcast_mut::<HostReturnFrame>()
-                        .ok_or(MachineError::<HostServiceError>::Execution(
-                            nineto5_lang::ExecutionError::Syscall { id },
-                        ))?;
-                    frame.select_i2c_device(bus, device_address);
-                    Ok(Some(SyscallFlow::Advance))
-                }
-                #[cfg(not(feature = "embedded"))]
-                {
-                    let _ = machine;
-                    let _ = &self.i2c_service;
-                    Err(MachineError::<HostServiceError>::Execution(
+                let device_address = machine.pop_primitive::<nineto5_lang::types::U7>()?;
+                let bus = machine.pop_primitive::<nineto5_lang::types::U14>()?;
+                if !self
+                    .i2c_service
+                    .as_deref()
+                    .ok_or(MachineError::<HostServiceError>::Execution(
                         nineto5_lang::ExecutionError::Syscall { id },
-                    ))
+                    ))?
+                    .has_bus(bus)
+                {
+                    return Err(MachineError::<HostServiceError>::Execution(
+                        nineto5_lang::ExecutionError::Syscall { id },
+                    ));
                 }
+                let frame = (&mut machine.frame as &mut dyn Any)
+                    .downcast_mut::<HostReturnFrame>()
+                    .ok_or(MachineError::<HostServiceError>::Execution(
+                        nineto5_lang::ExecutionError::Syscall { id },
+                    ))?;
+                frame.select_i2c_device(bus, device_address);
+                Ok(Some(SyscallFlow::Advance))
             }
             Ok(Syscall::I2cRead) => {
-                #[cfg(feature = "embedded")]
-                {
-                    let (bus, device_address) = i2c_selection(&machine.frame)?;
-                    let value = self
-                        .i2c_service
-                        .as_deref()
-                        .ok_or(MachineError::<HostServiceError>::Execution(
-                            nineto5_lang::ExecutionError::Syscall { id },
-                        ))?
-                        .read_byte(bus, device_address)
-                        .map_err(|error| MachineError::<HostServiceError>::Host(error.into()))?;
-                    machine.push_primitive::<nineto5_lang::types::U14>(u14::from(value))?;
-                    Ok(Some(SyscallFlow::Advance))
-                }
-                #[cfg(not(feature = "embedded"))]
-                {
-                    let _ = machine;
-                    let _ = &self.i2c_service;
-                    Err(MachineError::<HostServiceError>::Execution(
+                let (bus, device_address) = i2c_selection(&machine.frame)?;
+                let value = self
+                    .i2c_service
+                    .as_deref()
+                    .ok_or(MachineError::<HostServiceError>::Execution(
                         nineto5_lang::ExecutionError::Syscall { id },
-                    ))
-                }
+                    ))?
+                    .read_byte(bus, device_address)
+                    .map_err(|error| MachineError::<HostServiceError>::Host(error.into()))?;
+                machine.push_primitive::<nineto5_lang::types::U14>(u14::from(value))?;
+                Ok(Some(SyscallFlow::Advance))
             }
             Ok(Syscall::I2cWrite) => {
-                #[cfg(feature = "embedded")]
-                {
-                    let value = machine.pop_primitive::<nineto5_lang::types::U14>()?;
-                    let value = u8::try_from(value).map_err(|_| {
-                        MachineError::<HostServiceError>::Execution(
-                            nineto5_lang::ExecutionError::Syscall { id },
-                        )
-                    })?;
-                    let (bus, device_address) = i2c_selection(&machine.frame)?;
-                    self.i2c_service
-                        .as_deref()
-                        .ok_or(MachineError::<HostServiceError>::Execution(
-                            nineto5_lang::ExecutionError::Syscall { id },
-                        ))?
-                        .write_byte(bus, device_address, value)
-                        .map_err(|error| MachineError::<HostServiceError>::Host(error.into()))?;
-                    Ok(Some(SyscallFlow::Advance))
-                }
-                #[cfg(not(feature = "embedded"))]
-                {
-                    let _ = machine;
-                    let _ = &self.i2c_service;
-                    Err(MachineError::<HostServiceError>::Execution(
+                let value = machine.pop_primitive::<nineto5_lang::types::U14>()?;
+                let value = u8::try_from(value).map_err(|_| {
+                    MachineError::<HostServiceError>::Execution(
                         nineto5_lang::ExecutionError::Syscall { id },
-                    ))
-                }
+                    )
+                })?;
+                let (bus, device_address) = i2c_selection(&machine.frame)?;
+                self.i2c_service
+                    .as_deref()
+                    .ok_or(MachineError::<HostServiceError>::Execution(
+                        nineto5_lang::ExecutionError::Syscall { id },
+                    ))?
+                    .write_byte(bus, device_address, value)
+                    .map_err(|error| MachineError::<HostServiceError>::Host(error.into()))?;
+                Ok(Some(SyscallFlow::Advance))
             }
             Ok(Syscall::SpiSelect) => {
                 let device = machine.pop_primitive::<nineto5_lang::types::U14>()?;
@@ -596,7 +563,6 @@ impl<P: PrintService, R: ReadService, G: GpioService, T: TimeService>
     }
 }
 
-#[cfg(feature = "embedded")]
 fn i2c_selection<F: ReturnFrame>(frame: &F) -> Result<(u14, u7), MachineError<HostServiceError>> {
     let frame = (frame as &dyn Any)
         .downcast_ref::<HostReturnFrame>()

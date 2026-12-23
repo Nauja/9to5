@@ -11,7 +11,6 @@ pub enum I2cServiceError {
     /// The bus reported an I/O failure.
     BusError,
 }
-
 impl HostError for I2cServiceError {}
 
 /// I²C operations used by the host syscall handler.
@@ -46,53 +45,5 @@ impl I2cService for NullI2cService {
         _value: u8,
     ) -> Result<(), I2cServiceError> {
         Err(I2cServiceError::BusUnavailable)
-    }
-}
-
-/// I²C service backed by a fixed-size array of embedded-hal buses.
-///
-/// The bus index passed to `i2cselect` indexes this array. Interior mutability
-/// lets the shared syscall handler perform transactions through `&self`.
-#[cfg(feature = "embedded")]
-pub struct HalI2cService<I, const N: usize> {
-    buses: core::cell::RefCell<[I; N]>,
-}
-
-#[cfg(feature = "embedded")]
-impl<I, const N: usize> HalI2cService<I, N> {
-    pub const fn new(buses: [I; N]) -> Self {
-        Self {
-            buses: core::cell::RefCell::new(buses),
-        }
-    }
-}
-
-#[cfg(feature = "embedded")]
-impl<I, const N: usize> I2cService for HalI2cService<I, N>
-where
-    I: embedded_hal::i2c::I2c,
-{
-    fn has_bus(&self, bus: u14) -> bool {
-        self.buses.borrow().get(usize::from(bus)).is_some()
-    }
-
-    fn read_byte(&self, bus: u14, device_address: u7) -> Result<u8, I2cServiceError> {
-        let mut value = [0];
-        self.buses
-            .borrow_mut()
-            .get_mut(usize::from(bus))
-            .ok_or(I2cServiceError::BusUnavailable)?
-            .read(u8::from(device_address), &mut value)
-            .map_err(|_| I2cServiceError::BusError)?;
-        Ok(value[0])
-    }
-
-    fn write_byte(&self, bus: u14, device_address: u7, value: u8) -> Result<(), I2cServiceError> {
-        self.buses
-            .borrow_mut()
-            .get_mut(usize::from(bus))
-            .ok_or(I2cServiceError::BusUnavailable)?
-            .write(u8::from(device_address), &[value])
-            .map_err(|_| I2cServiceError::BusError)
     }
 }

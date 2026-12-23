@@ -6,6 +6,18 @@ use embedded_hal::i2c::{Error as I2cError, ErrorKind, I2c};
 const ADDRESS: u8 = 0x68;
 const DEFAULT_TIME_REGISTERS: [u8; 8] = [0x00, 0x00, 0x00, 0x17, 0x07, 0x01, 0x01, 0x00];
 
+/// A wall-clock source that can provide the configured time of day.
+pub trait ClockService {
+    fn seconds_since_midnight(&self) -> Option<u32>;
+}
+
+impl ClockService for () {
+    fn seconds_since_midnight(&self) -> Option<u32> {
+        None
+    }
+}
+
+/// Startup result from checking or initializing a DS3231-compatible RTC.
 pub enum RtcStartupStatus {
     AlreadyValid,
     Initialized,
@@ -99,6 +111,12 @@ impl<I: I2c> Ds3231Clock<I> {
             return None;
         }
         Some(hours * 3600 + minutes * 60 + seconds)
+    }
+}
+
+impl<I: I2c> ClockService for Ds3231Clock<I> {
+    fn seconds_since_midnight(&self) -> Option<u32> {
+        Ds3231Clock::seconds_since_midnight(self)
     }
 }
 

@@ -7,7 +7,6 @@ pub enum SpiServiceError {
     DeviceUnavailable,
     BusError,
 }
-
 /// SPI operations used by the host syscall handler. `transfer` represents one
 /// full-duplex transaction, keeping chip select asserted for the whole slice.
 pub trait SpiService {
@@ -24,35 +23,5 @@ impl SpiService for NullSpiService {
     }
     fn transfer(&self, _device: u14, _bytes: &mut [u8]) -> Result<(), SpiServiceError> {
         Err(SpiServiceError::DeviceUnavailable)
-    }
-}
-
-#[cfg(feature = "embedded")]
-pub struct HalSpiService<S, const N: usize> {
-    devices: core::cell::RefCell<[S; N]>,
-}
-
-#[cfg(feature = "embedded")]
-impl<S, const N: usize> HalSpiService<S, N> {
-    pub const fn new(devices: [S; N]) -> Self {
-        Self {
-            devices: core::cell::RefCell::new(devices),
-        }
-    }
-}
-
-#[cfg(feature = "embedded")]
-impl<S: embedded_hal::spi::SpiDevice<u8>, const N: usize> SpiService for HalSpiService<S, N> {
-    fn has_device(&self, device: u14) -> bool {
-        self.devices.borrow().get(usize::from(device)).is_some()
-    }
-
-    fn transfer(&self, device: u14, bytes: &mut [u8]) -> Result<(), SpiServiceError> {
-        self.devices
-            .borrow_mut()
-            .get_mut(usize::from(device))
-            .ok_or(SpiServiceError::DeviceUnavailable)?
-            .transfer_in_place(bytes)
-            .map_err(|_| SpiServiceError::BusError)
     }
 }

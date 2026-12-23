@@ -1,10 +1,12 @@
-# 9to5 Pico
+# 9to5 Pico (RP2040)
 
-No-std UART and memory support for running 9to5 on RP2040-based boards. Shared
-syscall dispatch and service traits come from `nineto5-host`.
+No-std UART and memory support for running 9to5 on the Raspberry Pi Pico
+(RP2040).
+Shared syscall dispatch and service traits come from `nineto5-host`; hardware
+adapters and the machine run loop come from `nineto5-embedded-host`.
 
-`EmbeddedReadService<R>` wraps an `embedded-io` UART reader that implements
-`Read`. UART output uses `WritePrintService<W>` with the UART writer as its
+`EmbeddedReadService<R>` from `nineto5-embedded-host` wraps an `embedded-io`
+UART reader that implements `Read`. UART output uses `WritePrintService<W>` with the UART writer as its
 `fmt::Write` backend.
 
 The default firmware loads a calendar from an SD card into SRAM at startup. The
@@ -16,17 +18,20 @@ allocate 80% to ROM and 20% to RAM. In both modes, the machine runs from the mut
 SRAM calendar; it does not access the SD card or embedded flash image during
 execution.
 
-## RP2040 firmware entry point
+## Firmware features and targets
 
-The `firmware` feature enables the `9to5-pico` binary. It initializes the
-RP2040 clocks and UART0 on GPIO0/GPIO1 at 115200 baud. By default it mounts a
+The `firmware` feature enables the RP2040 firmware binary. It targets the
+Cortex-M0+ target `thumbv6m-none-eabi` and includes the RP2040 second-stage
+boot loader.
+
+The firmware initializes UART0 on GPIO0/GPIO1 at 115200 baud. By default it mounts a
 FAT SD card on SPI0 (GP16 MISO, GP17 CS, GP18 SCK, GP19 MOSI) and loads
 `CALENDAR.9T5C` from the root. The card should have an MBR partition with a FAT
 filesystem. The binary reserves a 128 KiB allocator heap for runtime metadata;
 it uses the machine's default fixed 128-frame return stack.
 The SPI calendar backend (`SdMemory`, `SdBlockDevice`, and `SD_BLOCK_SIZE`)
-comes from `nineto5_host::spi`, enabled by the host crate's `embedded`
-feature. `nineto5-lang` supplies the `Memory` trait.
+comes from `nineto5-embedded-host`. The embedded crate also provides HAL-backed
+GPIO, I²C, SPI, and input services. `nineto5-lang` supplies the `Memory` trait.
 
 Enable `rtc-clock` to read the clock value from a DS3231-compatible RTC at I2C
 address `0x68`, using I2C0 on GP4 (SDA) and GP5 (SCL) by default. Enable
@@ -49,9 +54,9 @@ table. It has 10 type slots, two label slots, 14 program words, and 10 RAM bytes
 The other fixed profiles support at least one custom type and three labels:
 
 ```sh
-NINETO5_PICO_EMBEDDED_CALENDAR=public/examples/hello.9t5 \
+NINETO5_PICO_EMBEDDED_CALENDAR="$(pwd)/public/examples/hello.9t5" \
   cargo build --release --target thumbv6m-none-eabi \
-  -p nineto5-pico --features embedded-calendar --bin 9to5-pico
+  -p nineto5-pico --features firmware,embedded-calendar --bin 9to5-pico
 ```
 
 The build embeds only the selected calendar ROM image and RAM, so package
@@ -65,7 +70,7 @@ cargo build --release --target thumbv6m-none-eabi \
   -p nineto5-pico --features firmware --bin 9to5-pico
 ```
 
-The crate supplies the RP2040 memory/linker layout for a 2 MiB flash board.
-Flash the resulting ELF/UF2 with the tool used by your board setup.
+The crate supplies the Pico's 2 MiB flash linker layout. Flash the resulting
+ELF/UF2 with the tool used by your board setup.
 
 License: MIT.

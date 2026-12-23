@@ -79,8 +79,8 @@ To register and implement host-specific calls when embedding SCK, see
 - **I²C:** `i2cselect` pops a `u7` device address, then a `u14` bus index, and
   stores the selection in the current host return frame. `i2cread` reads one
   byte from that device and pushes it as `u14`; `i2cwrite` pops a `u14` value
-  from 0 through 255 and writes it as one byte. These syscalls require the
-  host's `embedded` feature, an I²C service, and a machine using
+  from 0 through 255 and writes it as one byte. These syscalls require a
+  configured I²C service and a machine using
   `HostReturnFrame`. Missing support, selection, bus, or device I/O produces a
   runtime error.
 - **SPI:** `spiselect` selects a configured SPI device by its `u14` device

@@ -81,7 +81,7 @@ fn embedded_calendar(out_dir: &Path) {
         nineto5_sck::MemoryType::CalendarRam2k => "pico_calendar_ram1k",
         nineto5_sck::MemoryType::Calendar128 => "pico_calendar_64",
         nineto5_sck::MemoryType::Vec => {
-            panic!("the Pico host requires a fixed calendar profile, not `vec`")
+            panic!("the Pico firmware requires a fixed calendar profile, not `vec`")
         }
     };
     println!("cargo:rustc-cfg={profile_cfg}");
@@ -119,7 +119,8 @@ fn main() {
     }
 
     let out_dir = PathBuf::from(env::var_os("OUT_DIR").expect("OUT_DIR is set by Cargo"));
-    fs::copy("memory.x", out_dir.join("memory.x")).expect("copy RP2040 memory.x");
+    fs::copy("memory.x", out_dir.join("memory.x"))
+        .unwrap_or_else(|error| panic!("copy memory.x: {error}"));
     println!("cargo:rustc-link-search={}", out_dir.display());
     println!("cargo:rustc-link-arg-bin=9to5-pico=-Tlink.x");
     if env::var_os("CARGO_FEATURE_EMBEDDED_CALENDAR").is_some() {

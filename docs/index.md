@@ -22,7 +22,7 @@ This site is the practical guide and reference for writing, compiling, and runni
 - [Write your first schedule](guide/first-schedule.md) walks through a small printing loop.
 - [Run and package schedules](guide/running-and-packaging.md) covers the CLI and dependency lookup.
 - [Embed on the web](guide/embed-on-the-web.md) shows how to load schedules in an iframe player.
-- [Run on the Pico](guide/run-on-the-pico.md) covers building and running schedules on RP2040 boards.
+- [Run on the Pico](guide/run-on-the-pico.md) covers building and running schedules on RP2040 and RP2350 boards.
 - [Add a 9to5 host](guide/adding-a-host.md) explains how to connect a new platform to the runtime.
 - [Add custom types](guide/embedding-custom-types.md) explains how a host registers record types and declares typed syscall contracts.
 - [Add custom labels](guide/embedding-custom-labels.md) explains host-provided values, const and global modifiers, and stable runtime label indexes.
